@@ -931,9 +931,7 @@ gradient, Hessian, CCD, line search, and Krylov paths. Assembly can be
 AffineBody mesh IPC sizes the global PT and EE buffers from the assembled
 surface triangle count. Each capacity is `max(1, ceil(triangles * coordination))`.
 Set `point_triangle_coordination_number` and `edge_edge_coordination_number`
-(defaults 32 and 128), or use `contact_coordination_number` for both. The LSMPM
-Soft–Affine mesh candidate search also uses the affine triangle count and PT
-coordination number. These settings are separate from body-level coordination.
+(defaults 32 and 128), or use `contact_coordination_number` for both. These settings are separate from body-level coordination.
 
 AffineBody matrix capacity is derived from the assembly stencils; remove the
 old `affine_contact_block_capacity` allocation key. Lagged mesh friction in
@@ -1028,7 +1026,7 @@ The derivatives treat commands as independent inputs; differentiation through
 a feedback controller requires the controller's own chain rule. Stiffness,
 damping, gravity and other model parameters must stay fixed during recording
 and replay. Existing backward-Euler, contact-branch and friction restrictions
-still apply. Legacy LSMPM Soft-Affine multi-step replay remains unavailable.
+still apply.
 
 The [arm example](../../examples/dem/AffineBody/robot_multilink_arm/robot_multilink_arm.py)
 accepts `--differentiable --motion-amplitude 5 --steps 20 --output-dir /tmp/arm`
@@ -1088,7 +1086,7 @@ soft penalties. Contact switches and angle-wrap crossings are nonsmooth, so
 trajectory derivatives are local to the recorded branches; these capabilities
 do not establish successful excavation or stable walking.
 
-Implicit AffineBody and LSMPM Soft-Affine IPC runs accept
+Implicit AffineBody IPC runs accept
 `enable_step_retry`, `step_retry_max_retries`, `step_retry_reduction`, and
 `step_retry_minimum_timestep` in `set_solver`. Retry is bounded, restores the
 device/host step-start transaction, and catches only solve/line-search
@@ -1122,8 +1120,8 @@ Set these through `dem.set_affine_body_parameters(...)`. The fixed linear target
 is `max(linear_tolerance, linear_relative_tolerance * initial_residual)`;
 setting only `linear_tolerance` selects absolute-only stopping, including when
 replacing an earlier relative setting. Supply both keys to use both branches.
-Either tolerance may be zero, but not both. Both HashTriplet and COO, supported
-adjoints, and LSMPM soft--ABD consume these controls. Fully implicit force checks
+Either tolerance may be zero, but not both. Both HashTriplet and COO and supported
+adjoints consume these controls. Fully implicit force checks
 can require a tighter inner solve; failure never increases a threshold.
 Explicit values remain authoritative within that force safeguard.
 For BackwardEuler, `newton_tolerance * dt` bounds the unapplied Newton
@@ -1152,7 +1150,7 @@ the other integration triples. The outer friction test applies the same
 correction-velocity measure after rebuilding
 the frozen normal force and tangent basis. The line search starts from the CCD
 feasible step and halves it until the frozen incremental potential is
-non-increasing. ABD, soft-affine and Direct MPM--ABD also accept f64 reduction
+non-increasing. ABD and Direct MPM--ABD also accept f64 reduction
 roundoff only when both the predicted decrease and observed increase fit
 `1e-12 * max(abs(E_old), abs(E_trial))`. There is no absolute energy floor;
 Newton convergence remains mandatory. The outer friction threshold is mandatory

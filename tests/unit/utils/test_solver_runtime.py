@@ -73,7 +73,6 @@ KERNEL_CALLBACK_SOLVERS = (
     ("src.mpdem.DEMPMBase", "Solver"),
     ("src.fedem.FEDEMBase", "Solver"),
     ("src.fempm.FEMPMBase", "Solver"),
-    ("src.mpdem.engines.SoftAffineIPCBase", "SoftAffineIPCSolver"),
 )
 
 

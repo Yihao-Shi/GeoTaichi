@@ -521,43 +521,6 @@ def test_ipc_affine_wall_collision_weight_has_no_extra_dhat(tmp_path):
     assert dynamic_resistance == pytest.approx(coulomb_cap, rel=2.0e-10, abs=1.0e-13)
 
 
-def test_soft_affine_step_initializes_friction_when_damping_is_disabled():
-    os.environ.setdefault("GEOTAICHI_REAL_DTYPE", "float64")
-    from tests.helpers.soft_affine_reference import ReferenceSoftAffineIPCOperator as SoftAffineIPCOperator
-
-    events = []
-    state = SimpleNamespace(
-        hat_y=np.zeros(3, dtype=np.float64),
-        begin_step=lambda dt: events.append(("begin", dt)),
-        pack=lambda: np.ones(3, dtype=np.float64),
-    )
-    affine = SimpleNamespace(
-        contact_damping_stiffness=0.0,
-        initialize_contact_damping=lambda y, hat_y: events.append(("initialize", y.copy(), hat_y.copy())),
-    )
-    operator = SimpleNamespace(
-        dt=0.125,
-        # ``begin_step`` is deliberately the NumPy-backed CPU oracle path.
-        # Mirror the production guard dependency in this minimal unbound-method
-        # test instead of bypassing the CUDA residency contract in production.
-        _reject_cuda_host_vector_path=lambda operation: None,
-        affine_state=state,
-        affine=affine,
-        _prepare_soft_grid=lambda: events.append(("grid",)),
-        prefix_sum=SimpleNamespace(run=lambda field: events.append(("prefix", field))),
-        soft_node2dof="node2dof",
-        _fill_soft_dof=lambda: 7,
-        affine_dof=12,
-        _initialize_soft_step=lambda: events.append(("soft",)),
-    )
-
-    SoftAffineIPCOperator.begin_step(operator)
-
-    assert events[1][0] == "initialize"
-    assert operator.soft_active_nodes == 7
-    assert operator.total_dof == 33
-
-
 if __name__ == "__main__":
     test_ipc_affine_affine_friction_production_assembly()
     test_ipc_affine_wall_collision_weight_has_no_extra_dhat()

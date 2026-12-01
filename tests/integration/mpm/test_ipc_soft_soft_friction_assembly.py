@@ -20,7 +20,7 @@ def _build_soft_soft_contact(
     from src.mpm.engines.direct.ImplicitULMPM import ImplicitULMPM
     from src.mpm.generator.Body import Body
     from src.mpm.generator.Ground import Ground
-    from src.mpm.soft_particle.IPCMPM import IPCMPM
+    from src.mpm.engines.direct.IPCMPM import IPCMPM
 
     config.set_dimension(2)
     bodies = Body()

@@ -324,7 +324,7 @@
       "soil and ground": "tests/integration/mpdem/test_direct_affine_nonassociated.py:_case; src/mpm/generator/Body.py:add_particles",
       "joints": "src/dem/mainDEM.py:add_joint/set_joint_target_angles; src/mpdem/engines/DirectAffineIPCSystem.py",
       "geometry": "src/dem/generator/AffineBodyTemplate.py:_extract_mesh; src/dem/engines/AffineBodyState.py:_mass_matrix",
-      "contact capacity": "src/mpm/soft_particle/IPCMPM.py: ground defaults cover every soil-point/plane pair; 120 points times (68 bucket + 12 boom faces) = at most 9600 mixed pairs, below capacity 16384",
+      "contact capacity": "src/mpm/engines/direct/IPCMPM.py: ground defaults cover every soil-point/plane pair; 120 points times (68 bucket + 12 boom faces) = at most 9600 mixed pairs, below capacity 16384",
       "side boundaries": "src/mpm/boundaries/BoundaryCondition.py:DirichletBoundary.append/finalize; grid numbering matches src/mpm/engines/direct/MPMSolver.py:add_body_info/_compute_shapefn",
       "attempted endpoint control": "src/mpdem/mainDEMPM.py:run_direct_mpm_affine_ipc calls preintegration_function before each attempted step; src/mpm/engines/direct/MPMSolver.py:run_substep/StepSchedule records every accepted step when history_interval=1",
       "rigid ground": "examples/dem/AffineBody/robot_grasp/robot_grasp.py:add_wall; src/dem/mainDEM.py:add_property(dType=all)"

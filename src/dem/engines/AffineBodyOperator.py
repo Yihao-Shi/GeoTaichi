@@ -21,7 +21,6 @@ from src.physics_model.contact_model.ipc.Utilities import (
 )
 
 import os
-import time
 import numpy as np
 import taichi as ti
 from src.utils.TimeIntegration import newmark_acceleration, newmark_parameters, newmark_prediction, newmark_velocity
@@ -4311,8 +4310,7 @@ class TaichiAffineBodyOperator(object):
     def _assemble_fully_implicit_friction(self, need_matrix, assemble_type=MATRIX_COO):
         """Scatter current PT/EE/wall friction residual and Jacobian.
 
-        This is the stable entry point shared by standalone AffineBody and
-        SoftAffine.  The caller must already have reconstructed current/hat
+        The caller must already have reconstructed current/hat
         vertices and refreshed the current broad-phase candidates.
         """
         self._assemble_fully_implicit_pt_friction(
@@ -4357,7 +4355,6 @@ class TaichiAffineBodyOperator(object):
                 storage_target = MATRIX_COO
             else:
                 raise SimulationStateError("Affine contact damping needs a bound COO or HashTriplet " "workspace")
-        tick = time.time()
         self.body_pair_point_type_count.fill(0)
         self.body_pair_edge_type_count.fill(0)
         self._reset_active_body_pairs()
@@ -4397,11 +4394,6 @@ class TaichiAffineBodyOperator(object):
                     int(storage_target),
                     int(matrix_target),
                 )
-        if bool(int(os.environ.get("GT_SOFT_AFFINE_PROFILE", "0"))):
-            ti.sync()
-            now = time.time()
-            print(f"[SoftAffineIPC] affine_collect_barrier_hessian: {now - tick:.6f}s", flush=True)
-            tick = now
         if project_pd is None:
             project_pd = not self.fully_implicit
         self._project_body_pair_segments(
@@ -4409,9 +4401,6 @@ class TaichiAffineBodyOperator(object):
             int(matrix_target),
             bool(project_pd),
         )
-        if bool(int(os.environ.get("GT_SOFT_AFFINE_PROFILE", "0"))):
-            ti.sync()
-            print(f"[SoftAffineIPC] affine_project_barrier_hessian: {time.time() - tick:.6f}s", flush=True)
 
     @ti.kernel
     def _prepare_body_pair_barrier_segments(

@@ -5368,13 +5368,6 @@
           "doc": "Create a device-resident fixed-step AffineBody trajectory tape."
         },
         {
-          "name": "differentiable_soft_affine",
-          "signature": "differentiable_soft_affine(self, steps)",
-          "source": "src/dem/mainDEM.py",
-          "line": 585,
-          "doc": "Create a soft MPM-ABD trajectory tape; plastic soft materials are rejected."
-        },
-        {
           "name": "differentiate_affine_step",
           "signature": "differentiate_affine_step(self, loss_gradient)",
           "source": "src/dem/mainDEM.py",
@@ -5400,13 +5393,6 @@
           "signature": "inherit_property(self, materialID, property)",
           "source": "src/dem/mainDEM.py",
           "line": 635,
-          "doc": ""
-        },
-        {
-          "name": "is_lsmpm_soft_affine_ipc",
-          "signature": "is_lsmpm_soft_affine_ipc(self)",
-          "source": "src/dem/mainDEM.py",
-          "line": 810,
           "doc": ""
         },
         {
@@ -11621,7 +11607,6 @@
       ],
       "examples": [
         "examples/mpdem/AffineBody/ABDImpactDP/direct_mpm_abd_impact.py",
-        "examples/mpdem/AffineBody/AffineSoftSphereIPC/affine_soft_sphere_ipc.py",
         "examples/mpdem/AffineBody/MPMAffineDeposition/mpm_affine_deposition.py",
         "examples/mpdem/AffineBody/MPMAffineTriaxial/mpm_affine_triaxial.py",
         "examples/mpdem/AffineBody/ExcavatorDig/excavator_cycle.py",
@@ -17971,9 +17956,6 @@
       "differentiable_affine": [
         "dem/methods/differentiable_affine"
       ],
-      "differentiable_soft_affine": [
-        "dem/methods/differentiable_soft_affine"
-      ],
       "differentiate_affine_step": [
         "dem/methods/differentiate_affine_step"
       ],
@@ -17999,9 +17981,6 @@
       "is_incompressible_mpm_affine_body": [
         "mpdem/methods/is_incompressible_mpm_affine_body",
         "cfdem/methods/is_incompressible_mpm_affine_body"
-      ],
-      "is_lsmpm_soft_affine_ipc": [
-        "dem/methods/is_lsmpm_soft_affine_ipc"
       ],
       "load_history_contact": [
         "dem/methods/load_history_contact",

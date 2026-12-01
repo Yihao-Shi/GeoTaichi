@@ -50,7 +50,7 @@ destabilize the recurrence of strongly scaled nonsymmetric IPC systems.
 Lagged forward solves in `AffineBodyEngine` retain all 12 degrees of freedom
 of each body's four control points in its principal block: HashTriplet uses
 `preconditioner_group_size=4`, and COO (including the legacy MatrixFree selection)
-uses the same device `BlockJacobi` factorization. FEM--ABD (HashTriplet and COO), Direct MPM--ABD and soft-MPM--ABD
+uses the same device `BlockJacobi` factorization. FEM--ABD (HashTriplet and COO) and Direct MPM--ABD
 use the same device `BlockJacobi`: the affine-control prefix has complete
 12-DOF body blocks and the remaining grid nodes have 3-DOF blocks.
 `preconditioner_group_nodes` marks that prefix in block rows; omitting it
@@ -239,7 +239,7 @@ The public controls reach both the forward and supported adjoint device solves:
 
 | Solver entry | Absolute residual keyword | Relative residual keyword |
 | --- | --- | --- |
-| ABD / LSMPM soft--ABD | `linear_tolerance` | `linear_relative_tolerance` |
+| ABD | `linear_tolerance` | `linear_relative_tolerance` |
 | FEM, IGA, Direct MPM, FEM--ABD, FEM--MPM | `linear_solver_tolerance` | `linear_solver_relative_tolerance` |
 | Direct IPC-MPM / Direct MPM--ABD | MPM child's `linear_solver_tolerance` | MPM child's `linear_solver_relative_tolerance` |
 | Native MPM `set_implicit_solver_parameters` | `residual_tolerance` | `linear_solver_relative_tolerance` |

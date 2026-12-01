@@ -195,7 +195,6 @@ def test_every_primary_solver_branch_reports_mpm_style_compile_timing():
         Path("src/mpm/MPMBase.py"),
         Path("src/mpm/engines/direct/MPMSolver.py"),
         Path("src/mpdem/DEMPMBase.py"),
-        Path("src/mpdem/engines/SoftAffineIPCBase.py"),
         Path("src/fem/engines/ExplicitFEM.py"),
         Path("src/fem/engines/ImplicitFEM.py"),
         Path("src/iga/engines/ExplicitIGA.py"),

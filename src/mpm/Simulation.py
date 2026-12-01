@@ -538,6 +538,8 @@ class Simulation(object):
         return self.mpm_backend == "Direct"
 
     def set_ipc_contact(self, ipc_contact=False, parameters=None):
+        if ipc_contact and self.soft_particle:
+            raise ConfigurationError("MPM soft particles require explicit integration and contact")
         self.ipc_contact = bool(ipc_contact)
         if parameters is not None:
             self.ipc_contact_parameters = dict(parameters)
@@ -1124,6 +1126,8 @@ class Simulation(object):
         raise SimulationStateError(f"{feature} currently requires: {', '.join(requirements)}")
 
     def validate_configuration(self, require_solver_parameters=True):
+        if self.soft_particle and self.ipc_contact:
+            raise ConfigurationError("MPM soft particles require explicit integration and contact")
         if self.dimension not in (2, 3):
             raise SimulationStateError("MPM currently supports dimension=2 or dimension=3")
         if self.pressure_stabilize == "FIC" and (

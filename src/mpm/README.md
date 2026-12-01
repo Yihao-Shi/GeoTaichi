@@ -220,7 +220,7 @@ MPM is organized here by physical model, Lagrangian configuration, time integrat
 | Two-phase porous media | [Porous-column dam break](../../examples/mmpm/DamBreakPorousElastic2D/double_point_dam_break_porous_elastic.py), [U-tube](../../examples/mmpm/UTubeFlow2D/u_tube_flow_2d.py) | Solid/fluid field exchange and semi-implicit pressure solve |
 | Soft-particle and cross-solver contact | [Rigid–soft drop](../../examples/mpdem/LevelSet/SoftRigid/rigid_soft_sphere_drop_box.py), [MPM–ABD impact](../../examples/mpdem/AffineBody/ABDImpactDP/direct_mpm_abd_impact.py) | Body-attached soft-particle grids or continuum contact; explicit level-set forces and implicit IPC are distinct contact formulations |
 
-Material equations remain in the [shared constitutive theory](../physics_model/constitutive_model/README.md). Fluid, continuum-solid, and soft-particle MPM–ABD configurations are compared in the [coupling route guide](../mpdem/README.md#mpm-affinebody-route-selection).
+Material equations remain in the [shared constitutive theory](../physics_model/constitutive_model/README.md). Fluid and continuum-solid MPM–ABD configurations are compared in the [coupling route guide](../mpdem/README.md#mpm-affinebody-route-selection).
 
 ## Package layout
 
@@ -231,9 +231,9 @@ Material equations remain in the [shared constitutive theory](../physics_model/c
 | `structs/` | Taichi particle, grid, material, and boundary fields |
 | `engines/` | Explicit, implicit, incompressible, and two-phase operators |
 | `engines/SoftParticleEngine.py` | LSMPM/SDF-specific explicit stepping mixin |
-| `engines/direct/` | Particle-coordinate input, MPM assembly, and nonlinear solvers |
+| `engines/direct/` | Particle-coordinate input, continuum MPM assembly, nonlinear solvers, and IPC |
 | `sparse_grid/` | Block-sparse grid storage and compaction |
-| `soft_particle/` | Level-set and IPC soft-particle mechanics |
+| `soft_particle/` | Explicit level-set soft-particle mechanics |
 | `boundaries/` | Device boundary constraints |
 | `mainMPM.py` | Public facade and backend selection |
 
@@ -2409,7 +2409,7 @@ Every public `MPM` facade exposes `diagnostics_snapshot()`. Implicit engines add
 accepted-step/retry/contact details; native engines still report common time,
 step, timestep, target, and terminal task diagnostics.
 
-Soft-particle IPC retains the scalar energy of an accepted Armijo trial instead
+Direct MPM IPC retains the scalar energy of an accepted Armijo trial instead
 of evaluating the same trial again for logging. Incompressible MPM reapplies
 particle boundary projection after particle shifting only when shifting is
 enabled; the disabled callback adds no extra grid/particle traversal.

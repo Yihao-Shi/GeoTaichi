@@ -4,9 +4,9 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
-from src.mpm.soft_particle.IPCMPM import IPCMPM
-from src.mpm.soft_particle.IPCTLMPM import IPCTLMPM
-from src.mpm.soft_particle.IPCULMPM import IPCULMPM
+from src.mpm.engines.direct.IPCMPM import IPCMPM
+from src.mpm.engines.direct.IPCTLMPM import IPCTLMPM
+from src.mpm.engines.direct.IPCULMPM import IPCULMPM
 
 
 class _ScalarField:
@@ -428,7 +428,7 @@ def test_trial_at_or_below_dmin_has_infinite_energy_instead_of_disappearing():
 
 
 def test_armijo_reuses_the_accepted_trial_energy(monkeypatch):
-    import src.mpm.soft_particle.IPCMPM as ipc_module
+    import src.mpm.engines.direct.IPCMPM as ipc_module
 
     ipc = object.__new__(IPCMPM)
     base = object()

@@ -6,7 +6,7 @@ import numpy as np
 import taichi as ti
 
 import src.mpm.config as config
-from src.mpm.soft_particle.IPCULMPM import IPCULMPM
+from src.mpm.engines.direct.IPCULMPM import IPCULMPM
 
 
 @ti.data_oriented

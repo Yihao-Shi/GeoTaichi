@@ -13,7 +13,7 @@ walls. The public facade is named `DEMPM` internally and is exposed as both
 - Semi-resolved incompressible sphere coupling: [sphere falling in oil](../../examples/cfdem/SemiResolved/SphereFallingOil/sphere.py).
 - Fully resolved incompressible MPM–LSDEM immersed boundary method (IBM): [3D dam break](../../examples/cfdem/FullyResolved/IBMLevelSetDamBreak3D/dam_break_levelset_ibm_3d.py).
 - Hybrid two-phase MPM–LSDEM coupling: [saturated-bed wavemaker](../../examples/mmpm/TwoPhaseLSDEMCoupling/wavemaker_lsdem_particles_3d/wavemaker_lsdem_particles_3d.py) and [sphere impact](../../examples/mmpm/TwoPhaseLSDEMCoupling/sphere_impact_submerged_bed_3d/sphere_impact_submerged_bed_3d.py).
-- Fully coupled material point method–affine body dynamics (MPM–ABD) IPC: [Solid MPM impact](../../examples/mpdem/AffineBody/ABDImpactDP/direct_mpm_abd_impact.py) and [hyperelastic soft-MPM contact](../../examples/mpdem/AffineBody/AffineSoftSphereIPC/affine_soft_sphere_ipc.py).
+- Fully coupled material point method–affine body dynamics (MPM–ABD) IPC: [Solid MPM impact](../../examples/mpdem/AffineBody/ABDImpactDP/direct_mpm_abd_impact.py).
 - Stationary digging with a driven ABD boom/bucket and plastic MPM soil: [minimal excavation model](../../examples/mpdem/AffineBody/ExcavatorDig/README.md).
 - Incompressible fluid–ABD IBM: [moving affine-body example](../../examples/mpm/IncompressibleFluid/affine_body_coupling_3d/affine_body_coupling_3d.py).
 
@@ -38,20 +38,11 @@ This can suppress a two-cycle without changing the converged equations.
 Relaxation requires convergence mode (`friction_iterations <= 0`);
 trajectory adjoints currently require `friction_relaxation=1.0`.
 
-ABD `newmark=[alpha, beta, gamma]` uses the original affine operator in both
-Direct MPM and soft-particle coupling. The shared incremental system uses
-`2*alpha*beta*dt²` as its force scale; each child retains its own inertia and
-velocity update. Direct MPM integration is configured separately, while the
-soft-particle child retains backward Euler. Lagged friction keeps its
-displacement-increment potential; supported fully implicit mixed friction
-uses each child's endpoint velocity derivative. ABD initial acceleration
-includes mixed-contact forces and stays on device through stepping and rollback.
-
 Continuum Direct-MPM children selecting `QuadBSpline` use the shared finite-grid
 boundary basis for values, gradients and IPC position Hessians; each grid axis
 requires at least four nodes. See [MPM interpolation](../mpm/README.md).
 
-Direct MPM--ABD and soft-particle MPM--ABD use mixed device block Jacobi:
+Direct MPM--ABD uses mixed device block Jacobi:
 12x12 principal blocks for each ABD body and 3x3 blocks for active grid nodes.
 The affine prefix is fixed while the grid's active count can change. Blocks
 come from the final constrained coupled matrix, including mixed-contact
@@ -66,22 +57,14 @@ The coupled matrix reserves ABD and mixed cross blocks separately. BiCGSTAB
 equilibration uses the coupled matrix's coordinates and row adjacency with a
 separate array of scaled values so the physical residual uses the original matrix.
 
-Soft--ABD fully implicit friction uses the original absolute-coordinate
-iterate and shares ABD's force defaults: `fully_implicit_force_atol=1e-9` N,
-`fully_implicit_force_rtol=1e-8`. The incremental residual threshold is
-`2*alpha*beta*dt²*atol + rtol*max(abs(R_initial))`; see the
-[ABD accuracy controls](../dem/README.md). Case-specific explicit values are
-used as configured. The lagged correction-velocity criterion is unchanged.
-
 MPM–ABD configurations are distinguished by their physical model and contact operator, not by the internal MPM implementation name.
 
 | Physical route | Coupling operator | Concrete example | Restrictions |
 | --- | --- | --- | --- |
 | Incompressible fluid–ABD | Volume-fraction IBM and pressure projection | [Moving affine body](../../examples/mpm/IncompressibleFluid/affine_body_coupling_3d/affine_body_coupling_3d.py) | 3D, fixed timestep, no DEM subcycling; not IPC |
-| Hyperelastic soft-particle MPM–ABD | Soft-grid displacements and affine controls in one IPC Newton system | [Soft spheres](../../examples/mpdem/AffineBody/AffineSoftSphereIPC/affine_soft_sphere_ipc.py) | Hyperelastic only; follow the `scheme="LSMPM"` template lifecycle |
 | Continuum solid MPM–ABD | Active MPM-grid displacements and affine controls in one IPC Newton system | [Solid-bed impact](../../examples/mpdem/AffineBody/ABDImpactDP/direct_mpm_abd_impact.py) | 3D ULMPM; Neo-Hookean, Drucker–Prager, von Mises or Modified Cam–Clay; lagged friction |
 
-These examples contain the required API selectors and allocation order. They do not represent different MPM balance laws. Ordinary explicit MPM–DEM/LSDEM and soft-particle contact are documented in Sections 1–10; solid IPC coupling is described in Sections 11–13 and 15.
+These examples contain the required API selectors and allocation order. They do not represent different MPM balance laws. Ordinary explicit MPM–DEM/LSDEM and soft-particle contact are documented in Sections 1–10; solid IPC coupling is described in Section 15.
 
 ## Package layout
 
@@ -93,7 +76,6 @@ These examples contain the required API selectors and allocation order. They do 
 | `ContactManager.py`, `contact/` | Cross-system contact geometry, search, history, and scalar-law selection |
 | `GenerateManager.py`, `generator/` | Mixed generation, overlap removal, and boundary-radius adaptation |
 | `fluid_dynamics/` | Drag correlations, porosity coupling, and volume-fraction IBM |
-| `engines/SoftAffineIPC*` | Hyperelastic soft-MPM/AffineBody fully coupled IPC |
 | `engines/DirectAffineIPC*` | Continuum-solid MPM/AffineBody fully coupled IPC and plastic history |
 | `Recorder.py` | Child output and persistent cross-contact records |
 
@@ -548,8 +530,8 @@ forces are recomputed at every $`\delta t_D`$.
 The explicit LSMPM route represents each deformable particle by material
 points on a body-attached mechanical grid and by a level set used only for
 contact geometry. It can coexist with rigid LSDEM bodies in the same contact
-search. This is distinct from the ordinary MPM-continuum--LSDEM coupling in
-Section 2 and from the fully coupled soft--AffineBody IPC route below.
+search. LSMPM uses explicit DEM contact for soft particles, including contact
+with rigid LSDEM bodies. Legacy IPC selectors raise a configuration error.
 
 For soft body $`b`$, let $`p`$ denote material points and $`i`$ its mechanical-grid
 nodes. The reference lumped mass and current nodal force are
@@ -1302,275 +1284,6 @@ validation rejects a mixed prefix rather than silently applying contact to
 fluid points.  This route is 3D, uses `scheme="LSDEM"`, and currently requires
 `DEMTimestep == Timestep`.
 
-### 11. Hyperelastic soft-MPM incremental mechanics
-
-Soft particles use active background-grid displacements
-$`\boldsymbol{u}_i`$. Their current positions are
-
-```math
-\boldsymbol{x}_p
-=\boldsymbol{x}_{p,n}
-+\sum_iN_{pi}\boldsymbol{u}_i,
-```
-
-and their trial deformation gradients are
-
-```math
-\boldsymbol{F}_p
-=\boldsymbol{F}_{p,n}
-+\sum_i\boldsymbol{u}_i\otimes\nabla N_{pi}.
-```
-
-For background damping coefficient $`c_b`$, the soft incremental potential is
-
-```math
-\Pi_S
-=\Pi_{pred}
-+\Delta t^2\sum_pV_{p,0}\Psi(\boldsymbol{F}_p),
-```
-
-```math
-\Pi_{pred}
-=\sum_i
-\left(
-\frac{1}{2}m_i(1+c_b\Delta t)\|\boldsymbol{u}_i\|^2
--m_i
-\left[
-\boldsymbol{v}_{i,n}\Delta t
-+\boldsymbol{g}\Delta t^2
-\right]\cdot\boldsymbol{u}_i
-\right).
-```
-
-Its grid residual is
-
-```math
-\boldsymbol{r}_i^S
-=m_i(1+c_b\Delta t)\boldsymbol{u}_i
--m_i\boldsymbol{v}_{i,n}\Delta t
--m_i\boldsymbol{g}\Delta t^2
-+\Delta t^2\sum_pV_{p,0}
-\boldsymbol{P}_p\nabla N_{pi},
-```
-
-where
-
-```math
-\boldsymbol{P}_p
-=\frac{\partial\Psi}{\partial\boldsymbol{F}_p}.
-```
-
-With material tangent
-
-```math
-\mathbb{C}_p
-=\frac{\partial^2\Psi}{\partial\boldsymbol{F}_p^2},
-```
-
-the grid tangent has the form
-
-```math
-\boldsymbol{K}_{ij}^S
-=m_i(1+c_b\Delta t)\delta_{ij}\boldsymbol{I}
-+\Delta t^2\sum_pV_{p,0}
-\boldsymbol{B}_{pi}^T\mathbb{C}_p\boldsymbol{B}_{pj}.
-```
-
-The supported Neo-Hookean, Hencky, Gent, and Hydrogel energies are maintained
-in the
-[shared constitutive-model theory](../physics_model/constitutive_model/README.md).
-This soft route is hyperelastic; finite-strain plasticity belongs to the
-continuum-solid MPM route below.
-
-### 12. Soft--soft Barrier IPC and exact grid pullback
-
-Let $`A_p`$ be the lumped surface measure of soft point $`p`$. If no explicit
-surface quadrature is available, use
-
-```math
-A_p=V_{p,0}^{2/3}.
-```
-
-For two surface points,
-
-```math
-\boldsymbol{r}=\boldsymbol{x}_p-\boldsymbol{x}_q,
-\qquad
-s=\boldsymbol{r}\cdot\boldsymbol{r},
-```
-
-```math
-A_{pq}=\frac{A_p+A_q}{2}.
-```
-
-The ordinary IPC contribution is
-
-```math
-E_{pq}^{c}
-=\Delta t^2A_{pq}b(s).
-```
-
-Its relative gradient and Hessian are
-
-```math
-\boldsymbol{g}_r
-=2\Delta t^2A_{pq}b'(s)\boldsymbol{r},
-```
-
-```math
-\boldsymbol{H}_r
-=\Delta t^2A_{pq}
-\left[
-4b''(s)\boldsymbol{r}\boldsymbol{r}^T
-+2b'(s)\boldsymbol{I}
-\right].
-```
-
-The point gradients are
-
-```math
-\boldsymbol{g}_p=\boldsymbol{g}_r,
-\qquad
-\boldsymbol{g}_q=-\boldsymbol{g}_r.
-```
-
-Pulling them through both MPM supports gives
-
-```math
-\boldsymbol{r}_i^c
-=N_{pi}\boldsymbol{g}_p+N_{qi}\boldsymbol{g}_q,
-```
-
-```math
-\boldsymbol{K}_{ij}^c
-=\sum_{\alpha\in\{p,q\}}
-\sum_{\beta\in\{p,q\}}
-N_{\alpha i}
-\boldsymbol{H}_{\alpha\beta}
-N_{\beta j}.
-```
-
-Partition of unity preserves the common-translation null mode. The scalar
-barrier and regularized friction potential are defined in the
-[shared IPC theory](../physics_model/contact_model/README.md#incremental-potential-contact).
-
-### 13. Soft-MPM--AffineBody mesh IPC
-
-For soft point $`p`$ and AffineBody surface vertex $`v`$,
-
-```math
-\boldsymbol{x}_p
-=\boldsymbol{x}_{p,n}
-+\sum_iN_{pi}\boldsymbol{u}_i,
-```
-
-```math
-\boldsymbol{x}_v^A
-=\sum_{a=0}^{3}W_{va}\boldsymbol{y}_a,
-\qquad
-\sum_{a=0}^{3}W_{va}=1.
-```
-
-For a point--triangle stencil with local sites
-$`\boldsymbol{z}_s`$, write every site as
-
-```math
-\boldsymbol{z}_s
-=\sum_AB_{sA}\boldsymbol{q}_A,
-\qquad
-\boldsymbol{q}=(\boldsymbol{y},\boldsymbol{u}).
-```
-
-The soft site uses supports $`N_{pi}\boldsymbol{I}`$ and each affine vertex
-uses supports $`W_{va}\boldsymbol{I}`$. If the local contact energy has blocks
-
-```math
-\boldsymbol{g}_s
-=\frac{\partial E_c}{\partial\boldsymbol{z}_s},
-\qquad
-\boldsymbol{H}_{st}
-=\frac{\partial^2E_c}
-{\partial\boldsymbol{z}_s\partial\boldsymbol{z}_t},
-```
-
-the exact fully coupled pullback is
-
-```math
-\boldsymbol{r}_A^c
-=\sum_sB_{sA}^T\boldsymbol{g}_s,
-```
-
-```math
-\boldsymbol{K}_{AB}^c
-=\sum_s\sum_t
-B_{sA}^T\boldsymbol{H}_{st}B_{tB}.
-```
-
-The mixed face--vertex measure is
-
-```math
-A_{FV}=\frac{A_p}{4},
-```
-
-so its barrier energy is
-
-```math
-E_{FV}^{c}
-=\Delta t^2A_{FV}b(d_{PT}^2).
-```
-
-With AffineBody self energy $`\Pi_A`$, the coupled potential is
-
-```math
-\Pi_{SA}
-=\Pi_A(\boldsymbol{y})
-+\Pi_S(\boldsymbol{u})
-+\sum E_{SS}^{c}
-+\sum E_{SA}^{c}
-+D_f.
-```
-
-The Newton system is
-
-```math
-\left(
-\boldsymbol{K}_{AA}+\boldsymbol{K}_{AA}^{c}
-\right)\Delta\boldsymbol{y}
-+\boldsymbol{K}_{AS}^{c}\Delta\boldsymbol{u}
-=-\left(\boldsymbol{r}_A+\boldsymbol{r}_A^c\right),
-```
-
-```math
-\boldsymbol{K}_{SA}^{c}\Delta\boldsymbol{y}
-+\left(
-\boldsymbol{K}_{SS}+\boldsymbol{K}_{SS}^{c}
-\right)\Delta\boldsymbol{u}
-=-\left(\boldsymbol{r}_S+\boldsymbol{r}_S^c\right).
-```
-
-The nonzero off-diagonal blocks are the direct soft--affine coupling. Lagged
-friction freezes the closest coordinates, normal, and normal-force magnitude
-during each Newton solve. Inner Newton and refreshed, unapplied probes measure
-ABD surface displacement and soft-particle displacement plus mechanical-grid
-spacing times the displacement gradient, all divided by `dt`. Template rotation
-and scale enter through the same physical support gradients as force assembly;
-affine controls and almost-empty grid modes are not measured as physical motion.
-The convergence probe is unclamped. The accepted step satisfies
-
-```math
-\alpha_{max}
-=\min\left(
-1,
-\alpha_A,
-\alpha_S,
-\alpha_{SS},
-\alpha_{SA}
-\right),
-```
-
-where the bounds respectively protect AffineBody deformation/self-contact,
-soft deformation, soft--soft contact, and mixed point--triangle contact.
-
 ### 15. Solid MPM--AffineBody IPC and plasticity
 
 The continuum-solid MPM formulation uses active grid displacements and AffineBody controls
@@ -1707,7 +1420,7 @@ from 390--463 with strict solves and 129--157 with inexact solves; timing
 remains model dependent.
 The [solid-bed example](../../examples/mpdem/AffineBody/ABDImpactDP/direct_mpm_abd_impact.py)
 uses nonassociated DP with a zero dilation angle by default and accepts
-`--no-inexact-newton` and `--dilation-angle`. LSMPM soft--ABD remains hyperelastic.
+`--no-inexact-newton` and `--dilation-angle`.
 
 The common feasible line-search limit is
 
@@ -1991,22 +1704,14 @@ capacities should be fixed before the coupled engine is built.
 The standard MPDEM/DEMPM and CFDEM loops are explicit. The four bounded retry
 keys (`enable_step_retry`, `step_retry_max_retries`,
 `step_retry_reduction`, and `step_retry_minimum_timestep`) are accepted only
-for the fully coupled LSMPM Soft-Affine and solid MPM--AffineBody IPC routes,
+for the fully coupled solid MPM--AffineBody IPC route,
 whose coupled device states are transactional. All public coupling facades
 expose `diagnostics_snapshot()`; explicit routes report common progress and
-the fully coupled routes add nonlinear/contact failure details.
+the fully coupled route adds nonlinear/contact failure details.
 
-The LSMPM Soft-Affine IPC route is split by responsibility:
-`SoftAffineIPCBase.py` owns shared state and transfer helpers,
-`SoftAffineIPCOperator.py` owns device contact assembly,
-and `SoftAffineIPCEngine.py` owns the selected advance/retry lifecycle. Optional cross-contact
-and friction modes are bound when the engine is initialized; physical
-nonlinear convergence and retry acceptance remain runtime decisions.
-
-Both MPM--ABD IPC routes rebuild BVH topology on device whenever they generate
-a new current or swept candidate list. Soft-Affine mixed PT contact uses
-`DynamicBVHBroadPhase` directly; direct MPM--ABD uses the same backend through
-`DirectAffineIPCAssembler` / `FEMPMIPCAssembler`. ABD self-contact uses its
+Continuum MPM--ABD IPC rebuilds BVH topology on device for current and
+swept candidate lists through `DirectAffineIPCAssembler` / `FEMPMIPCAssembler`.
+ABD self-contact uses its
 own rebuilt LBVH, including refreshed body labels and stackless escape links.
 Prepared candidate reuse retains its existing geometry/direction boundary.
 
@@ -2016,7 +1721,7 @@ available only through continuum-solid MPM.
 
 ## Tests
 
-Coupling lifecycle and soft-affine IPC tests are under `tests/unit/mpdem/`.
+Coupling lifecycle and continuum IPC tests are under `tests/unit/mpdem/`.
 Verification cases are under `tests/verification/mpdem/`.
 `test_incompressible_coupling_kernels.py` exercises the production Taichi
 kernels for porosity continuity, conservative drag transfer, mixed-density

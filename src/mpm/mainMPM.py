@@ -834,11 +834,11 @@ class MPM(SolverDiagnosticsMixin):
             from src.mpm.generator.Ground import Ground
 
             if self.sims.configuration == "TLMPM":
-                from src.mpm.soft_particle.IPCTLMPM import IPCTLMPM
+                from src.mpm.engines.direct.IPCTLMPM import IPCTLMPM
 
                 engine_cls = IPCTLMPM
             else:
-                from src.mpm.soft_particle.IPCULMPM import IPCULMPM
+                from src.mpm.engines.direct.IPCULMPM import IPCULMPM
 
                 engine_cls = IPCULMPM
             if self.direct_ground is None:
@@ -946,14 +946,14 @@ class MPM(SolverDiagnosticsMixin):
         if not self.sims.is_direct_backend():
             raise BackendError("MPM.differentiable requires mpm_backend='Direct'")
         self.add_essentials()
-        from src.mpm.soft_particle.IPCULMPM import IPCULMPM
+        from src.mpm.engines.direct.IPCULMPM import IPCULMPM
 
         if not isinstance(self.enginer, IPCULMPM):
             raise ConfigurationError("MPM.differentiable requires implicit ULMPM with BarrierIPC contact")
         if self.first_run:
             self.enginer.initial_simulation()
             self.first_run = False
-        from src.mpm.soft_particle.DifferentiableMPM import DifferentiableMPM
+        from src.mpm.engines.direct.DifferentiableMPM import DifferentiableMPM
 
         return DifferentiableMPM(self.enginer, steps=steps)
 

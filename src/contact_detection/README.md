@@ -27,7 +27,7 @@ FEM retains PT/EE filtering and compact output around the shared LBVH. NURBS
 and ABD queries use device-exported escape links for stackless traversal.
 IPC regenerates the LBVH topology on device whenever it generates a new
 current or swept candidate list. This applies to ABD, FEM triangle contact
-and its implicit coupled consumers (FEM--ABD, FEM--MPM, direct MPM--ABD and soft--ABD), and
+and its implicit coupled consumers (FEM--ABD, FEM--MPM, and direct MPM--ABD), and
 IGA--MPM surface/span queries. Each rebuild also refreshes topology-dependent
 escape links and ABD homogeneous-body exclusion labels. An already prepared
 swept candidate list may still serve backtracking along the direction it bounds;
@@ -304,8 +304,7 @@ Lagged IPC defaults separate the inner Newton correction from the outer
 friction correction: Newton uses `1e-8`, friction uses `1e-7`.
 ABD and FEM measure surface/nodal correction velocity in m/s; MPM and IGA-MPM
 retain their represented-motion/strain correction measures. These are not
-force residuals. The absolute linear residual default is `1e-14` for ABD
-(including the soft-affine path), and `1e-12` for FEM, FEM-ABD, FEM-MPM,
+force residuals. The absolute linear residual default is `1e-14` for ABD and `1e-12` for FEM, FEM-ABD, FEM-MPM,
 IPC-MPM and IGA-MPM. FEM and its ABD/MPM couplings, and IGA-MPM,
 also default to a `1e-12` relative linear
 threshold, so a large initial residual does not demand unattainable absolute

@@ -888,14 +888,13 @@ class SceneManager(object):
         force_local_damping=None,
         torque_local_damping=None,
     ):
-        mixed_lsmpm_ipc = sims.scheme == "LSMPM" and getattr(sims, "lsmpm_soft_rigid_contact", "DEM") == "IPC"
-        if not mixed_lsmpm_ipc:
-            self.check_rigid_body_number(sims, rigid_body_number=1)
+        if sims.scheme != "AffineBody":
+            raise SimulationStateError("Affine bodies require the AffineBody scheme")
+        self.check_rigid_body_number(sims, rigid_body_number=1)
         if name not in self.affine_templates:
             raise KeyError(f"Template name: {name} is not set before")
         template = self.affine_templates[name]
-        if not mixed_lsmpm_ipc:
-            self.check_surface_node_number(sims, surface_node_number=template.vertices.shape[0])
+        self.check_surface_node_number(sims, surface_node_number=template.vertices.shape[0])
         self.affine_bodies.append(
             {
                 "template": template,
@@ -913,13 +912,12 @@ class SceneManager(object):
                 "TorqueLocalDamping": torque_local_damping if torque_local_damping is not None else None,
             }
         )
-        if not mixed_lsmpm_ipc:
-            self.connectivity = np.append(self.connectivity, template.faces + self.surfaceNum[0]).reshape(-1, 3)
-            self.face_index.append(template.faces.shape[0])
-            self.vertice_index.append(template.vertices.shape[0])
-            self.particleNum[0] += 1
-            self.rigidNum[0] += 1
-            self.surfaceNum[0] += template.vertices.shape[0]
+        self.connectivity = np.append(self.connectivity, template.faces + self.surfaceNum[0]).reshape(-1, 3)
+        self.face_index.append(template.faces.shape[0])
+        self.vertice_index.append(template.vertices.shape[0])
+        self.particleNum[0] += 1
+        self.rigidNum[0] += 1
+        self.surfaceNum[0] += template.vertices.shape[0]
 
     def add_affine_joint(self, joint):
         if not isinstance(joint, dict):

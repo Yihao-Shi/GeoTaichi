@@ -104,10 +104,8 @@ swept control hull conservative for the moving rational curve/surface.
 - DEM affine bodies and the mesh differentiable IPC projector use swept
   neighbor candidates, followed by point--triangle and edge--edge CCD/ACCD.
 - IGA--MPM queries swept surface and (3D) knot-span BVHs per particle sample.
-- Direct MPM and soft--soft MPDEM first screen swept body boxes, then screen
-  each candidate point pair's swept boxes before point--point CCD/ACCD.
-- MPDEM soft--affine mesh contact uses the existing mixed swept BVH. Level-set
-  bodies retain their swept body boxes and level-set distance advancement.
+- Direct MPM screens swept body boxes and each candidate point pair's swept
+  boxes before point--point CCD/ACCD.
 - Infinite planes retain exact linear-gap checks; material determinant bounds
   remain separate from geometric collision detection.
 
@@ -135,4 +133,4 @@ real cubic roots, analytic TOIs, coplanar fallback, initial intersection,
 finite clearance, common-translation invariance, and point--NURBS relative
 motion. The shared IPC NURBS tests compare virtual moving curve/surface queries
 against explicitly moved control meshes. Higher-level tests verify the device
-reductions in FEM, affine bodies, soft particles, MPM, and IGAMPM.
+reductions in FEM, affine bodies, MPM, and IGAMPM.

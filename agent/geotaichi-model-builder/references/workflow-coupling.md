@@ -92,8 +92,8 @@ The coupled facade can detect a DEM-owned LSMPM soft/rigid scene and route to
 its dedicated runner. This query is orchestration, not configuration. Build the
 DEM LSMPM scene correctly, keep the ordinary MPM allocation empty where the
 route requires it, install recorder/output through the public workflow, and use
-the critical-timestep check. Mixed soft--AffineBody IPC has separate implicit
-solver/contact ownership and backend restrictions.
+the critical-timestep check. Soft-particle motion and contact use the explicit
+LSMPM route.
 
 ## 6. Validation
 
@@ -267,8 +267,7 @@ refresh once, and evaluate an unapplied, unclamped correction probe. Direct MPM
 uses the shared `src/mpm/engines/direct/Convergence.py` measure in native IPC,
 FEM--MPM, IGA--MPM, and MPM--ABD: particle motion, grid-spacing-scaled gradient,
 and axisymmetric hoop increment. FEM measures physical nodes; ABD measures
-physical surface vertices. SoftParticle--ABD also measures soft-point gradients
-with world-space template scaling. Force-based routes retain their first force
+physical surface vertices. Force-based routes retain their first force
 reference across friction refreshes, resetting it per attempt. Nonassociated DP
 requires force, correction, prescribed motion, and contact convergence together,
 including after friction refresh; terminal inexact corrections need strict

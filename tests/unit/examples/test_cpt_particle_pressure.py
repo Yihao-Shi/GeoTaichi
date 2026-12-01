@@ -16,7 +16,7 @@ def test_cpt_particle_pressure_follows_material_points(taichi_runtime, tmp_path,
     from src.igampm.engines.ImplicitEngine import ImplicitEngineMixin
     from src.mpm import MPM
     from src.mpm import config
-    from src.mpm.soft_particle.IPCULMPM import IPCULMPM
+    from src.mpm.engines.direct.IPCULMPM import IPCULMPM
     from src.utils.linalg import no_operation
 
     monkeypatch.setattr(config, "DYNAMIC", False)

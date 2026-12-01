@@ -7,7 +7,6 @@ from src.fem.engines.ImplicitFEM import ImplicitFEM
 from src.iga.engines.ImplicitIGA import ImplicitIGA
 from src.igampm.engines.CoupledEngine import Engine as IGAMPMEngine
 from src.mpm.engines.direct.MPMSolver import MPMSolver
-from src.mpdem.engines.SoftAffineIPCEngine import SoftAffineIPCEngine
 from src.utils.StepRetry import StepRetryPolicy
 from src.utils.SolverRuntime import StepSchedule
 from src.utils.errors import IGAConvergenceError, MPMConvergenceError, NewtonConvergenceError
@@ -144,9 +143,8 @@ def test_igampm_retry_uses_transactional_substep():
     assert engine.time == 0.5
 
 
-@pytest.mark.parametrize("engine_type", [AffineBodyEngine, SoftAffineIPCEngine])
-def test_affine_retry_controllers_accept_reduced_timestep(engine_type):
-    engine = engine_type()
+def test_affine_retry_controller_accepts_reduced_timestep():
+    engine = AffineBodyEngine()
     engine.step_retry = _retry_policy()
     engine.history = []
     engine.last_failure = None
@@ -171,13 +169,9 @@ def test_affine_retry_controllers_accept_reduced_timestep(engine_type):
         if len(calls) == 1:
             raise RuntimeError("Newton solve did not converge")
 
-    if engine_type is SoftAffineIPCEngine:
-        engine.requested_friction_iterations = 1
-        engine.advance = lambda sims, _requested: attempt(sims, None)
-    else:
-        engine._step_once = attempt
+    engine._step_once = attempt
     simulation = _Simulation()
-    engine_type.step(engine, simulation, None)
+    engine.step(simulation, None)
 
     assert calls == [1.0, 0.5]
     assert simulation.delta == 0.5

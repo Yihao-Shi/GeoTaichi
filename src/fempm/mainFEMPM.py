@@ -378,8 +378,8 @@ class FEMPM(SolverDiagnosticsMixin):
         if self.mpm.sims.dimension not in (2, 3):
             raise ConfigurationError("FEMPM IPC requires dimension=2 or 3")
         if isinstance(self.contactor.model, IPCModel):
-            if self.mpm.sims.soft_particle and bool(getattr(self.fem.scene.material, "is_cloth", False)):
-                raise NotImplementedError("soft-particle MPM--cloth IPC coupling is intentionally unsupported")
+            if self.mpm.sims.soft_particle:
+                raise NotImplementedError("FEMPM IPC requires continuum MPM")
             if not self.mpm.sims.is_direct_backend():
                 raise BackendError(
                     "FEMPM IPC requires mpm_backend='Direct' so MPM active "

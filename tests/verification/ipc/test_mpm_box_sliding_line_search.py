@@ -8,7 +8,7 @@ import src.mpm.config as config
 
 from src.mpm.generator.Body import Body
 from src.mpm.generator.Ground import Ground
-from src.mpm.soft_particle.IPCULMPM import IPCULMPM
+from src.mpm.engines.direct.IPCULMPM import IPCULMPM
 
 pytestmark = [
     pytest.mark.verification,

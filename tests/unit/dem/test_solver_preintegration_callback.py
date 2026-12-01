@@ -91,17 +91,3 @@ def test_servo_python_callback_bypasses_taichi_kernel_wrapping():
     engine.set_servo_mechanism(sims, callback)
 
     assert engine.callback is callback
-
-
-def test_soft_affine_solver_rejects_an_undefined_preintegration_stage():
-    import pytest
-
-    from src.mpdem.engines.SoftAffineIPCBase import SoftAffineIPCSolver
-
-    solver = SoftAffineIPCSolver.__new__(SoftAffineIPCSolver)
-    solver.postprocess = []
-
-    solver.set_preintegration_callback_function(None)
-    solver.clear_preintegration_callback_functions()
-    with pytest.raises(ValueError, match="does not expose a state"):
-        solver.set_preintegration_callback_function(lambda: None)

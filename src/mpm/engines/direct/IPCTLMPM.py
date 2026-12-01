@@ -3,7 +3,7 @@ import taichi as ti
 
 import src.mpm.config as config
 from src.mpm.engines.direct.ImplicitTLMPM import ImplicitTLMPM
-from src.mpm.soft_particle.IPCMPM import IPCMPM
+from src.mpm.engines.direct.IPCMPM import IPCMPM
 from src.mpm.generator.Ground import Ground
 from src.utils.RuntimeHook import runtime_checkpoint
 

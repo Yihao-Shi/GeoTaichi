@@ -66,11 +66,7 @@ def _partition_data():
 
 
 def _marker_atoms(expression):
-    return {
-        token
-        for token in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", expression)
-        if token not in {"and", "or", "not"}
-    }
+    return {token for token in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", expression) if token not in {"and", "or", "not"}}
 
 
 def test_partition_schema_paths_and_marker_registration_are_consistent():
@@ -130,9 +126,7 @@ def test_migrated_igampm_ipc_files_are_in_the_ipc_partition(path, expected):
 
 
 def test_explicit_igampm_dem_contact_is_dem_but_not_ipc():
-    markers = _markers(
-        "tests/integration/igampm/test_igampm_explicit_dem_contact.py"
-    )
+    markers = _markers("tests/integration/igampm/test_igampm_explicit_dem_contact.py")
     assert {"integration", "igampm", "iga", "mpm", "dem", "contact"} <= markers
     assert "ipc" not in markers
 
@@ -152,9 +146,7 @@ def test_block_hash_triplet_files_receive_assembly_backend_markers(path):
 
 
 def test_scalar_coordinate_sparse_hash_reduction_remains_coo_only():
-    markers = _markers(
-        "tests/unit/iga/assembly/test_coordinate_sparse_hash_reduction.py"
-    )
+    markers = _markers("tests/unit/iga/assembly/test_coordinate_sparse_hash_reduction.py")
     assert {"unit", "iga", "assembly", "coo"} <= markers
     assert "hash_triplet" not in markers
 
@@ -210,9 +202,7 @@ def test_contact_aware_ipc_marks_only_assembly_nodes_as_hash_triplet():
     )
     assembly_markers = _markers(
         path,
-        node_name=(
-            "test_taichi_monolithic_assembly_merges_blocks_and_eliminates_dirichlet"
-        ),
+        node_name=("test_taichi_monolithic_assembly_merges_blocks_and_eliminates_dirichlet"),
     )
     assert {"ipc", "contact"} <= geometry_markers
     assert "hash_triplet" not in geometry_markers
@@ -239,9 +229,7 @@ def test_assemble_type_callspec_remains_the_parameterized_backend_oracle():
 def test_testing_meta_nodes_do_not_classify_themselves():
     markers = _markers(
         "tests/unit/testing/test_test_taxonomy.py",
-        node_name=(
-            "test_ipc_hash_triplet_matrix_free_coo_output[HashTriplet]"
-        ),
+        node_name=("test_ipc_hash_triplet_matrix_free_coo_output[HashTriplet]"),
         parameters={"assemble_type": "COO"},
     )
     assert markers == {"unit"}
@@ -256,9 +244,7 @@ def test_coo_uses_a_lexical_boundary_but_compound_mapping_is_preserved():
         "tests/unit/iga/solver/test_iga_backend.py",
         node_name="test_iga_backend_solves_with_coo_taichi_pcg",
     )
-    coordinate_sparse = _markers(
-        "tests/unit/iga/assembly/test_coordinate_sparse_hash_reduction.py"
-    )
+    coordinate_sparse = _markers("tests/unit/iga/assembly/test_coordinate_sparse_hash_reduction.py")
 
     assert "coo" not in coordinates
     assert "coo" in explicit_coo
@@ -276,11 +262,6 @@ def test_coo_uses_a_lexical_boundary_but_compound_mapping_is_preserved():
         (
             "tests/integration/mpm/test_ipc_soft_soft_friction_assembly.py",
             "test_soft_particle_contact_compaction_has_stable_device_raw_slots",
-            {"hash_triplet"},
-        ),
-        (
-            "tests/unit/mpdem/test_ipc_soft_affine_official_flow.py",
-            "test_mixed_fully_implicit_pt_scattered_full_jacobian_matches_fd",
             {"hash_triplet"},
         ),
         (

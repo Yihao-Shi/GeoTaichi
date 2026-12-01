@@ -35,7 +35,7 @@ def _build_point_plane_contact(
     from src.mpm.engines.direct.ImplicitULMPM import ImplicitULMPM
     from src.mpm.generator.Body import Body
     from src.mpm.generator.Ground import Ground
-    from src.mpm.soft_particle.IPCMPM import IPCMPM
+    from src.mpm.engines.direct.IPCMPM import IPCMPM
 
     config.set_dimension(2)
     bodies = Body()
@@ -394,7 +394,7 @@ def test_plastic_equilibrium_adjoint_uses_exact_consistent_tangent(tmp_path, mat
 
 def test_complete_plastic_particle_trajectory_vjp_matches_directional_fd(tmp_path):
     from src.mpm import DifferentiableMPM
-    from src.mpm.soft_particle.IPCULMPM import IPCULMPM
+    from src.mpm.engines.direct.IPCULMPM import IPCULMPM
 
     def build():
         _, mpm, contact = _build_point_plane_contact(
@@ -902,7 +902,7 @@ def test_complete_fully_implicit_residual_jacobian_by_finite_difference(
 def test_fully_implicit_mode_rejects_lagged_outer_iterations():
     # Validation is deliberately covered through the public constructor by the
     # production test above; this small check documents the accepted mode name.
-    from src.mpm.soft_particle.IPCMPM import IPCMPM as _IPCMPM__normalize_friction_mode_owner
+    from src.mpm.engines.direct.IPCMPM import IPCMPM as _IPCMPM__normalize_friction_mode_owner
 
     assert (
         _IPCMPM__normalize_friction_mode_owner._normalize_friction_mode("fully_implicit_experimental")

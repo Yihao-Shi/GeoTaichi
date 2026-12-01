@@ -11,7 +11,7 @@ import pytest
 def test_public_ipc_precision_reaches_both_solver_layers(taichi_runtime, monkeypatch, configuration, override):
     from src.mpm.mainMPM import MPM
 
-    wrapper = importlib.import_module("src.mpm.soft_particle.IPC" + configuration)
+    wrapper = importlib.import_module("src.mpm.engines.direct.IPC" + configuration)
     captured = {}
 
     def inner(*args, **kwargs):

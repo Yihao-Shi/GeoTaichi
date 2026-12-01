@@ -94,8 +94,8 @@ def test_igampm_ipc_hash_contact_is_symmetric_for_ul_and_tl(
 ):
     config.set_dimension(2)
 
-    from src.mpm.soft_particle.IPCULMPM import IPCULMPM
-    from src.mpm.soft_particle.IPCTLMPM import IPCTLMPM
+    from src.mpm.engines.direct.IPCULMPM import IPCULMPM
+    from src.mpm.engines.direct.IPCTLMPM import IPCTLMPM
 
     _run_ipc_contact_case(IPCULMPM, "UL", tmp_path / "ul")
     _run_ipc_contact_case(IPCTLMPM, "TL", tmp_path / "tl")

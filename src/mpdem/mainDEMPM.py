@@ -152,12 +152,8 @@ class DEMPM(SolverDiagnosticsMixin):
             reduction=DictIO.get_alternative(solver, "step_retry_reduction", 0.5),
             minimum_timestep=DictIO.get_alternative(solver, "step_retry_minimum_timestep", 0.0),
         )
-        soft_affine_ipc = self.dem.sims.scheme == "LSMPM" and self.dem.sims.lsmpm_soft_rigid_contact == "IPC"
-        direct_affine_ipc = self.is_direct_mpm_affine_ipc()
-        if retry_policy.enabled and not (soft_affine_ipc or direct_affine_ipc):
-            raise ValueError(
-                "DEMPM/CFDEM step retry is available only for monolithic " "Soft-Affine or Direct-MPM--AffineBody IPC"
-            )
+        if retry_policy.enabled and not self.is_direct_mpm_affine_ipc():
+            raise ValueError("DEMPM/CFDEM step retry is available only for Direct MPM--AffineBody IPC")
         self.sims.enable_step_retry = retry_policy.enabled
         self.sims.step_retry_max_retries = retry_policy.maximum_retries
         self.sims.step_retry_reduction = retry_policy.reduction
@@ -170,10 +166,7 @@ class DEMPM(SolverDiagnosticsMixin):
         self.sims.set_adaptive_timestep(DictIO.get_alternative(solver, "AdaptiveStep", False))
         self.sims.set_save_interval(DictIO.get_essential(solver, "SaveInterval"))
         self.sims.set_save_path(DictIO.get_alternative(solver, "SavePath", "OutputData"))
-        mpm_solver = dict(solver)
-        if soft_affine_ipc:
-            mpm_solver["enable_step_retry"] = False
-        self.mpm.set_solver(mpm_solver, log=False)
+        self.mpm.set_solver(solver, log=False)
         dem_solver = dict(solver)
         dem_solver["Timestep"] = self.sims.dem_timestep
         self.dem.set_solver(dem_solver, log=False)
@@ -793,10 +786,6 @@ class DEMPM(SolverDiagnosticsMixin):
                     self.dem.solver.recorder, self.mpm.recorder, self.mpm.sims
                 )
             if self.dem.sims.scheme == "AffineBody":
-                self.dem.solver.solve(self.dem.scene)
-                self.dem.first_run = False
-                return
-            if hasattr(self.dem, "is_lsmpm_soft_affine_ipc") and self.dem.is_lsmpm_soft_affine_ipc():
                 self.dem.solver.solve(self.dem.scene)
                 self.dem.first_run = False
                 return

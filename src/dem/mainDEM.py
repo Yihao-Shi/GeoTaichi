@@ -86,7 +86,9 @@ class DEM(SolverDiagnosticsMixin):
                 kwargs, "soft_rigid_contact", DictIO.get_alternative(kwargs, "lsmpm_soft_rigid_contact", None)
             )
             if soft_rigid_contact is not None:
-                self.sims.set_lsmpm_soft_rigid_contact(soft_rigid_contact)
+                contact = str(soft_rigid_contact).replace("_", "").replace("-", "").replace(" ", "").lower()
+                if contact not in ("dem", "explicit", "explicitdem"):
+                    raise ConfigurationError("LSMPM soft-rigid contact requires explicit DEM")
             soft_reinit = DictIO.get_alternative(
                 kwargs,
                 "soft_levelset_reinitialization",
@@ -131,11 +133,9 @@ class DEM(SolverDiagnosticsMixin):
             reduction=DictIO.get_alternative(solver, "step_retry_reduction", 0.5),
             minimum_timestep=DictIO.get_alternative(solver, "step_retry_minimum_timestep", 0.0),
         )
-        retry_supported = self.sims.scheme == "AffineBody" or (
-            self.sims.scheme == "LSMPM" and self.sims.lsmpm_soft_rigid_contact == "IPC"
-        )
+        retry_supported = self.sims.scheme == "AffineBody"
         if retry_policy.enabled and not retry_supported:
-            raise ValueError("DEM step retry is available only for implicit AffineBody " "or LSMPM Soft-Affine IPC")
+            raise ValueError("DEM step retry is available only for implicit AffineBody")
         self.sims.enable_step_retry = retry_policy.enabled
         self.sims.step_retry_max_retries = retry_policy.maximum_retries
         self.sims.step_retry_reduction = retry_policy.reduction
@@ -242,9 +242,7 @@ class DEM(SolverDiagnosticsMixin):
         self.sims.define_work_load()
 
         self.sims.set_body_coordination_number(DictIO.get_alternative(memory, "body_coordination_number", 16))
-        affine_ipc = self.sims.scheme == "AffineBody" or (
-            self.sims.scheme == "LSMPM" and self.sims.lsmpm_soft_rigid_contact == "IPC"
-        )
+        affine_ipc = self.sims.scheme == "AffineBody"
         if affine_ipc:
             reject_contact_pair_limits(memory, "max_point_triangle_pairs", "max_edge_edge_pairs")
             coordination = DictIO.get_alternative(memory, "contact_coordination_number", None)
@@ -529,8 +527,8 @@ class DEM(SolverDiagnosticsMixin):
         self.generator.read_body_file(body, self.sims, self.scene)
 
     def add_joint(self, joint):
-        if self.sims.scheme != "AffineBody" and not self.is_lsmpm_soft_affine_ipc():
-            raise ConfigurationError("AffineBody joints require the AffineBody scheme or LSMPM-Affine IPC coupling")
+        if self.sims.scheme != "AffineBody":
+            raise ConfigurationError("AffineBody joints require the AffineBody scheme")
         if self.enginer is not None and getattr(self.enginer, "operator", None) is not None:
             raise ConfigurationError("AffineBody joints must be added before the first simulation run")
         self.scene.add_affine_joint(joint)
@@ -576,22 +574,6 @@ class DEM(SolverDiagnosticsMixin):
 
         return DifferentiableABD(self.enginer, steps)
 
-    def differentiable_soft_affine(self, steps):
-        """Create a soft MPM-ABD trajectory tape; plastic soft materials are rejected."""
-        if self.enginer is None:
-            self.add_essentials()
-        from src.mpdem.engines.SoftAffineIPCEngine import SoftAffineIPCEngine
-
-        if not isinstance(self.enginer, SoftAffineIPCEngine):
-            raise SimulationStateError("differentiable_soft_affine requires LSMPM-Affine IPC coupling")
-        if self.enginer.operator is None:
-            self.enginer.initialize(self.sims, self.scene)
-        from src.mpdem.engines.DifferentiableSoftAffine import (
-            DifferentiableSoftAffine,
-        )
-
-        return DifferentiableSoftAffine(self.enginer, self.sims, self.scene, steps)
-
     def add_wall(self, body):
         self.generator.add_wall(body, self.sims, self.scene)
 
@@ -617,9 +599,7 @@ class DEM(SolverDiagnosticsMixin):
         self.contactor.particle_wall_initialize(self.sims)
 
     def add_property(self, materialID1, materialID2, property, dType="all"):
-        if self.sims.scheme == "AffineBody" or (
-            self.sims.scheme == "LSMPM" and self.sims.lsmpm_soft_rigid_contact == "IPC"
-        ):
+        if self.sims.scheme == "AffineBody":
             self.scene.add_affine_contact_property(materialID1, materialID2, property, dType)
             return
         if self.contactor is None:
@@ -755,22 +735,14 @@ class DEM(SolverDiagnosticsMixin):
         if self.enginer is None:
             if self.sims.scheme == "AffineBody":
                 self.enginer = AffineBodyEngine(self.scene, self.contactor)
-            elif self.is_lsmpm_soft_affine_ipc():
-                from src.mpdem.engines.SoftAffineIPCEngine import SoftAffineIPCEngine
-
-                self.enginer = SoftAffineIPCEngine()
             else:
                 self.enginer = ExplicitEngine(self.scene, self.contactor)
         self.enginer.choose_engine(self.sims, self.scene)
-        if self.sims.scheme == "LSMPM" and len(self.scene.affine_bodies) > 0:
-            self.sims.freeze_lsmpm_soft_rigid_contact()
         self.enginer.set_servo_mechanism(self.sims, callback)
 
     def add_recorder(self):
         if self.recorder is None:
             if self.sims.scheme == "AffineBody":
-                self.recorder = WriteFile(self.sims, None, None, None, self.enginer)
-            elif self.is_lsmpm_soft_affine_ipc():
                 self.recorder = WriteFile(self.sims, None, None, None, self.enginer)
             else:
                 self.recorder = WriteFile(
@@ -781,12 +753,6 @@ class DEM(SolverDiagnosticsMixin):
         if self.solver is None:
             if self.sims.scheme == "AffineBody":
                 self.solver = AffineBodySolver(self.sims, self.generator, self.contactor, self.enginer, self.recorder)
-            elif self.is_lsmpm_soft_affine_ipc():
-                from src.mpdem.engines.SoftAffineIPCBase import SoftAffineIPCSolver
-
-                self.solver = SoftAffineIPCSolver(
-                    self.sims, self.generator, self.contactor, self.enginer, self.recorder
-                )
             else:
                 self.solver = Solver(self.sims, self.generator, self.contactor, self.enginer, self.recorder)
         if DictIO.get_alternative(kwargs, "reset_function", True):
@@ -801,13 +767,6 @@ class DEM(SolverDiagnosticsMixin):
     def add_postfunctions(self, **functions):
         self.solver.set_callback_function(functions)
 
-    def is_lsmpm_soft_affine_ipc(self):
-        return (
-            self.sims.scheme == "LSMPM"
-            and self.sims.lsmpm_soft_rigid_contact == "IPC"
-            and len(self.scene.affine_bodies) > 0
-        )
-
     def add_essentials(self, **kwargs):
         if self.sims.scheme == "AffineBody":
             self.sims.validate_configuration(require_memory=True)
@@ -815,17 +774,6 @@ class DEM(SolverDiagnosticsMixin):
             self.add_recorder()
             self.add_solver(**kwargs)
             self.scene.set_boundary_condition(self.sims)
-            return
-        if self.is_lsmpm_soft_affine_ipc():
-            self.sims.validate_configuration(require_memory=True)
-            self.add_engine(DictIO.get_alternative(kwargs, "callback", None))
-            self.add_recorder()
-            self.add_solver(**kwargs)
-            self.scene.set_boundary_condition(self.sims)
-            if self.sims.is_continue:
-                self.solver.last_save_time = 1.0 * self.sims.current_time
-                self.sims.current_print += 1
-                self.sims.set_is_continue(False)
             return
         self.sims.validate_configuration(require_memory=True)
         if self.contactor is None:

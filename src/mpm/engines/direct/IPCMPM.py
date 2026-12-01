@@ -29,7 +29,7 @@ from src.physics_model.contact_model.ipc.Barrier import Barrier
 from src.physics_model.contact_model.ipc.Friction import Friction
 from src.physics_model.contact_model.ipc.ContactAssembly import scatter_hash_scalar
 from src.physics_model.contact_model.ipc.ContactMeasure import point_contact_measure, symmetric_contact_measure
-from src.mpm.soft_particle.IPCFunction import PointPointDerivative, PointGroundDerivative
+from src.mpm.engines.direct.IPCFunction import PointPointDerivative, PointGroundDerivative
 from src.utils.VectorFunction import add_field, copy_field
 from src.linear_solver.BuildTriplet import BuildTriplet
 from src.utils.MatrixFunction import contraction, flatten_matrix, unflatten_matrix

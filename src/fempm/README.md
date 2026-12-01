@@ -731,8 +731,7 @@ the FEDEM subtriangle-area distribution.
   plastic laws use their shared finite-strain updates and consistent tangents.
   FEM elastoplasticity, TLMPM plasticity, and standalone child FEM/MPM
   IPC are rejected on this coupled path.
-- Continuum-solid MPM may couple to cloth FEM; soft-particle MPM--cloth IPC is
-  intentionally unsupported and raises explicitly.
+- FEMPM IPC requires continuum-solid MPM, including when the FEM child is cloth.
 - Finite-strain Drucker--Prager supports independent `DilationAngle`
   (defaulting to `FrictionAngle`), uses no dilation evolution or hardening,
   and interprets `Cohesion` as a stress. Zero-dilation hydrostatic tension

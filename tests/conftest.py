@@ -22,7 +22,6 @@ from tests.helpers.dimension_isolation import (  # noqa: E402
     pytest_pyfunc_call,
 )
 
-
 # Set the ordinary test process to the canonical 2D configuration, or apply a
 # dimension-isolated child's override, before pytest imports test modules and
 # their Taichi annotations.
@@ -180,67 +179,6 @@ _HASH_TRIPLET_NODE_PATHS = {
     (
         "tests/integration/mpm/test_ipc_soft_soft_friction_assembly.py",
         "test_ground_contact_compaction_is_surface_wall_deterministic",
-    ),
-    # SoftAffine mixed MPM-affine assembly.
-    (
-        "tests/unit/mpdem/test_ipc_soft_affine_official_flow.py",
-        "test_soft_affine_residual_probe_does_not_reset_gpu_triplets",
-    ),
-    (
-        "tests/unit/mpdem/test_ipc_soft_affine_official_flow.py",
-        "test_soft_affine_fully_implicit_triplet_capacity_covers_full_mixed_pt",
-    ),
-    (
-        "tests/unit/mpdem/test_ipc_soft_affine_official_flow.py",
-        "test_soft_affine_lagged_triplet_capacity_covers_two_symmetric_stencils",
-    ),
-    (
-        "tests/unit/mpdem/test_ipc_soft_affine_official_flow.py",
-        "test_soft_affine_triplet_safety_rejects_unsafe_values",
-    ),
-    (
-        "tests/unit/mpdem/test_ipc_soft_affine_official_flow.py",
-        "test_soft_affine_matrix_assembly_reports_triplet_overflow",
-    ),
-    (
-        "tests/unit/mpdem/test_ipc_soft_affine_official_flow.py",
-        "test_soft_affine_cuda_rejects_host_hash_reduction",
-    ),
-    (
-        "tests/unit/mpdem/test_ipc_soft_affine_official_flow.py",
-        "test_soft_affine_lagged_requires_official_projected_spd_pcg",
-    ),
-    (
-        "tests/unit/mpdem/test_ipc_soft_affine_official_flow.py",
-        "test_soft_affine_cuda_hot_loop_has_no_nonlinear_vector_numpy_roundtrip",
-    ),
-    (
-        "tests/unit/mpdem/test_ipc_soft_affine_official_flow.py",
-        "test_soft_affine_merit_jacobian_removes_solver_diagonal_shift",
-    ),
-    (
-        "tests/unit/mpdem/test_ipc_soft_affine_official_flow.py",
-        "test_soft_affine_device_newton_vectors_and_jp_stay_in_taichi_fields",
-    ),
-    (
-        "tests/unit/mpdem/test_ipc_soft_affine_official_flow.py",
-        "test_soft_affine_production_bilateral_pp_kernels_and_frozen_cache",
-    ),
-    (
-        "tests/unit/mpdem/test_ipc_soft_affine_official_flow.py",
-        "test_soft_affine_fi_barrier_retains_exact_negative_curvature",
-    ),
-    (
-        "tests/unit/mpdem/test_ipc_soft_affine_official_flow.py",
-        "test_soft_soft_fully_implicit_friction_full_jacobian_matches_fd",
-    ),
-    (
-        "tests/unit/mpdem/test_ipc_soft_affine_official_flow.py",
-        "test_mixed_fully_implicit_pt_scattered_full_jacobian_matches_fd",
-    ),
-    (
-        "tests/unit/mpdem/test_ipc_soft_affine_official_flow.py",
-        "test_soft_affine_production_mixed_pt_uses_frozen_bilateral_stencil",
     ),
     # Affine-body fully implicit assembly.
     (

@@ -62,12 +62,11 @@ EDITOR_RECOVERY_PREFIXES = (".goutputstream-",)
 MAX_TAICHI_STATIC_EXPANSION = 9
 TAICHI_STATIC_EXPANSION_ROOTS = (
     "src/linear_solver",
-    "src/mpm/soft_particle/IPCMPM.py",
+    "src/mpm/engines/direct/IPCMPM.py",
     "src/physics_model/contact_model/ipc",
     "src/iga",
     "src/dem/engines/AffineBodyOperator.py",
     "src/dem/engines/AffineDiffIPC.py",
-    "src/mpdem/engines/SoftAffineIPCOperator.py",
     "src/physics_model/constitutive_model/finite_strain",
 )
 

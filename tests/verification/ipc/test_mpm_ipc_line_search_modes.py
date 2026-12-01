@@ -7,9 +7,8 @@ import pytest
 import src.mpm.config as config
 from src.mpm.generator.Body import Body
 from src.mpm.generator.Ground import Ground
-from src.mpm.soft_particle.IPCULMPM import IPCULMPM
-from src.mpm.soft_particle.IPCTLMPM import IPCTLMPM
-
+from src.mpm.engines.direct.IPCULMPM import IPCULMPM
+from src.mpm.engines.direct.IPCTLMPM import IPCTLMPM
 
 pytestmark = [
     pytest.mark.verification,
@@ -117,10 +116,7 @@ def _check_records(label, records):
     if any(record["failed"] or not record["success"] for record in records):
         raise AssertionError(f"{label}: line search failed: {records}")
 
-    active_records = [
-        record for record in records
-        if not record["stop"] or record["stop_reason"] == "stagnation"
-    ]
+    active_records = [record for record in records if not record["stop"] or record["stop_reason"] == "stagnation"]
     if not active_records:
         raise AssertionError(f"{label}: no finite line-search step was accepted")
     max_increase = max(record["E"] - record["E0"] for record in active_records)
