@@ -145,6 +145,7 @@ def test_affine_dispatch_ignores_mapping(taichi_runtime, engine_type, mapping):
 @pytest.mark.parametrize("stabilize", [None, "Displacement F-Bar Method"])
 def test_explicit_affine_saves_matrix_after_stress_before_particle_motion(stabilize):
     engine = object.__new__(ULExplicitEngine)
+    engine.distributed_mpm = None
     events = []
     callbacks = [
         "calculate_interpolation",

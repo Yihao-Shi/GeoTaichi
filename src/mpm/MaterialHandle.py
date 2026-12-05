@@ -80,10 +80,12 @@ class MaterialHandle(ConstitutiveBase):
             if sims.solver_type == "Implicit" and sims.material_type == "Solid":
                 self.stiffness_matrix = ti.Matrix.field(6, 6, float, shape=sims.max_particle_num)
 
-    def get_unified_configuration(self, input_string):
+    @staticmethod
+    def get_unified_configuration(input_string):
         return next((keyword for keyword in ["UL", "TL"] if keyword in input_string), None)
 
-    def material_handle(self, sims: Simulation, constitutive_model):
+    @classmethod
+    def material_handle(cls, sims: Simulation, constitutive_model):
         from src.physics_model.constitutive_model.infinitesimal_strain.LinearElastic import LinearElasticModel
         from src.physics_model.constitutive_model.infinitesimal_strain.ElasticPerfectlyPlastic import (
             ElasticPerfectlyPlasticModel,
@@ -106,7 +108,7 @@ class MaterialHandle(ConstitutiveBase):
 
             return RigidModel(
                 material_type=sims.material_type,
-                configuration=self.get_unified_configuration(sims.configuration),
+                configuration=cls.get_unified_configuration(sims.configuration),
                 solver_type=sims.solver_type,
             )
 
@@ -141,7 +143,7 @@ class MaterialHandle(ConstitutiveBase):
 
                 return HenckyElasticModel(
                     material_type=sims.material_type,
-                    configuration=self.get_unified_configuration(sims.configuration),
+                    configuration=cls.get_unified_configuration(sims.configuration),
                     solver_type=sims.solver_type,
                 )
             elif constitutive_model == "NeoHookean":
@@ -151,7 +153,7 @@ class MaterialHandle(ConstitutiveBase):
 
                 return NeoHookeanModel(
                     material_type=sims.material_type,
-                    configuration=self.get_unified_configuration(sims.configuration),
+                    configuration=cls.get_unified_configuration(sims.configuration),
                     solver_type=sims.solver_type,
                 )
             elif constitutive_model == "MooneyRivlin":
@@ -161,7 +163,7 @@ class MaterialHandle(ConstitutiveBase):
 
                 return MooneyRivlin(
                     material_type=sims.material_type,
-                    configuration=self.get_unified_configuration(sims.configuration),
+                    configuration=cls.get_unified_configuration(sims.configuration),
                     solver_type=sims.solver_type,
                 )
             elif constitutive_model == "Gent":
@@ -171,7 +173,7 @@ class MaterialHandle(ConstitutiveBase):
 
                 return Gent(
                     material_type=sims.material_type,
-                    configuration=self.get_unified_configuration(sims.configuration),
+                    configuration=cls.get_unified_configuration(sims.configuration),
                     solver_type=sims.solver_type,
                 )
             elif constitutive_model == "Hydrogel":
@@ -181,75 +183,75 @@ class MaterialHandle(ConstitutiveBase):
 
                 return Hydrogel(
                     material_type=sims.material_type,
-                    configuration=self.get_unified_configuration(sims.configuration),
+                    configuration=cls.get_unified_configuration(sims.configuration),
                     solver_type=sims.solver_type,
                 )
             elif constitutive_model == "LinearElastic":
                 return LinearElasticModel(
                     material_type=sims.material_type,
-                    configuration=self.get_unified_configuration(sims.configuration),
+                    configuration=cls.get_unified_configuration(sims.configuration),
                     solver_type=sims.solver_type,
                 )
             elif constitutive_model == "ElasticPerfectlyPlastic":
                 return ElasticPerfectlyPlasticModel(
                     material_type=sims.material_type,
-                    configuration=self.get_unified_configuration(sims.configuration),
+                    configuration=cls.get_unified_configuration(sims.configuration),
                     solver_type=sims.solver_type,
                     stress_integration=sims.stress_integration,
                 )
             elif constitutive_model == "MohrCoulomb":
                 return MohrCoulombModel(
                     material_type=sims.material_type,
-                    configuration=self.get_unified_configuration(sims.configuration),
+                    configuration=cls.get_unified_configuration(sims.configuration),
                     solver_type=sims.solver_type,
                     stress_integration=sims.stress_integration,
                 )
             elif constitutive_model == "StateDependentMohrCoulomb":
                 return StateDependentMohrCoulombModel(
                     material_type=sims.material_type,
-                    configuration=self.get_unified_configuration(sims.configuration),
+                    configuration=cls.get_unified_configuration(sims.configuration),
                     solver_type=sims.solver_type,
                     stress_integration=sims.stress_integration,
                 )
             elif constitutive_model == "DruckerPrager":
                 return DruckerPragerModel(
                     material_type=sims.material_type,
-                    configuration=self.get_unified_configuration(sims.configuration),
+                    configuration=cls.get_unified_configuration(sims.configuration),
                     solver_type=sims.solver_type,
                     stress_integration=sims.stress_integration,
                 )
             elif constitutive_model == "ModifiedCamClay":
                 return ModifiedCamClayModel(
                     material_type=sims.material_type,
-                    configuration=self.get_unified_configuration(sims.configuration),
+                    configuration=cls.get_unified_configuration(sims.configuration),
                     solver_type=sims.solver_type,
                     stress_integration=sims.stress_integration,
                 )
             elif constitutive_model == "GranularMaterial":
                 return GranularMaterial(
                     material_type=sims.material_type,
-                    configuration=self.get_unified_configuration(sims.configuration),
+                    configuration=cls.get_unified_configuration(sims.configuration),
                     solver_type=sims.solver_type,
                     stress_integration=sims.stress_integration,
                 )
             elif constitutive_model == "SanisandMS":
                 return SanisandMSModel(
                     material_type=sims.material_type,
-                    configuration=self.get_unified_configuration(sims.configuration),
+                    configuration=cls.get_unified_configuration(sims.configuration),
                     solver_type=sims.solver_type,
                     stress_integration=sims.stress_integration,
                 )
             elif constitutive_model == "NorSand":
                 return NorSandModel(
                     material_type=sims.material_type,
-                    configuration=self.get_unified_configuration(sims.configuration),
+                    configuration=cls.get_unified_configuration(sims.configuration),
                     solver_type=sims.solver_type,
                     stress_integration=sims.stress_integration,
                 )
             elif constitutive_model == "UserDefined":
                 return UserDefined(
                     material_type=sims.material_type,
-                    configuration=self.get_unified_configuration(sims.configuration),
+                    configuration=cls.get_unified_configuration(sims.configuration),
                     solver_type=sims.solver_type,
                 )
             else:
@@ -264,13 +266,13 @@ class MaterialHandle(ConstitutiveBase):
             if constitutive_model == "Newtonian":
                 return NewtonianModel(
                     material_type=sims.material_type,
-                    configuration=self.get_unified_configuration(sims.configuration),
+                    configuration=cls.get_unified_configuration(sims.configuration),
                     solver_type=sims.solver_type,
                 )
             elif constitutive_model == "Bingham":
                 return BinghamModel(
                     material_type=sims.material_type,
-                    configuration=self.get_unified_configuration(sims.configuration),
+                    configuration=cls.get_unified_configuration(sims.configuration),
                     solver_type=sims.solver_type,
                 )
             else:

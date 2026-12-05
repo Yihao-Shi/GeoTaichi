@@ -6,7 +6,7 @@ from src.dem.engines.AffineBodyEngine import AffineBodyEngine
 from src.fem.engines.ImplicitFEM import ImplicitFEM
 from src.iga.engines.ImplicitIGA import ImplicitIGA
 from src.igampm.engines.CoupledEngine import Engine as IGAMPMEngine
-from src.mpm.engines.direct.MPMSolver import MPMSolver
+from src.mpm.ParticleScene import ParticleScene
 from src.utils.StepRetry import StepRetryPolicy
 from src.utils.SolverRuntime import StepSchedule
 from src.utils.errors import IGAConvergenceError, MPMConvergenceError, NewtonConvergenceError
@@ -90,7 +90,7 @@ def test_standalone_iga_retry_accepts_reduced_timestep():
 
 
 def test_direct_mpm_retry_accepts_reduced_timestep():
-    engine = object.__new__(MPMSolver)
+    engine = object.__new__(ParticleScene)
     engine.dt = 1.0
     engine.step_retry = _retry_policy()
     engine.history = []
@@ -105,7 +105,7 @@ def test_direct_mpm_retry_accepts_reduced_timestep():
             raise MPMConvergenceError("MPM did not converge")
         return {"residual": 1.0e-8}
 
-    MPMSolver.run_substep(engine, attempt, verbose=False)
+    ParticleScene.run_substep(engine, attempt, verbose=False)
     assert calls == [1.0, 0.5]
     assert engine.time == 0.5
     assert engine.history[-1]["residual"] == 1.0e-8

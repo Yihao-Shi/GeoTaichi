@@ -585,7 +585,7 @@ Each implicit barrier or friction term reserves at most `s * (s - 1)` raw
 blocks, where `s` is the maximum MPM support size plus the number of facet
 nodes. Diagonal contributions use separate storage.
 
-The implicit branch uses `mpm_backend="Direct"`, implicit FEM/MPM solvers,
+The implicit branch uses particle-coordinate MPM input and implicit FEM/MPM solvers,
 elastic FEM, and either elastic or supported associated finite-strain MPM
 plasticity. `MPMmaterial` in the historical `add_property` signature denotes
 the MPM body id on this branch; the clearer

@@ -1,15 +1,17 @@
+from src.mpm.MaterialHandle import MaterialHandle
+from src.mpm.Simulation import Simulation
 import taichi as ti
 import numpy as np
-
 import src.mpm.config as config
-from src.mpm.engines.direct.MPMSolver import MPMSolver
+from src.mpm.ParticleScene import ParticleScene
 from src.utils.Quaternion import rodrigues_rotation_matrix
 from src.utils.ScalarFunction import vectorize_id
 from src.utils.linalg import no_operation
+from src.utils.MatrixFunction import matrix2vigot, vigot2matrix
 
 
 @ti.data_oriented
-class ExplicitMPM(MPMSolver):
+class ExplicitParticleOperator(ParticleScene):
     def __init__(self, bodies, dirichlet=None, neumann=None, name="case", configuration="UL", **kwargs):
         self.configuration = configuration
         self.handle_material(**kwargs)
@@ -31,120 +33,14 @@ class ExplicitMPM(MPMSolver):
             self.gjacobian = ti.field(dtype=ti.f64, shape=self.total_grid_num)
 
     def handle_material(self, **kwargs):
-        constitutive_model = kwargs.get("material", "LinearElastic")
-        if constitutive_model == "HenckyElastic":
-            from src.physics_model.constitutive_model.finite_strain.HenckyElastic import HenckyElasticModel
-
-            self.material_type = 0
-            self.material = HenckyElasticModel(
-                material_type="Solid", configuration=self.configuration, solver_type="Explicit"
-            )
-        elif constitutive_model == "NeoHookean":
-            from src.physics_model.constitutive_model.finite_strain.NeoHookean import NeoHookeanModel
-
-            self.material_type = 0
-            self.material = NeoHookeanModel(
-                material_type="Solid", configuration=self.configuration, solver_type="Explicit"
-            )
-        elif constitutive_model == "MooneyRivlin":
-            from src.physics_model.constitutive_model.finite_strain.MooneyRivlin import MooneyRivlin
-
-            self.material_type = 0
-            self.material = MooneyRivlin(
-                material_type="Solid", configuration=self.configuration, solver_type="Explicit"
-            )
-        elif constitutive_model == "Gent":
-            from src.physics_model.constitutive_model.finite_strain.Gent import Gent
-
-            self.material_type = 0
-            self.material = Gent(material_type="Solid", configuration=self.configuration, solver_type="Explicit")
-        elif constitutive_model == "Hydrogel":
-            from src.physics_model.constitutive_model.finite_strain.Hydrogel import Hydrogel
-
-            self.material_type = 0
-            self.material = Hydrogel(material_type="Solid", configuration=self.configuration, solver_type="Explicit")
-        elif constitutive_model == "LinearElastic":
-            from src.physics_model.constitutive_model.infinitesimal_strain.LinearElastic import LinearElasticModel
-
-            self.material_type = 1
-            self.material = LinearElasticModel(
-                material_type="Solid", configuration=self.configuration, solver_type="Explicit"
-            )
-        elif constitutive_model == "ElasticPerfectlyPlastic":
-            from src.physics_model.constitutive_model.infinitesimal_strain.ElasticPerfectlyPlastic import (
-                ElasticPerfectlyPlasticModel,
-            )
-
-            stress_integration = kwargs.get("stress_integration", "ReturnMapping")
-            self.material_type = 1
-            self.material = ElasticPerfectlyPlasticModel(
-                material_type="Solid",
-                configuration=self.configuration,
-                solver_type="Explicit",
-                stress_integration=stress_integration,
-            )
-        elif constitutive_model == "MohrCoulomb":
-            from src.physics_model.constitutive_model.infinitesimal_strain.MohrCoulomb import MohrCoulombModel
-
-            stress_integration = kwargs.get("stress_integration", "ReturnMapping")
-            self.material_type = 1
-            self.material = MohrCoulombModel(
-                material_type="Solid",
-                configuration=self.configuration,
-                solver_type="Explicit",
-                stress_integration=stress_integration,
-            )
-        elif constitutive_model == "StateDependentMohrCoulomb":
-            from src.physics_model.constitutive_model.infinitesimal_strain.StateDependentMohrCoulomb import (
-                StateDependentMohrCoulombModel,
-            )
-
-            stress_integration = kwargs.get("stress_integration", "ReturnMapping")
-            self.material_type = 1
-            self.material = StateDependentMohrCoulombModel(
-                material_type="Solid",
-                configuration=self.configuration,
-                solver_type="Explicit",
-                stress_integration=stress_integration,
-            )
-        elif constitutive_model == "DruckerPrager":
-            from src.physics_model.constitutive_model.infinitesimal_strain.DruckerPrager import DruckerPragerModel
-
-            stress_integration = kwargs.get("stress_integration", "ReturnMapping")
-            self.material_type = 1
-            self.material = DruckerPragerModel(
-                material_type="Solid",
-                configuration=self.configuration,
-                solver_type="Explicit",
-                stress_integration=stress_integration,
-            )
-        elif constitutive_model == "ModifiedCamClay":
-            from src.physics_model.constitutive_model.infinitesimal_strain.ModifiedCamClay import ModifiedCamClayModel
-
-            stress_integration = kwargs.get("stress_integration", "ReturnMapping")
-            self.material_type = 1
-            self.material = ModifiedCamClayModel(
-                material_type="Solid",
-                configuration=self.configuration,
-                solver_type="Explicit",
-                stress_integration=stress_integration,
-            )
-        elif constitutive_model == "Newtonian":
-            from src.physics_model.constitutive_model.strain_rate.Newtonian import NewtonianModel
-
-            self.material_type = 2
-            self.material = NewtonianModel(
-                material_type="Solid", configuration=self.configuration, solver_type="Explicit"
-            )
-        elif constitutive_model == "Bingham":
-            from src.physics_model.constitutive_model.strain_rate.Bingham import BinghamModel
-
-            self.material_type = 2
-            self.material = BinghamModel(
-                material_type="Solid", configuration=self.configuration, solver_type="Explicit"
-            )
-        else:
-            raise ValueError(f"Constitutive Model: {constitutive_model} error!")
+        sims = Simulation()
+        sims.dimension = config.DIM
+        sims.configuration = self.configuration + "MPM"
+        sims.solver_type = "Explicit"
+        sims.stress_integration = kwargs.get("stress_integration", "ReturnMapping")
+        if kwargs.get("material") in ("Newtonian", "Bingham"):
+            sims.material_type = "Fluid"
+        self.material = MaterialHandle.material_handle(sims, kwargs.get("material", "LinearElastic"))
         self.material.model_initialize(self._material_parameters(kwargs))
         self.material.print_message(0)
 
@@ -302,8 +198,144 @@ class ExplicitMPM(MPMSolver):
     def calculate_von_mises(self):
         particle_num = self.particleNum.to_numpy()[0]
         stress = self.particle.stress.to_numpy()[:particle_num]
+        if stress.shape[1] == 2:
+            stress = np.pad(stress, ((0, 0), (0, 1), (0, 1)))
         I = np.repeat(np.eye(3)[None, :, :], particle_num, axis=0)
         trace_sigma = np.einsum("...ii", stress) / 3.0
         s = stress - np.einsum("i,ijk->ijk", trace_sigma, I)
         J2 = 0.5 * np.einsum("ijk,ijk->i", s, s)
         return np.sqrt(3.0 * J2)
+
+
+@ti.data_oriented
+class ULExplicitParticleOperator(ExplicitParticleOperator):
+    def __init__(self, bodies, dirichlet=None, neumann=None, name="case", **kwargs):
+        super().__init__(bodies, dirichlet, neumann, name, configuration="UL", **kwargs)
+
+    def initial_simulation(self):
+        super().initial_simulation()
+        self.initial_material()
+
+    @ti.kernel
+    def grid_reset(self):
+        for i in self.grid:
+            if self.grid[i].m > 0.0:
+                self.grid[i].m = 0.0
+                self.grid[i].v = ti.Vector.zero(ti.f64, config.DIM)
+                self.grid[i].a = ti.Vector.zero(ti.f64, config.DIM)
+
+    @ti.kernel
+    def mass_vel_p2g(self):
+        for i in range(self.particleNum[0]):
+            body_id = self.particle[i].bodyID
+            goffset = self.body[body_id].goffset
+            grid_num = self.body[body_id].grid_num
+            grid_size = self.body[body_id].grid_size
+            xmin = self.body[body_id].xmin
+
+            p_pos = self.particle[i].x
+            p_mass = self.particle[i].m
+            p_vel = self.particle[i].v
+            for j in range(self.offset[i]):
+                node_id = self.LnID[i, j]
+                shape_fn = self.shape[i, j]
+                v_p2g = p_vel
+                if ti.static(self.velocity_proj):
+                    node_pos = xmin + grid_size * ti.Vector(vectorize_id(node_id - goffset, grid_num))
+                    v_p2g += self.gradv[i] @ (node_pos - p_pos)
+                self.grid[node_id].m += shape_fn * p_mass
+                self.grid[node_id].v += shape_fn * p_mass * v_p2g
+        for grid_id in self.grid:
+            if self.grid[grid_id].m > self.val_lim:
+                self.grid[grid_id].v /= self.grid[grid_id].m
+
+    @ti.kernel
+    def stress_update(self):
+        for i in range(self.particleNum[0]):
+            previous_stress = matrix2vigot(self.particle[i].stress)
+            gradv = ti.Matrix.zero(ti.f64, config.DIM, config.DIM)
+            for j in range(self.offset[i]):
+                grid_id = self.LnID[i, j]
+                grid_v = self.grid[grid_id].v
+                gradv += grid_v.outer_product(self.dshape[i, j])
+            if ti.static(config.DIM == 2):
+                self.particle[i].vol0 *= self.material.update_particle_volume_2d(i, gradv, self.stateVars, self.TIdt)
+                self.particle[i].stress = vigot2matrix(
+                    self.material.compute_stress2d(i, previous_stress, gradv, self.stateVars, self.TIdt)
+                )
+            else:
+                self.particle[i].vol0 *= self.material.update_particle_volume(i, gradv, self.stateVars, self.TIdt)
+                self.particle[i].stress = vigot2matrix(
+                    self.material.compute_stress(i, previous_stress, gradv, self.stateVars, self.TIdt)
+                )
+
+
+@ti.data_oriented
+class TLExplicitParticleOperator(ExplicitParticleOperator):
+    def __init__(self, bodies, dirichlet=None, neumann=None, name="case", **kwargs):
+        super().__init__(bodies, dirichlet, neumann, name, configuration="TL", **kwargs)
+
+    @ti.kernel
+    def grid_reset(self):
+        for i in self.grid:
+            if self.grid[i].m > self.val_lim:
+                self.grid[i].v = ti.Vector.zero(ti.f64, config.DIM)
+                self.grid[i].a = ti.Vector.zero(ti.f64, config.DIM)
+
+    @ti.kernel
+    def mass_p2g(self):
+        for i in range(self.particleNum[0]):
+            p_mass = self.particle[i].m
+            for j in range(self.offset[i]):
+                node_id = self.LnID[i, j]
+                shape_fn = self.shape[i, j]
+                self.grid[node_id].m += shape_fn * p_mass
+
+    @ti.kernel
+    def vel_p2g(self):
+        for i in range(self.particleNum[0]):
+            body_id = self.particle[i].bodyID
+            goffset = self.body[body_id].goffset
+            grid_num = self.body[body_id].grid_num
+            grid_size = self.body[body_id].grid_size
+            xmin = self.body[body_id].xmin
+
+            p_pos = self.affine_transfer_position(i)
+            p_mass = self.particle[i].m
+            p_vel = self.particle[i].v
+            for j in range(self.offset[i]):
+                node_id = self.LnID[i, j]
+                shape_fn = self.shape[i, j]
+                v_p2g = p_vel
+                if ti.static(self.velocity_proj):
+                    node_pos = xmin + grid_size * ti.Vector(vectorize_id(node_id - goffset, grid_num))
+                    v_p2g += self.gradv[i] @ (node_pos - p_pos)
+                self.grid[node_id].v += shape_fn * p_mass * v_p2g
+        for grid_id in self.grid:
+            if self.grid[grid_id].m > self.val_lim:
+                self.grid[grid_id].v /= self.grid[grid_id].m
+
+    @ti.kernel
+    def stress_update(self):
+        for i in range(self.particleNum[0]):
+            gradv = ti.Matrix.zero(ti.f64, config.DIM, config.DIM)
+            for j in range(self.offset[i]):
+                grid_id = self.LnID[i, j]
+                grid_v = self.grid[grid_id].v
+                gradv += grid_v.outer_product(self.dshape[i, j])
+            if ti.static(config.DIM == 2):
+                self.material.update_particle_volume_2d(i, gradv, self.stateVars, self.TIdt)
+                self.particle[i].stress = self.material.compute_pk_stress2d(
+                    i, self.particle[i].stress, gradv, self.stateVars, self.TIdt
+                )
+            else:
+                self.material.update_particle_volume(i, gradv, self.stateVars, self.TIdt)
+                self.particle[i].stress = self.material.compute_pk_stress(
+                    i, self.particle[i].stress, gradv, self.stateVars, self.TIdt
+                )
+
+    def initial_simulation(self):
+        super().initial_simulation()
+        self.initial_material()
+        self.compute_shapefn()
+        self.mass_p2g()

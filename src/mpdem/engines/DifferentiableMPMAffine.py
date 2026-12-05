@@ -6,7 +6,7 @@ import numpy as np
 import taichi as ti
 
 from src.dem.engines.AffineJointControlTape import AffineJointControlTape
-from src.mpm.engines.direct.DifferentiableMPM import DifferentiableMPM
+from src.mpm.DifferentiableMPM import DifferentiableMPM
 from src.utils.errors import CapacityError, RecordingError, SimulationStateError
 
 

@@ -190,7 +190,7 @@ minimum MPM/FEM/contact timestep.
 For implicit IPC, set `contact_coordination_number` in `memory_allocate`.
 The IPC budget is the number of selected FEM boundary facets times the
 coordination number, rounded up. Configure both children as implicit, select
-`mpm_backend="Direct"` with `configuration="ULMPM"`, and choose Neo-Hookean
+particle-coordinate MPM input with `configuration="ULMPM"`, and choose Neo-Hookean
 elasticity, finite-strain Drucker--Prager, or associated
 finite-strain von Mises on the MPM side. Then call
 `choose_contact_model("BarrierIPC", dhat=..., kappa=...,
@@ -264,7 +264,7 @@ The DEM-style explicit branch remains 3D only.
 
 All lagged-friction routes retain frozen data through a complete inner solve,
 refresh once, and evaluate an unapplied, unclamped correction probe. Direct MPM
-uses the shared `src/mpm/engines/direct/Convergence.py` measure in native IPC,
+uses the shared `src/mpm/engines/Convergence.py` measure in native IPC,
 FEM--MPM, IGA--MPM, and MPM--ABD: particle motion, grid-spacing-scaled gradient,
 and axisymmetric hoop increment. FEM measures physical nodes; ABD measures
 physical surface vertices. Force-based routes retain their first force

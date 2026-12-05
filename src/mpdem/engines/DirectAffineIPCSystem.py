@@ -11,7 +11,7 @@ import math
 import numpy as np
 import taichi as ti
 
-from src.mpm.engines.direct.Convergence import mpm_correction_measure
+from src.mpm.engines.Convergence import mpm_correction_measure
 
 from src.dem.engines.AffineBodyOperator import MATRIX_HASH_TRIPLET
 from src.linear_solver.BuildTriplet import BuildTriplet

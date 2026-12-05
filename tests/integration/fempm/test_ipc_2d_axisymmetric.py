@@ -69,7 +69,6 @@ def _coupled_system(tmp_path, axisymmetric, search, mpm_material="NeoHookean", d
     mpm = MPM(log=False)
     mpm.set_configuration(
         dimension=2,
-        mpm_backend="Direct",
         solver_type="Implicit",
         configuration="ULMPM",
         domain=[2.0, 1.0],
@@ -159,7 +158,7 @@ def _coupled_system(tmp_path, axisymmetric, search, mpm_material="NeoHookean", d
 def test_cpt_total_potential_force_and_exact_hessian_by_fd(tmp_path, monkeypatch, axisymmetric):
     """Check the physical derivatives before constraints and PSD projection."""
     coupling = _coupled_system(tmp_path, axisymmetric, "LinkedCell", "DruckerPrager", damping=0.05)
-    engine, fem, mpm = coupling.enginer, coupling.fem.engine, coupling.mpm.enginer
+    engine, fem, mpm = coupling.enginer, coupling.fem.engine, coupling.mpm.enginer.particle_scene
     # Exact derivatives are a diagnostic mode; production still uses PSD Newton.
     fem.classical_assembler.project_pd = False
     exact_material = mpm.assemble_stiffness_matrix_hash
@@ -252,20 +251,20 @@ def test_fempm_planar_point_edge_ipc_assembles_symmetric_system(tmp_path, monkey
     assert maximum_error < 1.0e-8
 
     coupling.fem.engine.state.direction.fill(0.0)
-    mpm_direction = np.zeros(coupling.mpm.enginer.degree_of_freedom, dtype=np.float64)
+    mpm_direction = np.zeros(coupling.mpm.enginer.particle_scene.degree_of_freedom, dtype=np.float64)
     mpm_direction[1 : system["active_mpm_dof"] : 2] = 0.04
-    coupling.mpm.enginer.incre_resolution.from_numpy(mpm_direction)
+    coupling.mpm.enginer.particle_scene.incre_resolution.from_numpy(mpm_direction)
     contact_step = coupling.enginer.contact.maximum_step(
         coupling.fem.engine.state.position,
         coupling.fem.engine.state.direction,
-        coupling.mpm.enginer.grid_disp,
-        coupling.mpm.enginer.incre_resolution,
+        coupling.mpm.enginer.particle_scene.grid_disp,
+        coupling.mpm.enginer.particle_scene.incre_resolution,
     )
     assert contact_step == pytest.approx(0.45, abs=2.0e-10)
 
     if axisymmetric:
-        particle_volume = coupling.mpm.enginer.particle.vol0.to_numpy()[0]
-        contact_measure = coupling.mpm.enginer.surface_measure.to_numpy()[0]
+        particle_volume = coupling.mpm.enginer.particle_scene.particle.vol0.to_numpy()[0]
+        contact_measure = coupling.mpm.enginer.particle_scene.surface_measure.to_numpy()[0]
         assert particle_volume == pytest.approx(1.0e-3)
         assert contact_measure == pytest.approx(1.0e-2)
 
@@ -278,7 +277,7 @@ def test_fempm_axisymmetric_plastic_mpm_uses_three_dimensional_tangent(tmp_path,
         search="LinkedCell",
         mpm_material=mpm_material,
     )
-    mpm = coupling.mpm.enginer
+    mpm = coupling.mpm.enginer.particle_scene
     mpm.F0.from_numpy(np.array([np.diag([1.18, 0.82, 1.12])], dtype=np.float64))
     system = coupling.enginer.assemble_system(include_friction=True)
 
@@ -304,7 +303,7 @@ def test_fempm_failed_plastic_step_restores_device_state(tmp_path, monkeypatch):
         mpm_material="DruckerPrager",
     )
     engine = coupling.enginer
-    mpm = coupling.mpm.enginer
+    mpm = coupling.mpm.enginer.particle_scene
     assert mpm.is_plane_strain
 
     fem_position = coupling.fem.engine.state.position.to_numpy().copy()

@@ -21,13 +21,13 @@ class Simulation(object):
         self.is_2DAxisy = False
         self.axis_offset = 0.0
         self.mode = "Normal"
-        self.mpm_backend = "Native"
+        self.particle_input = False
         self.soft_particle = False
         self.soft_particle_backend = "LevelSetTLMPM"
         self.initialize_soft_particle_options()
         self.ipc_contact = False
         self.ipc_contact_parameters = {}
-        self.direct_static_twophase = False
+        self.static_twophase = False
         self.domain = [0.0, 0.0, 0.0]
         self.boundary = [0, 0, 0]
         self.gravity = [0.0, 0.0, 0.0]
@@ -520,22 +520,8 @@ class Simulation(object):
         )
         return particle_contact_list_length, wall_contact_list_length
 
-    def set_mpm_backend(self, backend="Native"):
-        aliases = {
-            "native": "Native",
-            "geotaichi": "Native",
-            "mpm": "Native",
-            "direct": "Direct",
-            "standalone": "Direct",
-            "classic": "Direct",
-        }
-        key = str(backend).strip().replace(" ", "").lower()
-        if key not in aliases:
-            raise ConfigurationError("Keyword:: /mpm_backend/ must be 'Native' or 'Direct'")
-        self.mpm_backend = aliases[key]
-
-    def is_direct_backend(self):
-        return self.mpm_backend == "Direct"
+    def uses_particle_input(self):
+        return self.particle_input or self.ipc_contact or self.static_twophase
 
     def set_ipc_contact(self, ipc_contact=False, parameters=None):
         if ipc_contact and self.soft_particle:
@@ -544,8 +530,8 @@ class Simulation(object):
         if parameters is not None:
             self.ipc_contact_parameters = dict(parameters)
 
-    def set_direct_static_twophase(self, static_twophase=False):
-        self.direct_static_twophase = bool(static_twophase)
+    def set_static_twophase(self, static_twophase=False):
+        self.static_twophase = bool(static_twophase)
 
     def set_domain(self, domain):
         self.domain = domain
@@ -1134,17 +1120,17 @@ class Simulation(object):
             self.solver_type != "SemiImplicit" or self.material_type != "TwoPhaseSingleLayer"
         ):
             self._raise_unsupported("FIC pressure stabilization", ["SemiImplicit TwoPhaseSingleLayer"])
-        if self.is_direct_backend():
+        if self.uses_particle_input():
             if self.solver_type not in ("Explicit", "Implicit"):
-                self._raise_unsupported("Direct MPM backend", ["solver_type='Explicit' or 'Implicit'"])
+                self._raise_unsupported("Particle-coordinate MPM", ["solver_type='Explicit' or 'Implicit'"])
             if self.configuration not in ("ULMPM", "TLMPM"):
-                self._raise_unsupported("Direct MPM backend", ["configuration='ULMPM' or 'TLMPM'"])
+                self._raise_unsupported("Particle-coordinate MPM", ["configuration='ULMPM' or 'TLMPM'"])
             if self.material_type != "Solid":
-                self._raise_unsupported("Direct MPM backend", ["material_type='Solid'"])
+                self._raise_unsupported("Particle-coordinate MPM", ["material_type='Solid'"])
             if self.soft_particle:
-                self._raise_unsupported("Direct MPM backend", ["soft_particle=False"])
+                self._raise_unsupported("Particle-coordinate MPM", ["soft_particle=False"])
             if self.coupling:
-                self._raise_unsupported("Direct MPM backend", ["coupling=False"])
+                self._raise_unsupported("Particle-coordinate MPM", ["coupling=False"])
             return
         if self.is_2DAxisy and self.dimension != 2:
             self._raise_unsupported("2D axisymmetric MPM", ["dimension=2"])

@@ -17,7 +17,7 @@ Taichi default during module import.
 ## Example-backed capabilities
 
 - Explicit solid MPM: [column collapse](../../examples/mpm/column_collapse/DPmaterial.py) and [total-Lagrangian bar](../../examples/mpm/ElasticBar/TLBar.py).
-- Implicit solid MPM: [Column collapse](../../examples/mpm/column_collapse2D/DPmaterial2DImplicit.py), [ULMPM block](../../examples/mpm/direct/implicit_ulmpm_block2d.py), and [elastic bar](../../examples/mpm/ElasticBar/ImplicitBar.py).
+- Implicit solid MPM: [Column collapse](../../examples/mpm/column_collapse2D/DPmaterial2DImplicit.py), [finite-strain FEM–MPM contact](../../examples/fempm/implicit_ipc_elastic_contact/implicit_ipc_elastic_contact.py), and [elastic bar](../../examples/mpm/ElasticBar/ImplicitBar.py).
 - Semi-implicit incompressible flow: [lid-driven cavity](../../examples/mpm/IncompressibleFluid/lid_driven_cavity_2d/lid_driven_cavity_2d.py), [Taylor–Green vortex](../../examples/mpm/IncompressibleFluid/taylor_green_vortex_2d/taylor_green_vortex_2d.py), and [3D wavemaker](../../examples/mpm/IncompressibleFluid/wavemaker_tank_3d/wavemaker_tank_3d.py).
   Taylor–Green uses four alternating vortices on `[0, 2π]²` with free-slip outer
   walls; its default 128 cells per side preserve the spacing of the earlier
@@ -32,31 +32,31 @@ force and tangent. Reuse is limited to the same displacement and frozen material
 history/lagged flow state; each new trial or outer iteration prepares it again.
 Standalone assembly remains self-contained by default.
 
-For Direct MPM, `mpm.create_ground().append(pos, norm, vel=None)` defaults to a
+For Particle-coordinate MPM, `mpm.create_ground().append(pos, norm, vel=None)` defaults to a
 zero velocity with the same dimension as `pos`. Ground construction may precede
 engine initialization and its import-sensitive dimension setup.
 
-Direct implicit single-phase MPM accepts `initial_deformation_gradient` in
+Finite-strain implicit single-phase MPM accepts `initial_deformation_gradient` in
 `MPM.set_solver(...)`. Supply one total deformation gradient per particle in
 insertion order, with shape `(particle_count, material_dimension, material_dimension)`.
 Each matrix must be finite with a positive determinant. The default is identity.
 The option seeds the first output and solve without changing particle positions,
 masses, or the material's default internal history.
 
-Direct MPM--IPC lagged friction, energy and ground CCD read the current
+Particle-coordinate MPM--IPC lagged friction, energy and ground CCD read the current
 `TIdt` field inside their kernels. Step retries and timestep updates therefore
 use the current timestep without recompiling these kernels. Supported
 trajectory adjoints retain their fixed-timestep contract.
 
-Direct implicit ULMPM accepts `MPM.set_solver({"small_mass_ratio": alpha})`,
+Finite-strain implicit ULMPM accepts `MPM.set_solver({"small_mass_ratio": alpha})`,
 default zero (disabled), with a finite `0 <= alpha < 1`. After P2G, it removes
 nodes at or below `max(1e-12, alpha * mean_grid_mass)`; the mean includes every
 background node. Particle support is compacted consistently for force, tangent,
 contact and G2P, and a particle losing all support is an error. Diagnostics
 report removed grid mass and momentum. Particle masses remain unchanged, but
 this optional cutoff loses transferred momentum and partition of unity; compare
-thresholds before using it. It applies to the shared Direct ULMPM child of
-FEM–MPM, IGA–MPM and Direct MPM–ABD, without changing Native or explicit MPM.
+thresholds before using it. It applies to the shared finite-strain ULMPM child of
+FEM–MPM, IGA–MPM and Particle-coordinate MPM–ABD, without changing Native or explicit MPM.
 
 ## Explicit adaptive contact
 
@@ -215,7 +215,7 @@ MPM is organized here by physical model, Lagrangian configuration, time integrat
 | Formulation | Concrete examples | Scope |
 | --- | --- | --- |
 | Explicit solid ULMPM/TLMPM | [Column collapse](../../examples/mpm/column_collapse/DPmaterial.py), [TL elastic bar](../../examples/mpm/ElasticBar/TLBar.py) | Solid dynamics and formulation-specific constitutive response |
-| Implicit solid mechanics | [Column collapse](../../examples/mpm/column_collapse2D/DPmaterial2DImplicit.py), [UL block](../../examples/mpm/direct/implicit_ulmpm_block2d.py), [Elastic bar](../../examples/mpm/ElasticBar/ImplicitBar.py) | Newton equilibrium; the finite-strain plastic examples use ULMPM |
+| Implicit solid mechanics | [Column collapse](../../examples/mpm/column_collapse2D/DPmaterial2DImplicit.py), [finite-strain contact](../../examples/fempm/implicit_ipc_elastic_contact/implicit_ipc_elastic_contact.py), [Elastic bar](../../examples/mpm/ElasticBar/ImplicitBar.py) | Newton equilibrium; the finite-strain plastic examples use ULMPM |
 | Semi-implicit incompressible flow | [Cavity](../../examples/mpm/IncompressibleFluid/lid_driven_cavity_2d/lid_driven_cavity_2d.py), [Wavemaker](../../examples/mpm/IncompressibleFluid/wavemaker_tank_3d/wavemaker_tank_3d.py) | MAC pressure projection and particle transport |
 | Two-phase porous media | [Porous-column dam break](../../examples/mmpm/DamBreakPorousElastic2D/double_point_dam_break_porous_elastic.py), [U-tube](../../examples/mmpm/UTubeFlow2D/u_tube_flow_2d.py) | Solid/fluid field exchange and semi-implicit pressure solve |
 | Soft-particle and cross-solver contact | [Rigid–soft drop](../../examples/mpdem/LevelSet/SoftRigid/rigid_soft_sphere_drop_box.py), [MPM–ABD impact](../../examples/mpdem/AffineBody/ABDImpactDP/direct_mpm_abd_impact.py) | Body-attached soft-particle grids or continuum contact; explicit level-set forces and implicit IPC are distinct contact formulations |
@@ -231,7 +231,12 @@ Material equations remain in the [shared constitutive theory](../physics_model/c
 | `structs/` | Taichi particle, grid, material, and boundary fields |
 | `engines/` | Explicit, implicit, incompressible, and two-phase operators |
 | `engines/SoftParticleEngine.py` | LSMPM/SDF-specific explicit stepping mixin |
-| `engines/direct/` | Particle-coordinate input, continuum MPM assembly, nonlinear solvers, and IPC |
+| `ParticleScene.py` | Particle-coordinate input and body-grid state |
+| `engines/FiniteStrainImplicitOperator.py`, `engines/ULFiniteStrainOperator.py` | Finite-strain state, constitutive response and HashTriplet assembly used by implicit MPM and coupled solvers |
+| `engines/TLImplicitEngine.py` | Total-Lagrangian finite-strain implicit integration and assembly |
+| `engines/ULIPCEngine.py`, `engines/TLIPCEngine.py`, `engines/IPCOperator.py` | IPC integration, contact assembly, friction and adjoints |
+| `engines/ULStaticTwoPhaseEngine.py` | Static/dynamic displacement-pressure two-phase Newton integration |
+| `MPMBase.py` | Common solver scheduling, callbacks, output and accepted-step bookkeeping |
 | `sparse_grid/` | Block-sparse grid storage and compaction |
 | `soft_particle/` | Explicit level-set soft-particle mechanics |
 | `boundaries/` | Device boundary constraints |
@@ -242,6 +247,27 @@ plastic, and fluid equations are collected in the
 [shared constitutive-model theory](../physics_model/constitutive_model/README.md).
 Scalar penalty, DEM, and IPC contact laws are collected in the
 [shared contact-model theory](../physics_model/contact_model/README.md).
+
+Engine selection is automatic. Region/template input uses `SceneManager`;
+`create_body()`, a `Body` passed to `add_body`, particle-coordinate material
+arguments, or particle solver options select body-grid state. IPC, static
+two-phase and TL implicit configurations select their matching operators.
+Both input styles use the engines in `engines/` and the `MPMBase.Solver`
+lifecycle.
+Create body-grid input before allocating region/template materials or grids;
+mixing already allocated state layouts is rejected.
+
+Explicit UL/TL input uses the configured USL, USF, MUSL or Affine dispatch.
+Implicit UL uses `ImplicitEngine`: the ordinary material path uses MatrixFree,
+COO and HashTriplet, while finite-strain energy assembly uses its HashTriplet
+operator. MatrixFree/COO are unsupported for the finite-strain material/state schema.
+
+Finite-strain arrays and assembly methods are owned by
+`mpm.enginer.particle_scene` (also the engine's `iterator`); coupled FEM/IGA
+solvers consume this object directly. IPC engines retain their `mpm` and `ipc`
+state handles for trajectory adjoints and coupled contact.
+Set `src.mpm.config.DIM` before importing dimension-specialized particle operators.
+The public `MPM` builder sets it before constructing those operators.
 
 ## MPM theory log
 
@@ -386,7 +412,7 @@ B_3(r)=\frac16(2-|r|)^3
 \quad \text{for } 1\le |r|<2,
 ```
 
-and is zero otherwise. Direct MPM `QuadBSpline` uses the existing modified
+and is zero otherwise. Particle-coordinate MPM `QuadBSpline` uses the existing modified
 polynomials at the first two and last two grid nodes, retaining partition of
 unity and first-order consistency on the finite grid. Its three-node stencil
 is shifted inside the grid near a boundary; it is not truncated or renormalized.
@@ -412,9 +438,9 @@ nonzero gradients are retained at exact endpoints.
 Native Normal/Lightweight, explicit/implicit, and single/double-layer paths
 consume the corrected shared basis. Adaptive grids select wall types using
 physical coordinates and the current level spacing; THB uses its coordinates
-and `Ntype`, not structured or compact node IDs. Direct MPM uses the same wall
-selection in values, gradients and IPC Hessians. `StaticTwoPhaseULMPM` calls
-the existing `MPMSolver.compute_shapefn()` for B-spline point values/gradients;
+and `Ntype`, not structured or compact node IDs. Particle-coordinate MPM uses the same wall
+selection in values, gradients and IPC Hessians. `StaticTwoPhaseOperator` calls
+the existing `ParticleScene.compute_shapefn()` for B-spline point values/gradients;
 its subsequent average step integrates that same boundary polynomial over
 the particle domain. Its cache includes the full averaged support, which can
 need four nodes per axis even when point interpolation needs only three.
@@ -793,7 +819,7 @@ The volume measure per radian is
 \mathrm{d}V=r\,\mathrm{d}r\,\mathrm{d}z.
 ```
 
-Native and Direct MPM use this same per-radian convention. Particle volumes,
+Native and Particle-coordinate MPM use this same per-radian convention. Particle volumes,
 masses, energies, nodal loads and contact forces are per radian. Multiply
 integrated quantities by `2*pi` to obtain full-revolution totals; density,
 stress, pressure, displacement and velocity need no conversion. Prescribed
@@ -900,7 +926,7 @@ contains a replica of the grid. Axisymmetric runs check particle radii on every
 rank. Grid memory per rank and communication both grow with grid size.
 
 Use `sparse_grid=False` on a regular grid. BlockScan, adaptive grids, THB,
-implicit and Direct MPM, free-surface detection, virtual particle traction,
+implicit and Particle-coordinate MPM, free-surface detection, virtual particle traction,
 dynamic insertion and interactive visualization are outside this mode.
 
 Fixed-step solid ULMPM can resume with either `Normal` or `Lightweight`.
@@ -926,7 +952,7 @@ CUDA_VISIBLE_DEVICES=0,1 torchrun --standalone --nproc-per-node=2 "$driver" \
 
 ### 8. Implicit solid equilibrium
 
-Direct implicit MPM uses exactly three finite positive
+Finite-strain implicit MPM uses exactly three finite positive
 `newmark=[alpha, beta, gamma]` values, default `[0.5, 0.25, 0.5]`, matching
 IGA and FEM. With `s=2*alpha*beta`, its predictor is
 `u_pred=h*v_n+alpha*(1-2*beta)*h²*a_n`, acceleration is
@@ -1404,34 +1430,6 @@ constitutive porosity and stresses are unchanged by this support extension.
 This prevents a full, wall-backed saturated cell from acquiring an artificial
 zero-pressure AIR boundary because its interpolation stencil is truncated.
 Empty gaps are not filled without reflected liquid support.
-
-The `DoublePointConsolidation.py --quasi-static` example provides a separate
-one-dimensional, small-strain comparison with both phase accelerations omitted.
-It uses the generated solid/fluid particles and solid shape-function quadrature,
-with a fixed reference geometry. Particle quadrature assembles the elastic
-stiffness $`K`$ and displacement-pressure coupling $`C`$; Darcy flow supplies the
-cell-pressure operator $`H`$. Each backward-Euler step solves
-
-```math
-K u^{n+1}-C p^{n+1}=f,\qquad
-C^T(u^{n+1}-u^n)+\Delta t H p^{n+1}=0.
-```
-
-The example explicitly selects CPU Taichi assembly and a SciPy LU solve, checks
-force and volume-balance residuals, and recovers fluid velocity from Darcy flow.
-The example uses the shared physical-wall B-spline correction and fixes the
-base coefficient. It does not maintain a separate displacement ghost rule.
-The two-cell checks verify constant-pressure equilibrium, physical base
-displacement and global drained-volume balance.
-It preserves material densities and the existing dynamic example's default.
-This case-specific comparison is not a quasi-static mode of the general
-double-layer velocity-projection engine.
-Its `DoublePointConsolidation` output directory contains `quasistatic_data.npz`
-(all saved fluid-particle pressures and positions), `quasistatic_settings.json`,
-`quasistatic_profiles.csv` (height-bin means at the nine selected dimensionless
-times), `quasistatic_profile_metrics.csv`, and `quasistatic_comparison.png/pdf`.
-Redraw these outputs without rerunning the solve from the repository root:
-`python -m examples.mmpm.Consolidation.DoublePointConsolidation.quasistatic_consolidation`.
 
 ### 12. Incompressible MAC projection
 
@@ -2340,7 +2338,10 @@ for the equations, defaults, supported local integrators and state variables.
 
 ## Particle construction and implicit examples
 
-The [implicit block example](../../examples/mpm/direct/implicit_ulmpm_block2d.py) constructs material points through `create_body()`. Its configuration includes `mpm_backend="Direct"` because that input API currently resides in a separate implementation; this is an implementation selector, not a separate MPM theory. Other examples use region/template input. Follow a complete example rather than mixing the two input lifecycles.
+Particle-coordinate models construct material points through `create_body()` and
+pass the populated body to `add_body()`. The solver infers the required state
+and engine from that input; no implementation selector is needed. Region/template
+models retain their existing construction lifecycle.
 
 The example-backed implicit ULMPM materials include Neo-Hookean elasticity, finite-strain Drucker–Prager, and von Mises plasticity. The [implicit elastic bar](../../examples/mpm/ElasticBar/ImplicitBar.py) uses linear elasticity. Cross-solver contact is documented under [FEM–MPM](../fempm/README.md), [IGA–MPM](../igampm/README.md), and [MPM–ABD](../mpdem/README.md).
 
@@ -2349,7 +2350,7 @@ bodies and ground blocks only when planes exist. It creates the standalone
 system matrix on first use, so coupled assembly can use the MPM sources alone.
 
 Direct nonassociated Drucker–Prager accepts independent `DilationAngle`.
-Standalone lagged IPC, FEM--MPM, IGA--MPM, and Direct MPM--ABD enable the
+Standalone lagged IPC, FEM--MPM, IGA--MPM, and Particle-coordinate MPM--ABD enable the
 physical nonsymmetric Newton map, including
 the trial plastic-volume derivative, with BiCGSTAB and residual Armijo; they
 do not use a material-consistency outer loop. Standalone lagged IPC uses the
@@ -2366,7 +2367,7 @@ checks their unrelaxed physical mismatch. See the
 
 The [axisymmetric annulus](../../examples/mpm/AxisyExample/axisymmetric_annulus.py) selects explicit or implicit time integration with `--solver explicit|implicit`. Its coordinates are `(r,z)` and require `radius > axis_offset`.
 
-The standalone `IPCULMPM` and `IPCTLMPM` wrappers default to inner
+The standalone `ULIPCEngine` and `TLIPCEngine` wrappers default to inner
 `residual=1e-8`, outer `friction_tolerance=1e-7`, and absolute
 `linear_solver_tolerance=1e-12`. The outer default no longer inherits the
 inner threshold. Explicit values take precedence; ordinary non-IPC MPM
@@ -2377,10 +2378,10 @@ device assembly routes: MatrixFree, COO, and HashTriplet. The linear threshold
 is fixed at `max(residual_tolerance, linear_solver_relative_tolerance * initial_residual)`
 for each solve; both tolerances retain their existing defaults.
 
-Direct implicit MPM accepts `linear_solver_tolerance` (absolute, default `1e-10`)
+Finite-strain implicit MPM accepts `linear_solver_tolerance` (absolute, default `1e-10`)
 and `linear_solver_relative_tolerance` (default `0`) in `MPM.set_solver({...})`.
 The IPC wrappers retain their absolute default `1e-12`; the relative keyword
-also reaches IPC and Direct MPM--ABD forward/adjoint solves. Explicit relative
+also reaches IPC and Particle-coordinate MPM--ABD forward/adjoint solves. Explicit relative
 values passed through `set_implicit_solver_parameters(...)` reach the Direct
 child as well. Zero selects the other branch; both values cannot be zero.
 `linear_solver_max_iters`, outer `residual`/`max_iters`, and IPC
@@ -2388,13 +2389,13 @@ child as well. Zero selects the other branch; both values cannot be zero.
 An explicit absolute linear threshold without a relative key in the same call
 selects absolute-only stopping, replacing any earlier relative setting. This
 uses `residual_tolerance` for native MPM and `linear_solver_tolerance` for Direct
-MPM. Direct MPM's outer `residual_tolerance` does not reset linear controls.
+MPM. Particle-coordinate MPM's outer `residual_tolerance` does not reset linear controls.
 
 The linked implicit IPC examples describe accepted-state rollback and bounded timestep retry controls. These are solver-specific runtime options, not additional MPM formulations.
 
 ### State-dependent DP in coupled implicit ULMPM
 
-Select the independent finite-strain model on the Direct MPM child:
+Select the independent finite-strain model on the Particle-coordinate MPM child:
 
 ```python
 mpm.add_material(
@@ -2413,7 +2414,7 @@ dilation evolve from void ratio and previous pressure; a constant
 `DilationAngle` does not control this model. `MiddleCircumscribed` is its
 default cone, matching the state-dependent small-strain model.
 
-This model requires FEM--MPM, IGA--MPM, or 3D MPM--ABD IPC with Direct implicit
+This model requires FEM--MPM, IGA--MPM, or 3D MPM--ABD IPC with Finite-strain implicit
 ULMPM and the physical residual/BiCGSTAB route. Standalone stepping, TLMPM,
 Native MPM, LSMPM, and parameter/history adjoints are unsupported. Accepted
 history includes void ratio, total Jacobian, and frozen previous pressure;
@@ -2496,7 +2497,7 @@ Every public `MPM` facade exposes `diagnostics_snapshot()`. Implicit engines add
 accepted-step/retry/contact details; native engines still report common time,
 step, timestep, target, and terminal task diagnostics.
 
-Direct MPM IPC retains the scalar energy of an accepted Armijo trial instead
+Particle-coordinate MPM IPC retains the scalar energy of an accepted Armijo trial instead
 of evaluating the same trial again for logging. Incompressible MPM reapplies
 particle boundary projection after particle shifting only when shifting is
 enabled; the disabled callback adds no extra grid/particle traversal.

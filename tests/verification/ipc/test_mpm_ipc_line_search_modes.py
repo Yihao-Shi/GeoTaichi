@@ -7,8 +7,8 @@ import pytest
 import src.mpm.config as config
 from src.mpm.generator.Body import Body
 from src.mpm.generator.Ground import Ground
-from src.mpm.engines.direct.IPCULMPM import IPCULMPM
-from src.mpm.engines.direct.IPCTLMPM import IPCTLMPM
+from src.mpm.engines.ULIPCEngine import ULIPCEngine
+from src.mpm.engines.TLIPCEngine import TLIPCEngine
 
 pytestmark = [
     pytest.mark.verification,
@@ -153,25 +153,25 @@ def test_mpm_ipc_line_search_accepts_wall_and_particle_contact_modes(
 ):
     config.set_dimension(2)
     _run_case(
-        IPCULMPM,
+        ULIPCEngine,
         _build_wall_case,
         "ul_wall_ipc",
         tmp_path / "ul_wall",
     )
     _run_case(
-        IPCTLMPM,
+        TLIPCEngine,
         _build_wall_case,
         "tl_wall_ipc",
         tmp_path / "tl_wall",
     )
     _run_case(
-        IPCULMPM,
+        ULIPCEngine,
         _build_particle_case,
         "ul_particle_ipc",
         tmp_path / "ul_particle",
     )
     _run_case(
-        IPCTLMPM,
+        TLIPCEngine,
         _build_particle_case,
         "tl_particle_ipc",
         tmp_path / "tl_particle",

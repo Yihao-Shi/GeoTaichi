@@ -53,7 +53,7 @@ def _build_iga_rectangle(output_path, axisymmetric=False):
 def _build_plastic_mpm_particle(
     output_path, material_name, axisymmetric=False, damping=0.0, dilation=30.0, shape_function="linear"
 ):
-    from src.mpm.engines.direct.ImplicitULMPM import ImplicitULMPM
+    from src.mpm.engines.ULFiniteStrainOperator import ULFiniteStrainOperator
     from src.mpm.generator.Body import Body
 
     body = Body()
@@ -83,7 +83,7 @@ def _build_plastic_mpm_particle(
             material_parameters.update(e0=0.62, e_Tao=0.9, lambda_c=0.119, ksi=0.23, nd=1.7, nf=2.68, fai_c=30.0)
     else:
         material_parameters.update({"YieldStress": 1.0, "HardeningModulus": 50.0})
-    mpm = ImplicitULMPM(
+    mpm = ULFiniteStrainOperator(
         domain=[1.2, 0.5],
         dx=0.1,
         dt=1.0e-3,

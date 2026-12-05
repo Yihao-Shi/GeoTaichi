@@ -1,17 +1,18 @@
+from src.mpm.engines.ULImplicitEngine import ImplicitEngine
 from src.utils.MatrixFunction import psd_project_nd
 from src.utils.StepRetry import StepRetryPolicy
 import taichi as ti
 
 import src.mpm.config as config
 from src.contact_detection.continuous_contact_detection.PolynomialCCD import deformation_gradient_ccd
-from src.mpm.engines.direct.ImplicitMPM import ImplicitMPM
+from src.mpm.engines.FiniteStrainImplicitOperator import FiniteStrainImplicitOperator
 from src.utils.VectorFunction import clear_field, copy_field
 from src.utils.ScalarFunction import vectorize_id
 from src.utils.errors import MPMConvergenceError
 
 
 @ti.data_oriented
-class ImplicitTLMPM(ImplicitMPM):
+class TLFiniteStrainOperator(FiniteStrainImplicitOperator):
     def __init__(self, bodies, dirichlet=None, neumann=None, **kwargs):
         self.configuration = "TL"
         super().__init__(bodies, dirichlet, neumann, **kwargs)
@@ -244,55 +245,60 @@ class ImplicitTLMPM(ImplicitMPM):
             self.compute_mass_list(self.integration)
         super().initial_simulation()
 
-    def substep(self, verbose=True):
-        self.grid_reset()
-        self.vel_acc_p2g()
-        self.assemble_traction_step()
-        self.compute_nodal_vel_acc()
 
-        self.grid_disp.fill(0)
+class TLImplicitEngine(ImplicitEngine):
+    def integrate_particles(self, sims, scene, neighbor=None):
+        verbose = self.verbose
+        scene.grid_reset()
+        scene.vel_acc_p2g()
+        scene.assemble_traction_step()
+        scene.compute_nodal_vel_acc()
+
+        scene.grid_disp.fill(0)
         iter_num = 0
         residual = 1.0
-        while iter_num < self.max_iters:
-            clear_field(self.active_dof, self.rhs)
-            clear_field(self.active_dof, self.incre_resolution)
-            self.hash_matrix.reset_system()
+        while iter_num < scene.max_iters:
+            clear_field(scene.active_dof, scene.rhs)
+            clear_field(scene.active_dof, scene.incre_resolution)
+            scene.hash_matrix.reset_system()
 
-            self.assemble_inertia_force(self.active_dof, self.damping, self.gravity, self.integration, self.grid_disp)
-            self.assemble_material_force(self.active_dof, self.grid_disp)
-            self.assemble_stiffness_matrix_hash(
-                self.active_dof,
-                self.grid_disp,
-                project_spd=self.project_pd,
+            scene.assemble_inertia_force(
+                scene.active_dof, scene.damping, scene.gravity, scene.integration, scene.grid_disp
+            )
+            scene.assemble_material_force(scene.active_dof, scene.grid_disp)
+            scene.assemble_stiffness_matrix_hash(
+                scene.active_dof,
+                scene.grid_disp,
+                project_spd=scene.project_pd,
             )
             if config.DYNAMIC:
-                self.assemble_mass_matrix_hash()
+                scene.assemble_mass_matrix_hash()
 
-            self.assemble_neumann_step()
-            self.apply_dirichlet_step(self.active_dof)
+            scene.assemble_neumann_step()
+            scene.apply_dirichlet_step(scene.active_dof)
 
             try:
-                solve_result = self.solve_hash_system(self.active_dof)
+                solve_result = scene.solve_hash_system(scene.active_dof)
             except RuntimeError as exception:
                 if not StepRetryPolicy.is_recoverable_nonlinear_failure(exception):
                     raise
                 raise MPMConvergenceError("Direct implicit TLMPM linear solve failed to converge") from exception
-            residual = solve_result["solution_inf_norm"] / self.dt
-            if residual < self.tol:
-                self.update_grid_disp(self.active_dof, 1.0)
-                copy_field(self.active_dof, self.grid_disp, self.grid_disp_temp)
+            residual = solve_result["solution_inf_norm"] / scene.dt
+            if residual < scene.tol:
+                scene.update_grid_disp(scene.active_dof, 1.0)
+                copy_field(scene.active_dof, scene.grid_disp, scene.grid_disp_temp)
                 break
 
-            success = self.line_search(self.active_dof, verbose)
+            success = scene.line_search(scene.active_dof, verbose)
             if not success:
                 break
             iter_num += 1
-        if residual >= self.tol:
+        if residual >= scene.tol:
             raise MPMConvergenceError(
                 f"Direct implicit TLMPM did not converge: " f"residual={residual:.6e} after {iter_num} iterations"
             )
-        self.update_nodal_acc(self.integration)
-        self.advent_particles(self.coeffPIC)
+        scene.update_nodal_acc(scene.integration)
+        scene.advent_particles(scene.coeffPIC)
         if verbose:
             print(f"Iteration {iter_num}, residual: {residual}")
         return {"iterations": int(iter_num), "residual": float(residual)}

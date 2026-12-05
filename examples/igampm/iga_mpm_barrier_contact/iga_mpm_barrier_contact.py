@@ -143,7 +143,6 @@ def configure_mpm_block(
 ):
     mpm.set_configuration(
         dimension=3,
-        mpm_backend="Direct",
         solver_type="Implicit",
         configuration="ULMPM",
         domain=[2.3, 1.1, 0.8],

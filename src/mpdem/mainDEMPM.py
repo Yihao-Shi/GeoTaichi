@@ -549,7 +549,7 @@ class DEMPM(SolverDiagnosticsMixin):
     def is_direct_mpm_affine_ipc(self):
         return (
             self.dem.sims.scheme == "AffineBody"
-            and self.mpm.sims.is_direct_backend()
+            and self.mpm.sims.uses_particle_input()
             and self.mpm.sims.solver_type == "Implicit"
         )
 
@@ -559,7 +559,7 @@ class DEMPM(SolverDiagnosticsMixin):
             and self.mpm.sims.solver_type == "Implicit"
             and self.mpm.sims.material_type == "Fluid"
             and self.mpm.sims.discretization == "FDM"
-            and not self.mpm.sims.is_direct_backend()
+            and not self.mpm.sims.uses_particle_input()
         )
 
     def _add_incompressible_mpm_affine_essentials(self, **kwargs):

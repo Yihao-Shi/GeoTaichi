@@ -17,10 +17,10 @@ def _build_soft_soft_contact(
     ground_specs=None,
 ):
     import src.mpm.config as config
-    from src.mpm.engines.direct.ImplicitULMPM import ImplicitULMPM
+    from src.mpm.engines.ULFiniteStrainOperator import ULFiniteStrainOperator
     from src.mpm.generator.Body import Body
     from src.mpm.generator.Ground import Ground
-    from src.mpm.engines.direct.IPCMPM import IPCMPM
+    from src.mpm.engines.IPCOperator import IPCOperator
 
     config.set_dimension(2)
     bodies = Body()
@@ -35,7 +35,7 @@ def _build_soft_soft_contact(
             boundary_ids=[0] * len(body_positions),
             **bounds,
         )
-    mpm = ImplicitULMPM(
+    mpm = ULFiniteStrainOperator(
         domain=[1.0, 1.0],
         dx=0.1,
         dt=1.0e-3,
@@ -69,7 +69,7 @@ def _build_soft_soft_contact(
         ground_specs = (([0.0, -10.0], [0.0, 1.0]),)
     for position, normal in ground_specs:
         ground.append(position, normal)
-    contact = IPCMPM(
+    contact = IPCOperator(
         mpm,
         ground,
         kappa=1.0e4,

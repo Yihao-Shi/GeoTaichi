@@ -16,7 +16,7 @@ import src.mpm.config as config
 config.set_dimension(2)
 
 from src.mpm.generator.Body import Body
-from src.mpm.engines.direct.StaticTwoPhaseULMPM import StaticTwoPhaseULMPM
+from src.mpm.engines.ULStaticTwoPhaseEngine import StaticTwoPhaseOperator
 from src.mpm.boundaries.BoundaryCondition import DirichletBoundary, NeumannBoundary
 
 
@@ -110,7 +110,7 @@ def make_case(
 
     neumann = NeumannBoundary()
     neumann.append([strip_force_ids], [0.0] * len(strip_force_ids))
-    solver = StaticTwoPhaseULMPM(
+    solver = StaticTwoPhaseOperator(
         domain=[domain_width, domain_height],
         dx=dx,
         dt=dt,

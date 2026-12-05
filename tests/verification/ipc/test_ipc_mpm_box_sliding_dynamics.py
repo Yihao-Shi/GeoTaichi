@@ -129,7 +129,7 @@ def _build_box(initial_velocity, load_ratio, output_path):
     import src.mpm.config as config
     from src.mpm.generator.Body import Body
     from src.mpm.generator.Ground import Ground
-    from src.mpm.engines.direct.IPCULMPM import IPCULMPM
+    from src.mpm.engines.ULIPCEngine import ULIPCEngine
 
     config.set_dimension(2)
     gap = _equilibrium_gap()
@@ -145,7 +145,7 @@ def _build_box(initial_velocity, load_ratio, output_path):
     )
     ground = Ground()
     ground.append([0.0, 0.0], [0.0, 1.0])
-    solver = IPCULMPM(
+    solver = ULIPCEngine(
         bodies,
         ground,
         domain=[1.0, 1.0],

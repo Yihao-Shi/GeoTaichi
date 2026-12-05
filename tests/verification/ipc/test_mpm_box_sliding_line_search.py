@@ -8,7 +8,7 @@ import src.mpm.config as config
 
 from src.mpm.generator.Body import Body
 from src.mpm.generator.Ground import Ground
-from src.mpm.engines.direct.IPCULMPM import IPCULMPM
+from src.mpm.engines.ULIPCEngine import ULIPCEngine
 
 pytestmark = [
     pytest.mark.verification,
@@ -61,7 +61,7 @@ def build_case(output_path):
     body = Body()
     body.add_rectangle([1.0, 0.1 - 0.0115], [2.0, 0.6], dx, 2, init_v=[0.0, 0.0])
 
-    return IPCULMPM(
+    return ULIPCEngine(
         domain=domain,
         dx=dx,
         dt=dt,

@@ -97,7 +97,7 @@ def FEMPM(fem=None, mpm=None, title=None, log=True):
     # particle allocation.  Direct implicit MPM instead enters the monolithic
     # IPC system through its active grid DOFs and deliberately keeps the
     # standalone MPM coupling flag disabled.
-    if not mpm.sims.is_direct_backend():
+    if not mpm.sims.uses_particle_input():
         mpm.sims.set_mpm_coupling("Lagrangian")
     from src.fempm.mainFEMPM import FEMPM as FEMPMCoupling
 

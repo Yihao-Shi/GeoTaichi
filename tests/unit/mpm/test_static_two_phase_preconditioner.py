@@ -4,20 +4,20 @@ import pytest
 from scipy.sparse import csc_matrix
 import scipy.sparse.linalg
 
-from src.mpm.engines.direct.StaticTwoPhaseULMPM import StaticTwoPhaseULMPM
+from src.mpm.engines.ULStaticTwoPhaseEngine import StaticTwoPhaseOperator
 
 pytestmark = [pytest.mark.unit, pytest.mark.mpm, pytest.mark.cpu]
 
 
 def test_singular_ilu_can_use_unpreconditioned_solver():
-    solver = StaticTwoPhaseULMPM.__new__(StaticTwoPhaseULMPM)
+    solver = StaticTwoPhaseOperator.__new__(StaticTwoPhaseOperator)
     solver.iterative_preconditioner = "ilu"
     assert solver.build_preconditioner(csc_matrix((2, 2))) is None
 
 
 @pytest.mark.parametrize("error", [MemoryError, ValueError])
 def test_unrelated_factorization_errors_propagate(monkeypatch, error):
-    solver = StaticTwoPhaseULMPM.__new__(StaticTwoPhaseULMPM)
+    solver = StaticTwoPhaseOperator.__new__(StaticTwoPhaseOperator)
     solver.iterative_preconditioner = "ilu"
 
     def fail(_matrix):

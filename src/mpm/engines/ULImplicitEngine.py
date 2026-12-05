@@ -1,4 +1,5 @@
-from src.utils.errors import NonlinearSolveError, SimulationStateError
+from src.utils.errors import NonlinearSolveError, SimulationStateError, MPMConvergenceError
+import src.mpm.config as config
 import math
 
 from src.mpm.engines.NewtonIteration import MomentumConservation
@@ -12,7 +13,10 @@ from src.utils.linalg import no_operation
 
 
 class ImplicitEngine(Engine):
-    def __init__(self, sims) -> None:
+    def __init__(self, sims, particle_scene=None) -> None:
+        if particle_scene is not None:
+            Engine.__init__(self, sims, particle_scene)
+            return
         self.update_nodal_displacements = None
         self.compute_internal_forces = None
         self.update_adaptive_grid = no_operation
@@ -34,6 +38,9 @@ class ImplicitEngine(Engine):
                 self.compute_stress_strains = self.compute_stress_strain_elastic_tangent
 
     def choose_engine(self, sims: Simulation):
+        if getattr(self, "particle_scene", None) is not None:
+            self.compute = self.integrate_particles
+            return
         if sims.integration_scheme == "Newmark":
             self.compute = (
                 self.affine_updating if sims.velocity_projection_scheme == "Affine" else self.newmark_integrate
@@ -42,6 +49,8 @@ class ImplicitEngine(Engine):
             raise ValueError(f"The integration scheme {sims.integration_scheme} is not supported yet")
 
     def choose_boundary_constraints(self, sims: Simulation, scene: SceneManager):
+        if getattr(self, "particle_scene", None) is not None:
+            return
         self.apply_traction_constraints = no_operation
         self.apply_particle_traction_constraints = no_operation
         self.update_adaptive_grid = no_operation
@@ -305,6 +314,9 @@ class ImplicitEngine(Engine):
         return set_active_dofs(self.iterator.node_stride(scene), scene.mass_cut_off, scene.node, scene.element.flag)
 
     def pre_calculation(self, sims: Simulation, scene: SceneManager, neighbor: SpatialHashGrid):
+        if getattr(self, "particle_scene", None) is not None:
+            scene.initial_simulation()
+            return
         scene.element.calculate_characteristic_length(sims, int(scene.particleNum[0]), scene.particle, scene.psize)
         if sims.free_surface_detection:
             grid_mass_reset(scene.mass_cut_off, scene.node)
@@ -419,3 +431,49 @@ class ImplicitEngine(Engine):
 
     def affine_updating(self, sims: Simulation, scene: SceneManager, neighbor=None):
         self.newmark_integrate(sims, scene, neighbor)
+
+    def integrate_particles(self, sims, scene, neighbor=None):
+        verbose = self.verbose
+        if getattr(scene.material, "is_state_dependent", False):
+            raise NotImplementedError("StateDependentDruckerPrager requires FEM-MPM, IGA-MPM or Direct MPM-ABD IPC")
+        scene.mass_vec.fill(0)
+        scene.grid_reset()
+        scene.compute_shapefn()
+        scene.mass_vel_acc_p2g()
+        scene.find_active_node()
+        scene.prefix_sum_executor.run(scene.node2dof)
+        scene.active_dof = scene.set_active_dof()
+        scene.assemble_traction_step()
+        scene.compute_nodal_vel_acc()
+        if config.DYNAMIC:
+            scene.compute_mass_list(scene.integration)
+
+        scene.grid_disp.fill(0)
+        scene.begin_lagged_material_state()
+        result = None
+        material_converged = not scene.has_lagged_material
+        outer_limit = scene.material_lagged_max_iterations if scene.has_lagged_material else 1
+        for _ in range(outer_limit):
+            result = scene._solve_lagged_material_inner(verbose)
+            if not scene.has_lagged_material:
+                material_converged = True
+                break
+            if scene.refresh_lagged_material_state(scene.grid_disp) <= scene.material_lagged_tolerance:
+                material_converged = True
+                break
+        if not material_converged:
+            raise MPMConvergenceError(
+                "Direct implicit ULMPM lagged material state did not converge: "
+                f"error={scene.last_material_lagged_error:.6e} after "
+                f"{scene.material_lagged_max_iterations} iterations"
+            )
+        scene.update_nodal_acc(scene.integration)
+        scene.advent_particles(scene.coeffPIC)
+        if verbose:
+            print(
+                f"Iteration {result['iterations']}, residual: {result['residual']}, "
+                f"material_lagged_iterations: {scene.last_material_lagged_iterations}"
+            )
+        result["material_lagged_iterations"] = scene.last_material_lagged_iterations
+        result["material_lagged_error"] = scene.last_material_lagged_error
+        return result

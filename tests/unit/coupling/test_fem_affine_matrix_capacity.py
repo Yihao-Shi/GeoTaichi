@@ -36,7 +36,7 @@ def test_mpdem_accepts_three_dimensional_direct_mpm_affine_ipc():
         dimension=3,
         solver_type="Implicit",
         ipc_contact=True,
-        is_direct_backend=lambda: True,
+        uses_particle_input=lambda: True,
     )
     dem = SimpleNamespace(scheme="AffineBody")
 

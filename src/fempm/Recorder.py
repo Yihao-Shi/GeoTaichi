@@ -24,7 +24,7 @@ class WriteFile:
         if self.mpm.recorder is not None:
             self.mpm.recorder.output(self.mpm.sims, self.mpm.scene)
         elif self.mpm.enginer is not None:
-            self.mpm.enginer.record(log=False)
+            self.mpm.enginer.particle_scene.record(log=False)
         if self.simulation.path is not None:
             vtk_path = Path(self.simulation.path) / "vtks"
             vtk_path.mkdir(parents=True, exist_ok=True)

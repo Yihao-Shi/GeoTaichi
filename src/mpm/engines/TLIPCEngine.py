@@ -1,20 +1,29 @@
-from src.utils.RuntimeHook import normalize_callbacks
 import taichi as ti
 
+from src.mpm.engines.ULImplicitEngine import ImplicitEngine
 import src.mpm.config as config
-from src.mpm.engines.direct.ImplicitTLMPM import ImplicitTLMPM
-from src.mpm.engines.direct.IPCMPM import IPCMPM
+from src.mpm.engines.TLImplicitEngine import TLFiniteStrainOperator
+from src.mpm.engines.IPCOperator import IPCOperator
 from src.mpm.generator.Ground import Ground
-from src.utils.RuntimeHook import runtime_checkpoint
 
 
 @ti.data_oriented
-class IPCTLMPM:
-    def __init__(self, bodies, ground: Ground = None, dirichlet=None, neumann=None, **kwargs):
+class TLIPCEngine(ImplicitEngine):
+    def __init__(self, bodies, ground: Ground = None, dirichlet=None, neumann=None, sims=None, **kwargs):
         kwargs.setdefault("residual", 1.0e-8)
         kwargs.setdefault("linear_solver_tolerance", 1.0e-12)
-        self.mpm = ImplicitTLMPM(bodies, dirichlet, neumann, **kwargs)
-        self.ipc = IPCMPM(self.mpm, ground, **kwargs)
+        self.mpm = TLFiniteStrainOperator(bodies, dirichlet, neumann, **kwargs)
+        self.ipc = IPCOperator(self.mpm, ground, **kwargs)
+        super().__init__(sims, particle_scene=self.mpm)
+
+    def choose_engine(self, sims):
+        self.compute = self.integrate_particles
+
+    def integrate_particles(self, sims, scene, neighbor=None):
+        return self.substep(verbose=self.verbose)
+
+    def pre_calculation(self, sims, scene, neighbor=None):
+        self.initial_simulation()
 
     def initial_simulation(self):
         self.mpm.initial_simulation()
@@ -39,7 +48,7 @@ class IPCTLMPM:
         return {"iterations": int(iter_num), "residual": float(residual)}
 
     def substep(self, verbose=True):
-        return IPCTLMPM._substep_once(self, verbose)
+        return TLIPCEngine._substep_once(self, verbose)
 
     def step(self, verbose=True, record_history=True):
         """Run one transactional IPC-MPM step with bounded retry."""
@@ -64,22 +73,3 @@ class IPCTLMPM:
             "friction_converged": bool(self.ipc.last_friction_converged),
         }
         return snapshot
-
-    def run(self, verbose=True, postprocessing=()):
-        postprocessing = normalize_callbacks(postprocessing)
-        self.initial_simulation()
-        for f in postprocessing:
-            f()
-        for output_index in range(self.mpm.total_step):
-            for interval_index in range(self.mpm.output_interval):
-                next_step = self.mpm.step_count + 1
-                output_due = interval_index + 1 == self.mpm.output_interval
-                final_step = output_index + 1 == self.mpm.total_step and output_due
-                self.step(
-                    verbose,
-                    record_history=self.mpm.step_schedule.history_due(next_step, output=output_due, final=final_step),
-                )
-                runtime_checkpoint()
-            self.mpm.record()
-            for f in postprocessing:
-                f()

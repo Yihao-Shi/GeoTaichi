@@ -23,7 +23,7 @@ def run_gradient_check(
     import taichi as ti
 
     import src.mpm.config as config
-    from src.mpm.engines.direct import ImplicitTLMPM
+    from src.mpm.engines.TLImplicitEngine import TLFiniteStrainOperator
     from src.mpm.generator.Body import Body
 
     ti.reset()
@@ -38,7 +38,7 @@ def run_gradient_check(
 
     body = Body()
     body.add_rectangle2d([1.0, 1.0], [2.0, 2.0], 0.1, 2)
-    mpm = ImplicitTLMPM(
+    mpm = TLFiniteStrainOperator(
         domain=[5.0, 5.0],
         dx=0.1,
         dt=1.0e-2,
@@ -61,9 +61,7 @@ def run_gradient_check(
     def initialize_deformation_gradient():
         for particle in ti.grouped(mpm.particle.F0):
             for row, column in ti.static(ti.ndrange(2, 2)):
-                mpm.particle[particle].F0[row, column] = (
-                    200.0 if row == column else -10.0
-                )
+                mpm.particle[particle].F0[row, column] = 200.0 if row == column else -10.0
 
     @ti.kernel
     def copy_field(destination: ti.template(), source: ti.template()):
@@ -76,9 +74,7 @@ def run_gradient_check(
     mpm.compute_nodal_vel_acc()
 
     rng = np.random.default_rng(seed)
-    displacement = rng.uniform(
-        -0.5, 0.5, size=mpm.grid_disp.shape[0]
-    ).astype(np.float64)
+    displacement = rng.uniform(-0.5, 0.5, size=mpm.grid_disp.shape[0]).astype(np.float64)
     mpm.grid_disp.from_numpy(displacement)
 
     mpm.assemble_inertia_force(
@@ -98,15 +94,11 @@ def run_gradient_check(
         mpm.grid_disp_temp[index] -= 2.0 * step
         energy_minus = float(mpm.total_energy(mpm.grid_disp_temp))
         mpm.grid_disp_temp[index] += step
-        finite_difference[index] = -(
-            energy_plus - energy_minus
-        ) / (2.0 * step)
+        finite_difference[index] = -(energy_plus - energy_minus) / (2.0 * step)
 
     assembled = mpm.rhs.to_numpy()[: mpm.active_dof]
     scale = np.maximum(np.abs(finite_difference), 1.0e-10)
-    max_error = float(
-        np.max(np.abs(finite_difference - assembled) / scale)
-    )
+    max_error = float(np.max(np.abs(finite_difference - assembled) / scale))
     ti.reset()
     if not np.isfinite(max_error) or max_error > tolerance:
         raise AssertionError(

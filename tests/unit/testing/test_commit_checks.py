@@ -127,7 +127,7 @@ def test_failed_checks_reject_the_commit(commit_repo, partition):
         (["tests/data/ipc_toolkit/friction/cube_cube.tar.gz"], ("commit-contact",)),
         (["tests/unit/mpm/test_grid_wall_friction.py"], ("commit-contact",)),
         (["src/utils/TypeDefinition.py"], ("commit-materials", "commit-contact")),
-        (["src/mpm/engines/direct/MPMSolver.py"], ("commit-materials", "commit-contact")),
+        (["src/mpm/ParticleScene.py"], ("commit-materials", "commit-contact")),
         (["pyproject.toml", "requirements.txt", "tests/conftest.py"], ("commit-materials", "commit-contact")),
         (
             ["src/physics_model/constitutive_model/Old.py", "src/dem/contact/New.py"],

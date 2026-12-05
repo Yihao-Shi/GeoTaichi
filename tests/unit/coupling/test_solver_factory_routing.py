@@ -9,7 +9,7 @@ class _Simulation:
         self.direct = bool(direct)
         self.coupling_calls = []
 
-    def is_direct_backend(self):
+    def uses_particle_input(self):
         return self.direct
 
     def set_mpm_coupling(self, value):

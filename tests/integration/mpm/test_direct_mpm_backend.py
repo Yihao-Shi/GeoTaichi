@@ -28,7 +28,7 @@ def _configure_direct_mpm(output_path, volume=0.01):
     from src.mpm import MPM
 
     mpm = MPM(log=False)
-    mpm.set_configuration(dimension=2, mpm_backend="Direct", solver_type="Implicit", configuration="ULMPM")
+    mpm.set_configuration(dimension=2, solver_type="Implicit", configuration="ULMPM")
     mpm.add_body(_make_body(volume))
     mpm.add_material(young_modulus=1.0e5, poisson_ratio=0.3, density=1000.0, material="NeoHookean")
     mpm.set_solver(
@@ -49,18 +49,21 @@ def _configure_direct_mpm(output_path, volume=0.01):
 
 
 def test_direct_backend_builds_implicit_ulmpm_from_main_mpm_flow(tmp_path):
-    from src.mpm.engines.direct.ImplicitULMPM import ImplicitULMPM
+    from src.mpm.engines.ULFiniteStrainOperator import ULFiniteStrainOperator
 
     ti.init(arch=ti.cpu, default_fp=ti.f64, offline_cache=False)
     mpm = _configure_direct_mpm(tmp_path / "implicit-ul")
     mpm.sims.set_alpha(0.125)
     mpm.add_engine()
 
-    assert isinstance(mpm.enginer, ImplicitULMPM)
-    assert mpm.enginer.n_particles == 4
-    assert mpm.enginer.total_background_grid_num > 0
-    assert mpm.enginer.coeffPIC == pytest.approx(0.125)
-    assert mpm.enginer.linear_solver_relative_tolerance == 2.0e-9
+    from src.mpm.engines.ULImplicitEngine import ImplicitEngine
+
+    assert isinstance(mpm.enginer, ImplicitEngine)
+    assert isinstance(mpm.enginer.iterator, ULFiniteStrainOperator)
+    assert mpm.enginer.particle_scene.n_particles == 4
+    assert mpm.enginer.particle_scene.total_background_grid_num > 0
+    assert mpm.enginer.particle_scene.coeffPIC == pytest.approx(0.125)
+    assert mpm.enginer.particle_scene.linear_solver_relative_tolerance == 2.0e-9
 
 
 @pytest.mark.parametrize("invert_particle", [False, True])
@@ -77,18 +80,18 @@ def test_direct_implicit_initial_deformation_gradient(tmp_path, invert_particle)
             mpm.add_engine()
     else:
         mpm.add_engine()
-        mpm.enginer.initial_simulation()
-        np.testing.assert_array_equal(mpm.enginer.F0.to_numpy(), gradient)
+        mpm.enginer.particle_scene.initial_simulation()
+        np.testing.assert_array_equal(mpm.enginer.particle_scene.F0.to_numpy(), gradient)
 
 
 def test_direct_backend_rejects_particles_outside_the_background_grid(tmp_path):
     ti.init(arch=ti.cpu, default_fp=ti.f64, offline_cache=False)
     mpm = _configure_direct_mpm(tmp_path / "domain-guard")
     mpm.add_engine()
-    mpm.enginer.particle[0].x = [-0.01, 0.25]
+    mpm.enginer.particle_scene.particle[0].x = [-0.01, 0.25]
 
     with pytest.raises(RuntimeError, match="outside its background grid"):
-        mpm.enginer.compute_shapefn()
+        mpm.enginer.particle_scene.compute_shapefn()
 
 
 def test_direct_backend_preserves_per_particle_volume(tmp_path):
@@ -97,13 +100,14 @@ def test_direct_backend_preserves_per_particle_volume(tmp_path):
     mpm = _configure_direct_mpm(tmp_path / "particle-volume", volume=volume)
     mpm.add_engine()
 
-    np.testing.assert_allclose(mpm.enginer.particle.vol0.to_numpy()[:4], volume)
-    np.testing.assert_allclose(mpm.enginer.particle.m.to_numpy()[:4], 1000.0 * volume)
+    np.testing.assert_allclose(mpm.enginer.particle_scene.particle.vol0.to_numpy()[:4], volume)
+    np.testing.assert_allclose(mpm.enginer.particle_scene.particle.m.to_numpy()[:4], 1000.0 * volume)
 
 
-def test_direct_backend_keeps_backend_name(tmp_path):
+def test_particle_input_is_inferred_without_backend_selector(tmp_path):
     mpm = _configure_direct_mpm(tmp_path / "backend-name")
-    assert mpm.sims.mpm_backend == "Direct"
+    assert mpm.sims.uses_particle_input()
+    assert not hasattr(mpm.sims, "mpm_backend")
 
 
 def test_direct_plane_strain_solver_option_requires_boolean():
@@ -116,7 +120,6 @@ def test_direct_plane_strain_solver_option_requires_boolean():
     mpm = MPM(log=False)
     mpm.set_configuration(
         dimension=2,
-        mpm_backend="Direct",
         solver_type="Implicit",
         configuration="ULMPM",
     )
@@ -129,7 +132,7 @@ def test_direct_plane_strain_solver_option_requires_boolean():
 def test_direct_implicit_mpm_hash_solve_stays_in_taichi_fields():
     import src.mpm.config as config
 
-    from src.mpm.engines.direct.ImplicitMPM import ImplicitMPM
+    from src.mpm.engines.FiniteStrainImplicitOperator import FiniteStrainImplicitOperator
 
     config.set_dimension(2)
 
@@ -153,7 +156,7 @@ def test_direct_implicit_mpm_hash_solve_stays_in_taichi_fields():
         def to_scipy(self, _active_nodes):
             raise AssertionError("direct MPM must not build a SciPy matrix")
 
-    engine = ImplicitMPM.__new__(ImplicitMPM)
+    engine = FiniteStrainImplicitOperator.__new__(FiniteStrainImplicitOperator)
     engine.hash_matrix = DeviceHashMatrix()
     engine.rhs = object()
     engine.incre_resolution = object()
@@ -180,9 +183,9 @@ def test_direct_implicit_mpm_hash_solve_stays_in_taichi_fields():
 
 def test_direct_implicit_mpm_has_no_non_cuda_scipy_fallback(monkeypatch):
     import src.mpm.config as config
-    import src.mpm.engines.direct.ImplicitMPM as implicit_mpm_module
+    import src.mpm.engines.FiniteStrainImplicitOperator as implicit_mpm_module
 
-    from src.mpm.engines.direct.ImplicitMPM import ImplicitMPM
+    from src.mpm.engines.FiniteStrainImplicitOperator import FiniteStrainImplicitOperator
 
     config.set_dimension(2)
 
@@ -206,7 +209,7 @@ def test_direct_implicit_mpm_has_no_non_cuda_scipy_fallback(monkeypatch):
         def to_scipy(self, _active_nodes):
             raise AssertionError("CPU/Metal direct MPM must stay in Taichi")
 
-    engine = ImplicitMPM.__new__(ImplicitMPM)
+    engine = FiniteStrainImplicitOperator.__new__(FiniteStrainImplicitOperator)
     engine.hash_matrix = DeviceHashMatrix()
     engine.rhs = object()
     engine.incre_resolution = object()
@@ -317,8 +320,8 @@ def test_direct_ul_tl_fixed_stiffness_stencil_is_exact_and_reuses_mapping(
     """Fixed particle/local-pair slots preserve the old triplet matrix."""
     import src.mpm.config as config
 
-    from src.mpm.engines.direct.ImplicitTLMPM import ImplicitTLMPM
-    from src.mpm.engines.direct.ImplicitULMPM import ImplicitULMPM
+    from src.mpm.engines.TLImplicitEngine import TLFiniteStrainOperator
+    from src.mpm.engines.ULFiniteStrainOperator import ULFiniteStrainOperator
 
     config.set_dimension(2)
     runtime = ti.lang.impl.get_runtime()
@@ -326,13 +329,13 @@ def test_direct_ul_tl_fixed_stiffness_stencil_is_exact_and_reuses_mapping(
         ti.init(arch=ti.cpu, default_fp=ti.f64, offline_cache=False)
 
     for engine_type, updated_lagrangian in (
-        (ImplicitULMPM, True),
-        (ImplicitTLMPM, False),
+        (ULFiniteStrainOperator, True),
+        (TLFiniteStrainOperator, False),
     ):
         engine = _make_direct_engine(engine_type, tmp_path / engine_type.__name__)
         active_dof = _prepare_direct_stiffness(engine, updated_lagrangian=updated_lagrangian)
         active_nodes = active_dof // config.DIM
-        if engine_type is ImplicitTLMPM:
+        if engine_type is TLFiniteStrainOperator:
             # TL allocates the exact fixed active-node count. Equality is a
             # valid capacity state and must not be rejected.
             assert active_dof == engine.degree_of_freedom
@@ -369,14 +372,14 @@ def test_direct_ul_active_dof_capacity_is_checked_before_compact_map_write(
     """UL accepts an exact allocation and safely rejects one node too few."""
     import src.mpm.config as config
 
-    from src.mpm.engines.direct.ImplicitULMPM import ImplicitULMPM
+    from src.mpm.engines.ULFiniteStrainOperator import ULFiniteStrainOperator
 
     config.set_dimension(2)
     runtime = ti.lang.impl.get_runtime()
     if runtime.prog is None:
         ti.init(arch=ti.cpu, default_fp=ti.f64, offline_cache=False)
 
-    probe = _make_direct_engine(ImplicitULMPM, tmp_path / "capacity-probe", scale=1.0)
+    probe = _make_direct_engine(ULFiniteStrainOperator, tmp_path / "capacity-probe", scale=1.0)
     required_dof = _prepare_direct_stiffness(probe, updated_lagrangian=True)
     assert required_dof > config.DIM
     denominator = config.DIM * probe.total_background_grid_num
@@ -384,14 +387,14 @@ def test_direct_ul_active_dof_capacity_is_checked_before_compact_map_write(
     # The small fractional offset keeps int(scale * denominator) exactly at
     # the requested integer even if the quotient rounds slightly downward.
     exact_scale = (required_dof + 0.25) / denominator
-    exact = _make_direct_engine(ImplicitULMPM, tmp_path / "capacity-exact", scale=exact_scale)
+    exact = _make_direct_engine(ULFiniteStrainOperator, tmp_path / "capacity-exact", scale=exact_scale)
     assert exact.degree_of_freedom == required_dof
     assert _prepare_direct_stiffness(exact, updated_lagrangian=True) == exact.degree_of_freedom
 
     undersized_dof = required_dof - config.DIM
     undersized_scale = (undersized_dof + 0.25) / denominator
     undersized = _make_direct_engine(
-        ImplicitULMPM,
+        ULFiniteStrainOperator,
         tmp_path / "capacity-undersized",
         scale=undersized_scale,
     )
@@ -410,7 +413,7 @@ def test_direct_affine_projection_transfers_an_affine_velocity(tmp_path, configu
     mpm.sims.set_velocity_projection_scheme("Affine")
     mpm.direct_solver["shape_function"] = "bspline"
     mpm.add_engine()
-    engine = mpm.enginer
+    engine = mpm.enginer.particle_scene
     assert engine.velocity_proj is True
     gradient = np.array([[0.7, 0.2], [-0.1, 0.3]])
     positions = engine.particle.x.to_numpy()[:4]

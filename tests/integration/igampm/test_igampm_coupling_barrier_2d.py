@@ -43,7 +43,7 @@ def _build_iga_rectangle(output_path, axisymmetric=False):
 
 def _build_mpm_particle(output_path, axisymmetric=False):
     from src.mpm.generator.Body import Body
-    from src.mpm.engines.direct.ImplicitULMPM import ImplicitULMPM
+    from src.mpm.engines.ULFiniteStrainOperator import ULFiniteStrainOperator
 
     body = Body()
     body.add_particles(
@@ -53,7 +53,7 @@ def _build_mpm_particle(output_path, axisymmetric=False):
         xmax=[1.1, 0.3],
         boundary_ids=[0],
     )
-    mpm = ImplicitULMPM(
+    mpm = ULFiniteStrainOperator(
         domain=[1.2, 0.5],
         dx=0.1,
         dt=1.0e-3,

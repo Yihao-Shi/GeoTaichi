@@ -145,7 +145,6 @@ def main():
     k0, stress, deformation = geostatic_state(size[2] - points[:, 2], material["parameters"], -gravity[2])
     mpm.set_configuration(
         dimension=3,
-        mpm_backend="Direct",
         solver_type="Implicit",
         configuration="ULMPM",
         domain=domain,

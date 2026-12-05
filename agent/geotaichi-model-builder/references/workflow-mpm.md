@@ -21,8 +21,10 @@ environment -> import/init -> MPM -> set_configuration
 -> add_boundary_condition -> select_save_data -> run
 ```
 
-Use `create_body`, `create_ground`, and `add_ground` only with the direct MPM
-backend. Native MPM rejects those operations.
+Engine selection is automatic: `create_body`, `create_ground`, `add_ground`,
+and a `Body` passed to `add_body` select particle-coordinate state before field
+allocation. Region/template input keeps its existing state layout. There is no
+`mpm_backend` selector; mixing already allocated state layouts raises an error.
 
 ## 2. Branch selection
 

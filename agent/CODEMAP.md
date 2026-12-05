@@ -21,7 +21,7 @@ public constructor / method
 | Requested behavior | Start here | Follow into |
 | --- | --- | --- |
 | MPM configuration and dispatch | [mainMPM.py](../src/mpm/mainMPM.py) | [Simulation](../src/mpm/Simulation.py), [SceneManager](../src/mpm/SceneManager.py), [engines](../src/mpm/engines/) |
-| Direct MPM solve | [MPMSolver](../src/mpm/engines/direct/MPMSolver.py) | [direct MPM implementation](../src/mpm/engines/direct/) and [soft-particle operators](../src/mpm/soft_particle/) |
+| MPM particle-coordinate input and finite-strain solve | [mainMPM.py](../src/mpm/mainMPM.py), [common Solver](../src/mpm/MPMBase.py) | [ParticleScene](../src/mpm/ParticleScene.py), [ImplicitEngine](../src/mpm/engines/ULImplicitEngine.py), [finite-strain operator](../src/mpm/engines/FiniteStrainImplicitOperator.py) |
 | DEM bodies, walls, and contact | [mainDEM.py](../src/dem/mainDEM.py) | [SceneManager](../src/dem/SceneManager.py), [contact models](../src/dem/contact/), [engines](../src/dem/engines/) |
 | FEM volume or membrane/cloth | [mainFEM.py](../src/fem/mainFEM.py) | [material selection](../src/fem/MaterialManager.py), [FEMSolver](../src/fem/engines/FEMSolver.py), [contact](../src/fem/contact/) |
 | IGA solve | [mainIGA.py](../src/iga/mainIGA.py) | [material selection](../src/iga/MaterialManager.py), [IGASolver](../src/iga/engines/IGASolver.py), [patch](../src/iga/elements/Patch.py) |

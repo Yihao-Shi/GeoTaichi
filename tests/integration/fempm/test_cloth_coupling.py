@@ -46,7 +46,6 @@ def test_implicit_ipc_accepts_cloth_surface(tmp_path, mpm_material, inexact):
     mpm = MPM(log=False)
     mpm.set_configuration(
         dimension=3,
-        mpm_backend="Direct",
         solver_type="Implicit",
         configuration="ULMPM",
         domain=[1.0, 1.0, 1.0],

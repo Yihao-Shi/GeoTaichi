@@ -38,7 +38,7 @@ class IGAMPM(SolverDiagnosticsMixin):
         self.sims = Simulation()
         self.contact_kwargs = dict(kwargs)
         self.contactor = ContactManager(**kwargs)
-        if self.contactor.contact_model != "BarrierIPC" and not self.mpm.sims.is_direct_backend():
+        if self.contactor.contact_model != "BarrierIPC" and not self.mpm.sims.uses_particle_input():
             if self.mpm.scene.particle is not None and self.mpm.sims.coupling != "Lagrangian":
                 raise SimulationStateError(
                     "construct explicit IGA-MPM before allocating MPM "
@@ -123,7 +123,7 @@ class IGAMPM(SolverDiagnosticsMixin):
         if candidate.contact_model != "BarrierIPC":
             sims = getattr(self.mpm, "sims", None)
             scene = getattr(self.mpm, "scene", None)
-            if sims is not None and not sims.is_direct_backend():
+            if sims is not None and not sims.uses_particle_input():
                 if getattr(scene, "particle", None) is not None and sims.coupling != "Lagrangian":
                     raise SimulationStateError(
                         "select explicit IGA-MPM contact before allocating MPM "
@@ -312,7 +312,7 @@ class IGAMPM(SolverDiagnosticsMixin):
             self.mpm.add_engine()
             if getattr(self.mpm, "enginer", None) is None:
                 raise SimulationStateError("MPM wrapper did not build an engine.")
-            return self.mpm.enginer
+            return self.mpm.enginer.particle_scene
         raise SimulationStateError("IGAMPM requires an MPM wrapper with add_engine() or a built MPM engine.")
 
     def _prepare_mpm_engine(self, mpm):
@@ -333,9 +333,9 @@ class IGAMPM(SolverDiagnosticsMixin):
 
     def _is_implicit_engine(self, engine):
         from src.iga.engines.ImplicitIGA import ImplicitIGA
-        from src.mpm.engines.direct.ImplicitMPM import ImplicitMPM
+        from src.mpm.engines.FiniteStrainImplicitOperator import FiniteStrainImplicitOperator
 
-        return isinstance(engine, (ImplicitIGA, ImplicitMPM))
+        return isinstance(engine, (ImplicitIGA, FiniteStrainImplicitOperator))
 
     def _validate_implicit_ipc_solvers(self):
         iga_implicit = self._is_implicit_engine(self.iga_engine)
@@ -354,7 +354,7 @@ class IGAMPM(SolverDiagnosticsMixin):
             )
         if self._is_implicit_engine(self.iga_engine):
             raise ConfigurationError("explicit IGA-MPM requires an Explicit IGA solver")
-        if self.mpm.sims.is_direct_backend():
+        if self.mpm.sims.uses_particle_input():
             raise BackendError("explicit IGA-MPM requires the native particle/grid MPM backend")
         if self.mpm.sims.solver_type != "Explicit":
             raise ConfigurationError("explicit IGA-MPM requires an Explicit MPM solver")

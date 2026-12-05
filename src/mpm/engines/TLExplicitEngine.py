@@ -1,3 +1,4 @@
+from src.mpm.engines.Engine import Engine
 from src.mpm.engines.ULExplicitEngine import ULExplicitEngine
 from src.mpm.engines.EngineKernel import *
 from src.mpm.SceneManager import SceneManager
@@ -7,7 +8,12 @@ from src.utils.linalg import no_operation
 
 
 class TLExplicitEngine(ULExplicitEngine):
-    def __init__(self, sims) -> None:
+    def __init__(self, sims, particle_scene=None) -> None:
+        self.reference_reset_fields = ()
+        if particle_scene is not None:
+            Engine.__init__(self, sims, particle_scene)
+            self.manage_particle_functions(sims)
+            return
         self.compute = None
         self.compute_stress_strains = None
         self.bulid_neighbor_list = None
@@ -25,6 +31,8 @@ class TLExplicitEngine(ULExplicitEngine):
             self.compute_stress_strains = self.compute_stress_strain
 
     def choose_boundary_constraints(self, sims: Simulation, scene: SceneManager):
+        if getattr(self, "particle_scene", None) is not None:
+            return
         super().choose_boundary_constraints(sims, scene)
         if int(scene.boundary.reflection_list[0]) > 0:
             self.apply_reflection_constraints = self.reflection_constraints
@@ -41,10 +49,8 @@ class TLExplicitEngine(ULExplicitEngine):
             tlgrid_reset(scene.mass_cut_off, scene.node)
         else:
             # Clear additive fields at every node while retaining reference mass.
-            for name in ("momentum", "force", "grad_domain", "contact_force", "contact_pos", "pressure"):
-                field = getattr(scene.node, name, None)
-                if field is not None:
-                    field.fill(0)
+            for field in self.reference_reset_fields:
+                field.fill(0)
 
     def compute_nodal_kinematics(self, sims: Simulation, scene: SceneManager):
         kernel_momentum_p2g(
@@ -71,6 +77,12 @@ class TLExplicitEngine(ULExplicitEngine):
         )
 
     def _bind_adaptive_runtime_functions(self, scene: SceneManager):
+        if self.distributed_mpm is not None:
+            self.reference_reset_fields = tuple(
+                getattr(scene.node, name)
+                for name in ("momentum", "force", "grad_domain", "contact_force", "contact_pos", "pressure")
+                if getattr(scene.node, name, None) is not None
+            )
         adaptive = bool(getattr(scene.element, "adaptive", False))
         self.update_adaptive_interpolation = self.calculate_interpolation if adaptive else no_operation
         self.compute_nodal_kinematic = (
@@ -157,6 +169,9 @@ class TLExplicitEngine(ULExplicitEngine):
         )
 
     def pre_calculation(self, sims: Simulation, scene: SceneManager, neighbor: SpatialHashGrid):
+        if getattr(self, "particle_scene", None) is not None:
+            scene.initial_simulation()
+            return
         self._bind_adaptive_runtime_functions(scene)
         self.limit = sims.verlet_distance * sims.verlet_distance
         scene.element.calculate_characteristic_length(sims, int(scene.particleNum[0]), scene.particle, scene.psize)

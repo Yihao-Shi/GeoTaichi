@@ -28,7 +28,7 @@ import taichi as ti
 
 import src.igampm.config as config
 from src.contact_detection.continuous_contact_detection.AdditiveCCD import point_nurbs_accd_increment
-from src.mpm.engines.direct.Convergence import particle_correction_measure
+from src.mpm.engines.Convergence import particle_correction_measure
 from src.utils.FieldIO import field_to_numpy_prefix
 from src.utils.RuntimeHook import runtime_checkpoint
 

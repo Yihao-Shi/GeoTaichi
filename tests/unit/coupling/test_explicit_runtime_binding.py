@@ -20,17 +20,18 @@ from src.mpdem.fluid_dynamics.IncompressibleCouplingKernel import (
     kernel_update_lsdem_cell_ibm_fields,
 )
 from src.mpdem.fluid_dynamics.IncompressibleLSDEMCoupling import IncompressibleLSDEMCoupling
+from src.mpm.engines.ULExplicitEngine import ULExplicitEngine
 from src.mpm.engines.TLExplicitEngine import TLExplicitEngine
 from src.mpm.engines.Engine import Engine as MPMEngine
 from src.mpm.engines.IncompressibleEngine import IncompressibleEngine
 from src.mpm.engines.ULImplicitEngine import ImplicitEngine as MPMImplicitEngine
 from src.mpm.engines.ULSemiImplicitTwoPhaseEngine import ULSemiImplicitTwoPhaseEngine
 from src.mpm.engines.NewtonIteration import MomentumConservation
-from src.mpm.engines.direct.ExplicitTLMPM import ExplicitTLMPM
-from src.mpm.engines.direct.ExplicitULMPM import ExplicitULMPM
-from src.mpm.engines.direct.ImplicitTLMPM import ImplicitTLMPM
-from src.mpm.engines.direct.ImplicitULMPM import ImplicitULMPM
-from src.mpm.engines.direct.StaticTwoPhaseULMPM import StaticTwoPhaseULMPM
+from src.mpm.engines.ExplicitParticleOperator import TLExplicitParticleOperator
+from src.mpm.engines.ExplicitParticleOperator import ULExplicitParticleOperator
+from src.mpm.engines.TLImplicitEngine import TLFiniteStrainOperator
+from src.mpm.engines.ULFiniteStrainOperator import ULFiniteStrainOperator
+from src.mpm.engines.ULStaticTwoPhaseEngine import StaticTwoPhaseOperator
 import src.mpm.soft_particle.DEMPMBridge as DEMPBridge
 from src.igampm.engines.CoupledEngine import Engine as IGAMPMEngine
 from src.igampm.engines.ExplicitEngine import ExplicitEngine as ExplicitIGAMPMEngine
@@ -187,6 +188,7 @@ def test_tlmpm_adaptive_transfer_is_bound_before_the_hot_loop():
     assert "getattr" not in inspect.getsource(TLExplicitEngine.reset_reference_grid_message)
 
     engine = object.__new__(TLExplicitEngine)
+    engine.distributed_mpm = None
     interpolation = lambda *_args: None
     engine.calculate_interpolation = interpolation
     engine.compute = None
@@ -202,20 +204,42 @@ def test_tlmpm_adaptive_transfer_is_bound_before_the_hot_loop():
     assert engine.reset_grid_messages.__func__ is TLExplicitEngine.reset_reference_grid_message
 
 
+def test_tlmpm_distributed_reset_preserves_mass_and_optional_fields():
+    import numpy as np
+
+    engine = object.__new__(TLExplicitEngine)
+    engine.distributed_mpm = object()
+    engine.calculate_interpolation = lambda *args: None
+    engine.compute = None
+    node = SimpleNamespace(momentum=np.ones(3), force=np.ones(3), pressure=None, m=np.full(3, 2.0))
+    scene = SimpleNamespace(element=SimpleNamespace(adaptive=False), sparse_grid=None, node=node)
+    engine._bind_adaptive_runtime_functions(scene)
+    for _ in range(2):
+        node.momentum.fill(3.0)
+        node.force.fill(4.0)
+        engine.reset_grid_messages(scene)
+        np.testing.assert_array_equal(node.momentum, np.zeros(3))
+        np.testing.assert_array_equal(node.force, np.zeros(3))
+        np.testing.assert_array_equal(node.m, np.full(3, 2.0))
+
+
 def test_direct_mpm_boundary_modes_are_bound_before_substeps():
     for engine_type in (
-        ExplicitTLMPM,
-        ExplicitULMPM,
-        ImplicitTLMPM,
-        ImplicitULMPM,
+        TLExplicitEngine,
+        ULExplicitEngine,
+        MPMImplicitEngine,
     ):
-        source = inspect.getsource(engine_type.substep)
+        source = (
+            inspect.getsource(engine_type.integrate_particles)
+            if engine_type is MPMImplicitEngine
+            else inspect.getsource(engine_type.integrate_particle_grid)
+        )
         assert "if self.compute_traction" not in source
         assert "if self.neumann.num" not in source
         assert "if self.dirichlet.num" not in source
-        assert "assemble_traction_step" in source
+        assert "apply_neumann_step" in source or "assemble_traction_step" in source
 
-    static_source = inspect.getsource(StaticTwoPhaseULMPM.solve_current_step)
+    static_source = inspect.getsource(StaticTwoPhaseOperator.solve_current_step)
     assert "if self.neumann.num" not in static_source
     assert "if self.linear_solver" not in static_source
     assert "if self.line_search" not in static_source
@@ -224,12 +248,12 @@ def test_direct_mpm_boundary_modes_are_bound_before_substeps():
     assert "apply_dirichlet_step" in static_source
     assert "solve_linear_increment_step" in static_source
     assert "accept_newton_increment_step" in static_source
-    assert "if self.linear_solver" not in inspect.getsource(StaticTwoPhaseULMPM.solve_linear_system)
-    assert "method ==" not in inspect.getsource(StaticTwoPhaseULMPM.solve_reduced_iterative)
+    assert "if self.linear_solver" not in inspect.getsource(StaticTwoPhaseOperator.solve_linear_system)
+    assert "method ==" not in inspect.getsource(StaticTwoPhaseOperator.solve_reduced_iterative)
 
 
 def test_static_twophase_bound_newton_policies_preserve_acceptance_logic():
-    solver = object.__new__(StaticTwoPhaseULMPM)
+    solver = object.__new__(StaticTwoPhaseOperator)
     solver.tol = 1.0e-3
     assert solver._both_newton_checks_converged(5.0e-4, 2.0e-4, 1.0e-3)
     assert not solver._both_newton_checks_converged(2.0e-3, 2.0e-4, 1.0e-3)

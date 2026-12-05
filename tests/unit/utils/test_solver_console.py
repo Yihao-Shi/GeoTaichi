@@ -150,8 +150,8 @@ def test_all_primary_vtk_writers_use_the_vtks_directory():
         "FEDEM": Path("src/fedem/Recorder.py"),
         "FEMPM": Path("src/fempm/Recorder.py"),
         "IGA": Path("src/iga/engines/IGASolver.py"),
-        "Direct MPM": Path("src/mpm/engines/direct/MPMSolver.py"),
-        "Direct two-phase MPM": Path("src/mpm/engines/direct/StaticTwoPhaseULMPM.py"),
+        "Direct MPM": Path("src/mpm/ParticleScene.py"),
+        "Direct two-phase MPM": Path("src/mpm/engines/ULStaticTwoPhaseEngine.py"),
         "AffineBody": Path("src/dem/engines/AffineBodyEngine.py"),
     }
 
@@ -193,7 +193,6 @@ def test_every_primary_solver_branch_reports_mpm_style_compile_timing():
     sources = (
         Path("src/dem/DEMBase.py"),
         Path("src/mpm/MPMBase.py"),
-        Path("src/mpm/engines/direct/MPMSolver.py"),
         Path("src/mpdem/DEMPMBase.py"),
         Path("src/fem/engines/ExplicitFEM.py"),
         Path("src/fem/engines/ImplicitFEM.py"),

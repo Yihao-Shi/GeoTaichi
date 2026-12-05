@@ -10,7 +10,11 @@ from src.utils.linalg import no_operation
 
 @ti.data_oriented
 class ULExplicitEngine(Engine):
-    def __init__(self, sims) -> None:
+    def __init__(self, sims, particle_scene=None) -> None:
+        if particle_scene is not None:
+            Engine.__init__(self, sims, particle_scene)
+            self.manage_particle_functions(sims)
+            return
         self.compute = None
         self.compute_stress_strains = None
         self.bulid_neighbor_list = None
@@ -74,6 +78,8 @@ class ULExplicitEngine(Engine):
             sims.set_timestep(min(sims.init_delta, sims.CFL * min_dt))
 
     def choose_boundary_constraints(self, sims: Simulation, scene: SceneManager):
+        if getattr(self, "particle_scene", None) is not None:
+            return
         super().choose_boundary_constraints(sims, scene)
         if getattr(scene.element, "adaptive", False):
             if hasattr(scene.element, "configure_penalty_scale"):
@@ -893,6 +899,9 @@ class ULExplicitEngine(Engine):
             self.distributed_mpm.sum_field(scene.node.momentum)
 
     def pre_calculation(self, sims: Simulation, scene: SceneManager, neighbor: SpatialHashGrid):
+        if getattr(self, "particle_scene", None) is not None:
+            scene.initial_simulation()
+            return
         scene.element.calculate_characteristic_length(sims, int(scene.particleNum[0]), scene.particle, scene.psize)
         if sims.neighbor_detection:
             scene.check_in_domain(sims)
@@ -1168,3 +1177,46 @@ class ULExplicitEngine(Engine):
 
     def test(self, sims: Simulation, scene: SceneManager, neighbor: SpatialHashGrid):
         pass
+
+    def manage_particle_functions(self, sims):
+        self.reset_grid_messages = lambda scene: scene.grid_reset()
+        self.calculate_interpolation = (
+            (lambda sims, scene: scene.compute_shapefn()) if sims.configuration == "ULMPM" else no_operation
+        )
+        self.compute_nodal_kinematic = (
+            (lambda sims, scene: scene.mass_vel_p2g())
+            if sims.configuration == "ULMPM"
+            else (lambda sims, scene: scene.vel_p2g())
+        )
+        self.compute_grid_velcity = no_operation
+        self.compute_forces = lambda sims, scene: scene.force_p2g(scene.gravity)
+        self.apply_particle_traction_constraints = lambda sims, scene: scene.assemble_traction_step()
+        self.compute_grid_kinematic = self.integrate_particle_grid
+        self.apply_velocity_constraints = lambda sims, scene: scene.apply_dirichlet_step()
+        self.compute_stress_strains = lambda sims, scene: scene.stress_update()
+        self.compute_particle_kinematic = lambda sims, scene: scene.advent_particles(scene.coeffPIC)
+        self.postmapping_grid_velocity = self.remap_particle_velocity
+        for name in (
+            "apply_traction_constraints",
+            "apply_absorbing_constraints",
+            "apply_friction_constraints",
+            "apply_reflection_constraints",
+            "pre_contact_calculate",
+            "apply_adaptive_constraints",
+            "apply_adaptive_velocity_constraints",
+            "update_adaptive_interpolation",
+            "compute_contact_force_",
+            "compute_velocity_gradient",
+            "compute_affine_velocity_gradient",
+            "pressure_smoothing_",
+            "update_grid_refinement_profiled",
+        ):
+            setattr(self, name, no_operation)
+
+    def integrate_particle_grid(self, sims, scene):
+        scene.grid_kinematics(scene.damping)
+        scene.apply_neumann_step()
+
+    def remap_particle_velocity(self, sims, scene):
+        scene.grid_reset()
+        self.compute_nodal_kinematic(sims, scene)

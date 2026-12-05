@@ -16,7 +16,7 @@ def test_direct_particle_measures_match_native_per_radian(taichi_runtime, axis_o
     import taichi as ti
     from types import SimpleNamespace
 
-    from src.mpm.engines.direct.MPMSolver import MPMSolver
+    from src.mpm.ParticleScene import ParticleScene
     from src.mpm.generator.Body import Body
     from src.mpm.structs.ParticleCloud2DAxisy import ParticleCloud2DAxisy
 
@@ -24,7 +24,7 @@ def test_direct_particle_measures_match_native_per_radian(taichi_runtime, axis_o
     areas = np.array([0.02, 0.03], dtype=np.float64)
     positions = np.column_stack((radii + axis_offset, np.zeros(2)))
     native = ParticleCloud2DAxisy.field(shape=2)
-    engine = object.__new__(MPMSolver)
+    engine = object.__new__(ParticleScene)
     engine.is_axisymmetric = True
     engine.axis_offset = axis_offset
     engine.material = SimpleNamespace(density=1374.0)
@@ -68,8 +68,8 @@ def test_direct_particle_measures_match_native_per_radian(taichi_runtime, axis_o
 
 
 def test_finite_strain_plastic_stiffness_projects_forward_but_not_exact_reverse():
-    from src.mpm.engines.direct.ImplicitTLMPM import ImplicitTLMPM
-    from src.mpm.engines.direct.ImplicitULMPM import ImplicitULMPM
+    from src.mpm.engines.TLImplicitEngine import TLFiniteStrainOperator
+    from src.mpm.engines.ULFiniteStrainOperator import ULFiniteStrainOperator
 
     class Dummy:
         is_finite_strain_plastic = True
@@ -78,7 +78,7 @@ def test_finite_strain_plastic_stiffness_projects_forward_but_not_exact_reverse(
             assert not reuse_response
             calls.append((active_dof, grid_disp, project_spd))
 
-    for solver_class in (ImplicitULMPM, ImplicitTLMPM):
+    for solver_class in (ULFiniteStrainOperator, TLFiniteStrainOperator):
         calls = []
         solver_class.assemble_stiffness_matrix_hash(Dummy(), 12, None, project_spd=False)
         solver_class.assemble_stiffness_matrix_hash(
@@ -96,10 +96,10 @@ def test_axisymmetric_and_plane_strain_derivatives_match_oracles(
 ):
     import taichi as ti
 
-    from src.mpm.engines.direct.ImplicitMPM import ImplicitMPM
+    from src.mpm.engines.FiniteStrainImplicitOperator import FiniteStrainImplicitOperator
 
     support_count = 2
-    engine = object.__new__(ImplicitMPM)
+    engine = object.__new__(FiniteStrainImplicitOperator)
     engine.axis_offset = 0.25
     engine.shape = ti.field(ti.f64, shape=(1, support_count))
     engine.dshape = ti.Vector.field(2, ti.f64, shape=(1, support_count))

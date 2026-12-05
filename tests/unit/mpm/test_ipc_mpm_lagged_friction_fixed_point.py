@@ -4,9 +4,9 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
-from src.mpm.engines.direct.IPCMPM import IPCMPM
-from src.mpm.engines.direct.IPCTLMPM import IPCTLMPM
-from src.mpm.engines.direct.IPCULMPM import IPCULMPM
+from src.mpm.engines.IPCOperator import IPCOperator
+from src.mpm.engines.TLIPCEngine import TLIPCEngine
+from src.mpm.engines.ULIPCEngine import ULIPCEngine
 
 
 class _ScalarField:
@@ -29,7 +29,7 @@ class _FillField:
 
 
 def test_standalone_system_finalizes_reusable_raw_sources():
-    ipc = object.__new__(IPCMPM)
+    ipc = object.__new__(IPCOperator)
     ipc.cuda_monolithic_solver = True
     calls = []
     ipc.assemble_current_sources = lambda *args, **kwargs: (calls.append((args, kwargs)) or 12)
@@ -62,7 +62,7 @@ def test_standalone_system_finalizes_reusable_raw_sources():
 
 
 def test_raw_source_assembly_stops_before_matrix_finalize():
-    ipc = object.__new__(IPCMPM)
+    ipc = object.__new__(IPCOperator)
     events = []
     marker = object()
     ipc.mpm = SimpleNamespace(
@@ -101,7 +101,7 @@ def test_raw_source_assembly_stops_before_matrix_finalize():
 
 
 def test_external_coupled_adjoint_reuses_device_plastic_pullback():
-    ipc = object.__new__(IPCMPM)
+    ipc = object.__new__(IPCOperator)
     ipc.friction_mode = "lagged"
     ipc.activate_fric = True
     ipc.mpm = SimpleNamespace(material=type("FiniteStrainVonMisesModel", (), {})())
@@ -120,7 +120,7 @@ def test_external_coupled_adjoint_reuses_device_plastic_pullback():
 
 
 def test_external_coupled_adjoint_splits_particle_prepare_and_finish():
-    ipc = object.__new__(IPCMPM)
+    ipc = object.__new__(IPCOperator)
     ipc.material_parameter_vjp = _FillField()
     events = []
     ipc._validate_plastic_particle_adjoint_configuration = lambda: events.append("validate")
@@ -160,14 +160,14 @@ def test_external_coupled_adjoint_splits_particle_prepare_and_finish():
 
 
 def test_direct_ipc_contact_search_never_falls_back_on_a_typo():
-    assert IPCMPM._normalize_contact_search("linked_cell") == "LinkedCell"
-    assert IPCMPM._normalize_contact_search("Brust") == "Brust"
+    assert IPCOperator._normalize_contact_search("linked_cell") == "LinkedCell"
+    assert IPCOperator._normalize_contact_search("Brust") == "Brust"
     with pytest.raises(ValueError, match="contact_search"):
-        IPCMPM._normalize_contact_search("linkd-cell")
+        IPCOperator._normalize_contact_search("linkd-cell")
 
 
 def _controller(iterations, residuals, tolerance=1.0e-3, safety_cap=50):
-    ipc = object.__new__(IPCMPM)
+    ipc = object.__new__(IPCOperator)
     ipc.activate_fric = True
     ipc.friction_iterations = iterations
     ipc.friction_max_iterations = safety_cap
@@ -205,25 +205,25 @@ def _controller(iterations, residuals, tolerance=1.0e-3, safety_cap=50):
 @pytest.mark.parametrize("value", [1.5, np.inf, "bad"])
 def test_friction_iteration_validation_rejects_invalid_values(value):
     with pytest.raises(ValueError, match="friction_iterations"):
-        IPCMPM._normalize_friction_iterations(value)
+        IPCOperator._normalize_friction_iterations(value)
 
 
 def test_friction_iteration_validation_accepts_reference_modes():
-    assert IPCMPM._normalize_friction_iterations(1) == 1
-    assert IPCMPM._normalize_friction_iterations(4.0) == 4
-    assert IPCMPM._normalize_friction_iterations(-1) == -1
-    assert IPCMPM._normalize_friction_iterations(0) == -1
-    assert IPCMPM._normalize_friction_iterations(-7) == -1
-    assert IPCMPM._positive_integer(50, "cap") == 50
-    assert IPCMPM._positive_float(1.0e-8, "tolerance") == pytest.approx(1.0e-8)
+    assert IPCOperator._normalize_friction_iterations(1) == 1
+    assert IPCOperator._normalize_friction_iterations(4.0) == 4
+    assert IPCOperator._normalize_friction_iterations(-1) == -1
+    assert IPCOperator._normalize_friction_iterations(0) == -1
+    assert IPCOperator._normalize_friction_iterations(-7) == -1
+    assert IPCOperator._positive_integer(50, "cap") == 50
+    assert IPCOperator._positive_float(1.0e-8, "tolerance") == pytest.approx(1.0e-8)
     with pytest.raises(ValueError, match="cap"):
-        IPCMPM._positive_integer(0, "cap")
+        IPCOperator._positive_integer(0, "cap")
     with pytest.raises(ValueError, match="tolerance"):
-        IPCMPM._positive_float(0.0, "tolerance")
+        IPCOperator._positive_float(0.0, "tolerance")
 
 
 def test_begin_step_freezes_hat_x_once_and_cache_refresh_does_not_touch_it():
-    ipc = object.__new__(IPCMPM)
+    ipc = object.__new__(IPCOperator)
     ipc.activate_fric = True
     marker = object()
     ipc.mpm = SimpleNamespace(grid_disp=marker)
@@ -333,7 +333,7 @@ def test_nonconverged_inner_newton_fails_before_cache_refresh():
 
 
 def test_updated_residual_is_an_unapplied_newton_correction_norm():
-    ipc = object.__new__(IPCMPM)
+    ipc = object.__new__(IPCOperator)
     ipc.mpm = SimpleNamespace(dt=0.25)
     ipc.friction_mode = "fully_implicit"
     ipc.solve_current_system = lambda: {"solution_inf_norm": 0.2}
@@ -365,7 +365,7 @@ def test_cuda_monolithic_krylov_routing_preserves_matrix_form(
 ):
     import src.mpm.config as config
 
-    ipc = object.__new__(IPCMPM)
+    ipc = object.__new__(IPCOperator)
     ipc.cuda_monolithic_solver = True
     ipc.friction_mode = friction_mode
     ipc.activate_fric = activate_fric
@@ -409,7 +409,7 @@ def test_cuda_monolithic_krylov_routing_preserves_matrix_form(
 
 
 def test_trial_at_or_below_dmin_has_infinite_energy_instead_of_disappearing():
-    ipc = object.__new__(IPCMPM)
+    ipc = object.__new__(IPCOperator)
     marker = object()
     ipc.mpm = SimpleNamespace(
         energy={},
@@ -428,9 +428,9 @@ def test_trial_at_or_below_dmin_has_infinite_energy_instead_of_disappearing():
 
 
 def test_armijo_reuses_the_accepted_trial_energy(monkeypatch):
-    import src.mpm.engines.direct.IPCMPM as ipc_module
+    import src.mpm.engines.IPCOperator as ipc_module
 
-    ipc = object.__new__(IPCMPM)
+    ipc = object.__new__(IPCOperator)
     base = object()
     trial = object()
     ipc.mpm = SimpleNamespace(
@@ -466,7 +466,7 @@ def test_armijo_reuses_the_accepted_trial_energy(monkeypatch):
     assert ipc.line_search_last_accepted_energy == pytest.approx(9.0)
 
 
-@pytest.mark.parametrize("solver_type", [IPCULMPM, IPCTLMPM])
+@pytest.mark.parametrize("solver_type", [ULIPCEngine, TLIPCEngine])
 def test_ul_and_tl_substeps_delegate_to_shared_fixed_point_solver(solver_type):
     # Call the ordinary Python substep function with a lightweight receiver;
     # this avoids Taichi's data-oriented attribute wrapper treating mocks as
@@ -495,7 +495,7 @@ def test_ul_and_tl_substeps_delegate_to_shared_fixed_point_solver(solver_type):
 
 
 def test_direct_ipc_mpm_failed_adjoint_restores_pre_solve_displacement():
-    ipc = object.__new__(IPCMPM)
+    ipc = object.__new__(IPCOperator)
     ipc.pending_adjoint_seed = object()
     ipc.pending_adjoint_mode = "elastic"
     ipc.last_elastic_differentiation = None
@@ -511,7 +511,7 @@ def test_direct_ipc_mpm_failed_adjoint_restores_pre_solve_displacement():
 
 
 def test_direct_ipc_mpm_dispatches_plastic_equilibrium_before_commit():
-    ipc = object.__new__(IPCMPM)
+    ipc = object.__new__(IPCOperator)
     seed = object()
     expected = {"plastic_history": "input_vjp"}
     ipc.pending_adjoint_seed = seed
@@ -525,7 +525,7 @@ def test_direct_ipc_mpm_dispatches_plastic_equilibrium_before_commit():
 
 
 def test_direct_ipc_mpm_dispatches_accepted_plastic_state_before_commit():
-    ipc = object.__new__(IPCMPM)
+    ipc = object.__new__(IPCOperator)
     seed = object()
     state_vjp = object()
     expected = {"plastic_history": "accepted_step_input_vjp"}
@@ -543,7 +543,7 @@ def test_direct_ipc_mpm_dispatches_accepted_plastic_state_before_commit():
 
 
 def test_direct_ipc_mpm_dispatches_device_particle_pullback_before_commit():
-    ipc = object.__new__(IPCMPM)
+    ipc = object.__new__(IPCOperator)
     ipc.pending_adjoint_seed = object()
     ipc.pending_adjoint_mode = "plastic_particle_device"
     ipc.last_elastic_differentiation = None

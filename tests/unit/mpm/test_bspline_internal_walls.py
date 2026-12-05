@@ -303,7 +303,7 @@ def test_refined_wall_basis(taichi_runtime, dimension, cubic):
     ],
 )
 def test_static_two_phase_point_and_average_boundary_basis(taichi_runtime, tmp_path, dimension):
-    from src.mpm.engines.direct.StaticTwoPhaseULMPM import StaticTwoPhaseULMPM
+    from src.mpm.engines.ULStaticTwoPhaseEngine import StaticTwoPhaseOperator
     from src.mpm.generator.Body import Body
     from src.mpm.boundaries.BoundaryCondition import DirichletBoundary
 
@@ -317,7 +317,7 @@ def test_static_two_phase_point_and_average_boundary_basis(taichi_runtime, tmp_p
     fixed = node[(node // 11) % 11 <= 2]
     boundary = DirichletBoundary()
     boundary.append((fixed * (dimension + 1) + 1).reshape(-1, 1), np.zeros(len(fixed)))
-    model = StaticTwoPhaseULMPM(
+    model = StaticTwoPhaseOperator(
         bodies,
         dirichlet=boundary,
         shape_function="QuadBSpline",

@@ -20,7 +20,7 @@ from src.igampm.ContactManager import ContactManager
 from src.igampm.contact.ContactSurface import CouplingContactSurface
 from src.linear_solver.BuildTriplet import BuildTriplet
 from src.linear_solver.CoordinateSparseMatrix import CoordinateSparseMatrix
-from src.mpm.engines.direct.ImplicitMPM import ImplicitMPM
+from src.mpm.engines.FiniteStrainImplicitOperator import FiniteStrainImplicitOperator
 from src.physics_model.contact_model.ipc.NurbsContact import PointNurbsDerivative
 from src.utils.StepRetry import StepRetryPolicy
 from src.utils.SolverRuntime import StepSchedule
@@ -35,7 +35,7 @@ class Engine(
     ImplicitEngineMixin,
     ContactEngineMixin,
 ):
-    def __init__(self, iga: ImplicitIGA, mpm: ImplicitMPM, contactor: ContactManager = None, **kwargs):
+    def __init__(self, iga: ImplicitIGA, mpm: FiniteStrainImplicitOperator, contactor: ContactManager = None, **kwargs):
         self.iga = iga
         self.mpm = mpm
         self.nonassociated_newton = self.mpm.configure_nonassociated_newton()

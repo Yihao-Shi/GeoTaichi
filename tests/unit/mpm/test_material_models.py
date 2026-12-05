@@ -40,9 +40,9 @@ def test_material_state_and_stress_update(taichi_runtime, dimension, backend, na
         model, state = materials.matProps[1], materials.stateVars
         schema = materials.stateDict
     else:
-        from src.mpm.engines.direct.ExplicitMPM import ExplicitMPM
+        from src.mpm.engines.ExplicitParticleOperator import ExplicitParticleOperator
 
-        solver = ExplicitMPM.__new__(ExplicitMPM)
+        solver = ExplicitParticleOperator.__new__(ExplicitParticleOperator)
         solver.configuration = "UL"
         solver.handle_material(material=name, material_parameters=material_parameters(name))
         model = solver.material

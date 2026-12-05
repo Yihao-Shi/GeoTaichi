@@ -9,7 +9,7 @@ import src.mpm.config as mpm_config
 from src.igampm.engines.CoupledEngine import Engine as IGAEngine
 from src.linear_solver.BuildTriplet import BuildTriplet
 from src.linear_solver.CoordinateSparseMatrix import CoordinateSparseMatrix
-from src.mpm.engines.direct.IPCMPM import IPCMPM
+from src.mpm.engines.IPCOperator import IPCOperator
 
 
 def _identity_hash(dimension):
@@ -34,7 +34,7 @@ def test_mpm_fully_implicit_linear_solve_resolves_rhs_below_configured_tolerance
     rhs = ti.field(ti.f64, shape=dimension)
     rhs.fill(scale)
     correction = ti.field(ti.f64, shape=dimension)
-    contact = object.__new__(IPCMPM)
+    contact = object.__new__(IPCOperator)
     contact.friction_mode = "fully_implicit"
     contact.cuda_monolithic_solver = True
     contact.mpm = SimpleNamespace(

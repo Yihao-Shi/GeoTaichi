@@ -40,7 +40,8 @@ def test_public_absolute_override_replaces_relative_but_explicit_pair_is_preserv
         configure = lambda values: model.set_solver(log=False, **values)
     elif owner == "DirectMPM":
         model = MPM(log=False)
-        model.set_configuration(mpm_backend="Direct", solver_type="Implicit", log=False)
+        model.set_configuration(solver_type="Implicit", log=False)
+        model.create_body()
         settings = lambda: model.direct_solver
         configure = lambda values: model.set_solver(values, log=False)
     elif owner == "FEDEM":

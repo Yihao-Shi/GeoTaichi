@@ -52,7 +52,7 @@ def test_public_direct_mpm_rejects_multibody_ipc():
     mpm.sims = SimpleNamespace(ipc_contact=True)
 
     with pytest.raises(NotImplementedError, match="self/multibody IPC"):
-        mpm._build_direct_engine()
+        mpm._build_particle_engine()
 
 
 @pytest.mark.parametrize("is_cloth", [False, True])

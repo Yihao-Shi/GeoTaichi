@@ -4,6 +4,79 @@
 `CODING_GUIDELINES.md` 第 5 节；每次迁移说明实际归属问题，再更新本记录。
 不要把“检查全部代码”理解为机械拆分、统一改名或搬迁全部文件。
 
+## 2026-12-05 MPM engine 合并与自动选择
+
+原 `engines/direct` 同时拥有粒子状态、独立显隐式步进和独立运行循环，与普通 engine 的职责重叠。
+现在按普通 engine 的生命周期组织，不保留旧导入转发文件：
+
+- UL/TL 显式共用 `ULExplicitEngine` / `TLExplicitEngine` 的 USL、USF、MUSL 和 Affine 流程；
+  显式材料选择复用 `MaterialHandle`。粒子坐标输入不再固定执行 USF，而是遵循实际配置。
+- `ImplicitEngine` 同时调度普通材料的 MatrixFree / COO / HashTriplet 和有限应变能量求解；
+  后者的材料、试探态和 HashTriplet 装配由 `FiniteStrainImplicitOperator` / `ULFiniteStrainOperator` 持有。
+  `TLImplicitEngine`、UL/TL IPC 和静态双相 engine 接入同一 `MPMBase.Solver` 调度、输出和回调入口。
+- `ParticleScene` 持有粒子坐标/独立体网格状态与接受步记账；有限应变状态由
+  `enginer.particle_scene` / `iterator` 访问。FEM–MPM、IGA–MPM 直接消费该数值状态；IPC 保留
+  `mpm` / `ipc` 状态句柄供接触耦合和轨迹反传使用。两个材料状态 schema 不做数组转换或混写。
+- 用户要求删除 `mpm_backend`，因此该键及原 `backend` / `solver_backend` 别名均明确拒绝。
+  `create_body`、`Body` 输入、粒子坐标材料/求解参数以及 IPC、静态双相、TL 隐式配置自动确定状态和 engine。
+  已分配的区域/模板材料与网格不能再混入独立体网格状态。现有维护中的调用者、示例、文档和能力索引同步迁移。
+
+普通材料仍保留原装配能力；本次没有给有限应变材料补造 MatrixFree 或 COO。有限应变的材料历史、
+试探响应、残差/切线、线搜索、CCD、摩擦与回滚公式保持原实现；199 个 Taichi kernel/function 的 AST
+对照通过，唯一对照例外是显式 UL 按普通 reset 规则清除所有正质量沉积。二维 TL 显式应力字段使用
+普通 TL 的二维 PK1 schema。普通 3D MatrixFree 的预条件方法原先被同名 `None` 属性遮蔽，现已显式绑定
+`preconditioning_matrix_3d`；TL 分布式 reset 的可选字段选择移到初始化绑定，参考质量保持不变。
+
+### 验证
+
+使用已有 `geotaichi` 环境（Python 3.10、Taichi 1.7.0）。最终数值命令设置
+`GEOTAICHI_FORCE_CPU=1 GEOTAICHI_REAL_DTYPE=float64`，有效后端为 arm64 CPU/f64；没有用 Apple Silicon
+上可能转入 Metal 的 `arch="cpu"` 请求代替 CPU 证据。各 pytest 组使用独立临时输出目录。
+
+| 检查 | 结果 |
+| --- | --- |
+| 最终 pre-commit | 114 passed、59 deselected |
+| 自动选择、普通显式流程、不兼容输入和线性参数/小质量阈值 | 45 passed |
+| 接口、IPC 配置保护、耦合工厂和接受步重试 | 61 passed |
+| FEM–MPM / IGA–MPM、轴对称载荷、塑性失败恢复、IPC 摩擦固定点 | 46 passed |
+| 普通 3D MatrixFree/COO/HashTriplet、Affine、运行函数绑定 | 80 passed；另 1 项 TL reset 参考质量/可选字段检查通过 |
+| 材料及 3D MPM–ABD | 145 passed |
+| 原粒子坐标 kernel、形函数、轴对称局部算子、静态双相 | 31 passed |
+| 静态检查 | 105 个改动 Python 文件无缓存语法编译通过；unit 3176 项成功收集；`git diff --check` 通过 |
+| 文档 | 模型构建工具 8 项自检通过；API/README/工作流/MPM 能力索引更新；手册在临时目录编译通过（568 页），未覆盖既有 PDF |
+
+相关命令如下；这些组存在交叠，不将其相加为整套求解器的覆盖数量：
+
+```bash
+export GEOTAICHI_FORCE_CPU=1 GEOTAICHI_REAL_DTYPE=float64
+python tests/testing/run_partition.py pre-commit -q --taichi-arch cpu
+python -m pytest tests/integration/mpm/test_engine_unification.py \
+  tests/unit/linear_solver/test_tolerance_options.py tests/unit/mpm/test_direct_small_mass_treatment.py -q --taichi-arch cpu
+python -m pytest tests/unit/mpm/test_ipc_precision_defaults.py tests/unit/coupling/test_all_solver_step_retry.py \
+  tests/unit/physics_model/contact/ipc/test_ipc_runtime_configuration_guards.py \
+  tests/unit/coupling/test_fem_affine_matrix_capacity.py tests/unit/coupling/test_solver_factory_routing.py -q --taichi-arch cpu
+python -m pytest tests/unit/examples/test_cpt_particle_pressure.py tests/integration/fempm/test_ipc_2d_axisymmetric.py \
+  tests/integration/igampm/test_igampm_coupling_barrier_2d.py tests/unit/mpm/test_ipc_mpm_lagged_friction_fixed_point.py \
+  tests/unit/coupling/test_all_solver_step_retry.py -q --taichi-arch cpu
+python -m pytest tests/unit/coupling/test_explicit_runtime_binding.py tests/unit/mpm/test_affine_engine_updating.py \
+  tests/integration/mpm/test_sparse_grid_implicit_solid.py tests/integration/mpm/test_implicit_hash_triplet.py \
+  tests/integration/mpm/test_implicit_hash_triplet_3d.py -q --taichi-arch cpu
+python -m pytest tests/unit/mpm/test_material_models.py tests/unit/physics_model/materials/test_rate_dependent.py \
+  tests/integration/mpdem/test_direct_affine_nonassociated.py::test_public_nonassociated_default_keeps_fixed_linear_tolerances \
+  -q --taichi-arch cpu
+python -m pytest tests/integration/mpm/test_direct_mpm_compile_hotspots.py tests/unit/mpm/test_direct_neumann_activity.py \
+  tests/unit/mpm/test_direct_axisymmetric_local_operators.py tests/unit/mpm/test_direct_quadratic_bspline_boundaries.py \
+  tests/unit/mpm/test_finite_material_adapters.py tests/unit/mpm/test_static_two_phase_preconditioner.py -q --taichi-arch cpu
+python agent/geotaichi-model-builder/scripts/self_test.py
+python -m pytest tests/unit --collect-only -q --taichi-arch cpu
+latexmk -xelatex -interaction=nonstopmode -halt-on-error \
+  -outdir=/private/tmp/mpm_merged_manual docs/helper/geotaichi_user_theory_manual.tex
+```
+
+理论文档已复核：本次合并沿用现有材料、接触与传递方程，不另改理论推导。GPU、MPI 多设备、完整生产轨迹
+及全量测试未执行；CPU 小算例和 AST 对照不构成这些范围的验证。第三方修改、缓存和历史实验数据保留。
+
+
 ## 2026-11-25 MPDEM 算例前处理归属
 
 - MPM 粒子采样、K₀ 初始状态和网格约束从 `examples/mpdem/soil_setup.py` 并入 ABD 挖掘和螺旋桩模拟入口。

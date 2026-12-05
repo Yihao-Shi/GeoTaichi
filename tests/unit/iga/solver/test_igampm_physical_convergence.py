@@ -103,7 +103,7 @@ def test_fempm_embedded_grid_uses_represented_correction(taichi_runtime):
 
 @pytest.mark.parametrize("axisymmetric", [False, True])
 def test_standalone_mpm_lagged_probe_uses_particle_measure(taichi_runtime, axisymmetric):
-    from src.mpm.engines.direct.IPCMPM import IPCMPM
+    from src.mpm.engines.IPCOperator import IPCOperator
 
     engine = _kinematic_engine(axisymmetric=axisymmetric)
     engine.mpm.shape.from_numpy(np.array([[0.5, 0.5]]))
@@ -112,7 +112,7 @@ def test_standalone_mpm_lagged_probe_uses_particle_measure(taichi_runtime, axisy
     engine.mpm.dt = 0.001
     engine.mpm.incre_resolution = ti.field(ti.f64, shape=4)
     engine.mpm.incre_resolution.from_numpy(np.array([1e-4, 0.0, 1e-4, 0.0]))
-    contact = object.__new__(IPCMPM)
+    contact = object.__new__(IPCOperator)
     contact.mpm = engine.mpm
     contact.friction_mode = "lagged"
     contact.solve_current_system = lambda: {"solution_inf_norm": 1e-4}

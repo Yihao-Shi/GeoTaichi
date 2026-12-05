@@ -1,4 +1,3 @@
-from src.utils.RuntimeHook import normalize_callbacks
 from src.utils.errors import SimulationStateError
 from src.utils.SolverRuntime import StepSchedule
 from src.utils.StepRetry import StepRetryPolicy
@@ -6,7 +5,6 @@ from src.utils.StepRetry import StepRetryPolicy
 import taichi as ti
 import numpy as np
 import math
-import time
 import src.mpm.config as config
 from src.utils.ScalarFunction import vectorize_id
 from src.mpm.generator.Body import Body
@@ -24,7 +22,6 @@ from src.utils.ShapeFunctions import (
 )
 from third_party.pyevtk.hl import pointsToVTK
 from src.physics_model.contact_model.ipc.ContactMeasure import reference_point_measure
-from src.utils.RuntimeHook import runtime_checkpoint
 from src.utils.SolverConsole import print_save_file_info
 from src.utils.TimeTicker import Timer
 from src.utils.linalg import no_operation
@@ -92,7 +89,7 @@ class QuadBSplineShapeFunction:
 
 
 @ti.data_oriented
-class MPMSolver:
+class ParticleScene:
 
     @staticmethod
     def _make_shape_function(shape_function):
@@ -149,7 +146,7 @@ class MPMSolver:
         self.TIdt = ti.field(ti.f64, shape=())
         self.dt = kwargs.get("dt", 1e-2)
         self.gravity = kwargs.get("gravity")
-        self.shape_func, self.shape_function_name = MPMSolver._make_shape_function(
+        self.shape_func, self.shape_function_name = ParticleScene._make_shape_function(
             kwargs.get("shape_function", "linear")
         )
 
@@ -237,7 +234,8 @@ class MPMSolver:
         # particle data
         self.particleNum = ti.field(int, shape=1)
         if self.solver == "Explicit":
-            self.particle_dtype.members.update({"stress": ti.types.matrix(3, 3, ti.f64)})
+            stress_dimension = config.DIM if self.configuration == "TL" else 3
+            self.particle_dtype.members.update({"stress": ti.types.matrix(stress_dimension, stress_dimension, ti.f64)})
         self.particle = self.particle_dtype.field(shape=self.n_particles)
         if self.velocity_proj:
             self.gradv = ti.Matrix.field(config.DIM, config.DIM, dtype=ti.f64, shape=self.n_particles)
@@ -863,40 +861,3 @@ class MPMSolver:
             return result
 
         raise AssertionError("unreachable Direct MPM retry state")
-
-    def run(self, verbose=True, postprocessing=()):
-        postprocessing = normalize_callbacks(postprocessing)
-        with self.timer.section("Output"):
-            self.initial_simulation()
-        self.timer.profile0()
-        with self.timer.section("Postprocess"):
-            for f in postprocessing:
-                f()
-        for output_index in range(self.total_step):
-            for interval_index in range(self.output_interval):
-                next_step = self.step_count + 1
-                output_due = interval_index + 1 == self.output_interval
-                final_step = output_index + 1 == self.total_step and output_due
-                record_history = self.step_schedule.history_due(next_step, output=output_due, final=final_step)
-                compiling = self.compile_seconds is None
-                if compiling:
-                    print("Compiling first ... ...")
-                    compile_start = time.perf_counter()
-                with self.timer.section("MPM direct step"):
-                    self.run_substep(
-                        self.substep,
-                        verbose,
-                        record_history=record_history,
-                    )
-                if compiling:
-                    ti.sync()
-                    self.compile_seconds = time.perf_counter() - compile_start
-                    print(f"Compiling time = {self.compile_seconds} \n")
-                    self.timer.profile1()
-                runtime_checkpoint()
-            with self.timer.section("Output"):
-                self.record()
-            self.timer.profile0()
-            with self.timer.section("Postprocess"):
-                for f in postprocessing:
-                    f()

@@ -6,14 +6,14 @@ import math
 
 import src.mpm.config as config
 from src.contact_detection.continuous_contact_detection.PolynomialCCD import deformation_gradient_ccd
-from src.mpm.engines.direct.ImplicitMPM import ImplicitMPM
+from src.mpm.engines.FiniteStrainImplicitOperator import FiniteStrainImplicitOperator
 from src.utils.VectorFunction import copy_field
 from src.utils.ScalarFunction import vectorize_id
 from src.utils.errors import MPMConvergenceError
 
 
 @ti.data_oriented
-class ImplicitULMPM(ImplicitMPM):
+class ULFiniteStrainOperator(FiniteStrainImplicitOperator):
     def __init__(self, bodies, dirichlet=None, neumann=None, **kwargs):
         self.configuration = "UL"
         self.small_mass_ratio = float(kwargs.get("small_mass_ratio", 0.0))
@@ -534,48 +534,3 @@ class ImplicitULMPM(ImplicitMPM):
                 f"Direct implicit ULMPM did not converge: " f"residual={residual:.6e} after {iter_num} iterations"
             )
         return {"iterations": int(iter_num), "residual": float(residual)}
-
-    def substep(self, verbose=True):
-        if getattr(self.material, "is_state_dependent", False):
-            raise NotImplementedError("StateDependentDruckerPrager requires FEM-MPM, IGA-MPM or Direct MPM-ABD IPC")
-        self.mass_vec.fill(0)
-        self.grid_reset()
-        self.compute_shapefn()
-        self.mass_vel_acc_p2g()
-        self.find_active_node()
-        self.prefix_sum_executor.run(self.node2dof)
-        self.active_dof = self.set_active_dof()
-        self.assemble_traction_step()
-        self.compute_nodal_vel_acc()
-        if config.DYNAMIC:
-            self.compute_mass_list(self.integration)
-
-        self.grid_disp.fill(0)
-        self.begin_lagged_material_state()
-        result = None
-        material_converged = not self.has_lagged_material
-        outer_limit = self.material_lagged_max_iterations if self.has_lagged_material else 1
-        for _ in range(outer_limit):
-            result = self._solve_lagged_material_inner(verbose)
-            if not self.has_lagged_material:
-                material_converged = True
-                break
-            if self.refresh_lagged_material_state(self.grid_disp) <= self.material_lagged_tolerance:
-                material_converged = True
-                break
-        if not material_converged:
-            raise MPMConvergenceError(
-                "Direct implicit ULMPM lagged material state did not converge: "
-                f"error={self.last_material_lagged_error:.6e} after "
-                f"{self.material_lagged_max_iterations} iterations"
-            )
-        self.update_nodal_acc(self.integration)
-        self.advent_particles(self.coeffPIC)
-        if verbose:
-            print(
-                f"Iteration {result['iterations']}, residual: {result['residual']}, "
-                f"material_lagged_iterations: {self.last_material_lagged_iterations}"
-            )
-        result["material_lagged_iterations"] = self.last_material_lagged_iterations
-        result["material_lagged_error"] = self.last_material_lagged_error
-        return result

@@ -16,13 +16,13 @@ dimensions = [
 def test_direct_neumann_uses_only_mass_active_nodes(taichi_runtime, dimension, solver):
     ti = taichi_runtime
     from src.mpm.boundaries.BoundaryCondition import NeumannBoundary
-    from src.mpm.engines.direct.ExplicitMPM import ExplicitMPM
-    from src.mpm.engines.direct.ImplicitMPM import ImplicitMPM
+    from src.mpm.engines.ExplicitParticleOperator import ExplicitParticleOperator
+    from src.mpm.engines.FiniteStrainImplicitOperator import FiniteStrainImplicitOperator
     from src.utils.PrefixSum import PrefixSumExecutor
 
     node_count = 7
     dof_count = dimension * node_count
-    engine_type = ImplicitMPM if solver == "implicit" else ExplicitMPM
+    engine_type = FiniteStrainImplicitOperator if solver == "implicit" else ExplicitParticleOperator
     engine = object.__new__(engine_type)
     engine.val_lim = 1.0e-12
     grid_type = ti.types.struct(m=ti.f64, a=ti.types.vector(dimension, ti.f64))

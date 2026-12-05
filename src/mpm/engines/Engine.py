@@ -12,7 +12,16 @@ from src.mpm.engines.FreeSurfaceDetection import *
 
 
 class Engine(object):
-    def __init__(self, sims: Simulation) -> None:
+    def __init__(self, sims: Simulation, particle_scene=None) -> None:
+        self.sims = sims
+        self.particle_scene = particle_scene
+        self.verbose = True
+        if particle_scene is not None:
+            self.iterator = particle_scene
+            self.reset_grid_messages = no_operation
+            self.bulid_neighbor_list = no_operation
+            self.distributed_mpm = None
+            return
         self.compute = None
         self.distributed_mpm = None
         self.compute_stress_strains = None
@@ -66,6 +75,8 @@ class Engine(object):
             self.compute = self.affine_updating if sims.velocity_projection_scheme == "Affine" else self.lightweight
 
     def choose_boundary_constraints(self, sims: Simulation, scene: SceneManager):
+        if getattr(self, "particle_scene", None) is not None:
+            return
         self.apply_traction_constraints = no_operation
         self.apply_absorbing_constraints = no_operation
         self.apply_friction_constraints = no_operation
@@ -281,6 +292,8 @@ class Engine(object):
         tlgrid_reset(scene.mass_cut_off, scene.node)
 
     def valid_contact(self, sims: Simulation, scene: SceneManager):
+        if getattr(self, "particle_scene", None) is not None:
+            return
         if sims.contact_detection == "GeoContact":
             if not np.any(scene.is_rigid.to_numpy()):
                 raise SimulationStateError("GeoContact is only suitable for soil-structure interaction")
@@ -817,3 +830,12 @@ class Engine(object):
         if sims.adaptive_timestep > 0 and sims.current_step % sims.adaptive_timestep == 0:
             min_dt = scene.adaptive_timestep(sims)
             sims.set_timestep(min(sims.init_delta, sims.CFL * min_dt))
+
+    def diagnostics_snapshot(self):
+        if getattr(self, "particle_scene", None) is not None:
+            return self.particle_scene.diagnostics_snapshot()
+        from src.utils.SolverDiagnostics import SolverDiagnosticsMixin
+
+        snapshot = SolverDiagnosticsMixin.diagnostics_snapshot(self)
+        snapshot["solver"] = "MPM"
+        return snapshot

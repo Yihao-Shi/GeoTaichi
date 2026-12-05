@@ -333,7 +333,6 @@ def main():
     mpm, dem = model.mpm, model.dem
     mpm.set_configuration(
         dimension=3,
-        mpm_backend="Direct",
         solver_type="Implicit",
         configuration="ULMPM",
         domain=domain,

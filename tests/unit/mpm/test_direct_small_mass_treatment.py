@@ -10,12 +10,14 @@ pytestmark = [pytest.mark.unit, pytest.mark.mpm, pytest.mark.serial]
 
 @pytest.mark.parametrize("ratio", [-1.0, 1.0, float("nan"), float("inf")])
 def test_invalid_cutoff_fails_before_solver_allocation(monkeypatch, ratio):
-    from src.mpm.engines.direct.ImplicitMPM import ImplicitMPM
-    from src.mpm.engines.direct.ImplicitULMPM import ImplicitULMPM
+    from src.mpm.engines.FiniteStrainImplicitOperator import FiniteStrainImplicitOperator
+    from src.mpm.engines.ULFiniteStrainOperator import ULFiniteStrainOperator
 
-    monkeypatch.setattr(ImplicitMPM, "__init__", lambda *args, **kwargs: pytest.fail("allocated before validation"))
+    monkeypatch.setattr(
+        FiniteStrainImplicitOperator, "__init__", lambda *args, **kwargs: pytest.fail("allocated before validation")
+    )
     with pytest.raises(ValueError, match="small_mass_ratio"):
-        ImplicitULMPM(None, small_mass_ratio=ratio)
+        ULFiniteStrainOperator(None, small_mass_ratio=ratio)
 
 
 @pytest.mark.parametrize(
@@ -30,8 +32,8 @@ def test_public_solver_rejects_cutoff_on_unsupported_routes(direct, solver_type,
     from src.mpm.mainMPM import MPM
 
     mpm = object.__new__(MPM)
-    mpm.sims = SimpleNamespace(is_direct_backend=lambda: direct, solver_type=solver_type, configuration=configuration)
-    with pytest.raises(ValueError, match="Direct implicit ULMPM"):
+    mpm.sims = SimpleNamespace(uses_particle_input=lambda: direct, solver_type=solver_type, configuration=configuration)
+    with pytest.raises(ValueError, match="finite-strain implicit ULMPM"):
         mpm.set_solver({"small_mass_ratio": 1e-5}, log=False)
 
 
@@ -44,9 +46,9 @@ def test_public_solver_rejects_cutoff_on_unsupported_routes(direct, solver_type,
 )
 @pytest.mark.parametrize("ratio", [0.0, 1e-5, 1e-4])
 def test_cutoff_compacts_support_and_reports_exact_discarded_mass_and_momentum(taichi_runtime, dimension, ratio):
-    from src.mpm.engines.direct.ImplicitULMPM import ImplicitULMPM
+    from src.mpm.engines.ULFiniteStrainOperator import ULFiniteStrainOperator
 
-    engine = object.__new__(ImplicitULMPM)
+    engine = object.__new__(ULFiniteStrainOperator)
     engine.small_mass_ratio = ratio
     engine.last_small_mass_treatment = None
     engine.val_lim = 1e-12
@@ -97,9 +99,9 @@ def test_cutoff_compacts_support_and_reports_exact_discarded_mass_and_momentum(t
 
 
 def test_cutoff_rejects_particles_without_any_remaining_support(taichi_runtime):
-    from src.mpm.engines.direct.ImplicitULMPM import ImplicitULMPM
+    from src.mpm.engines.ULFiniteStrainOperator import ULFiniteStrainOperator
 
-    engine = object.__new__(ImplicitULMPM)
+    engine = object.__new__(ULFiniteStrainOperator)
     engine.small_mass_ratio, engine.val_lim, engine.total_background_grid_num = 1e-4, 1e-12, 2
     engine._mass_vel_acc_p2g = lambda: None
     engine.grid = ti.types.struct(m=ti.f64).field(shape=2)

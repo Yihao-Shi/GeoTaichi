@@ -6,7 +6,7 @@ import numpy as np
 import taichi as ti
 
 import src.mpm.config as config
-from src.mpm.engines.direct.IPCULMPM import IPCULMPM
+from src.mpm.engines.ULIPCEngine import ULIPCEngine
 
 
 @ti.data_oriented
@@ -14,8 +14,8 @@ class DifferentiableMPM:
     """Differentiate fixed-step DP/VM Direct ULMPM or coupled physical MCC."""
 
     def __init__(self, simulation, steps=None):
-        if not isinstance(simulation, IPCULMPM):
-            raise ValueError("DifferentiableMPM requires Direct IPCULMPM")
+        if not isinstance(simulation, ULIPCEngine):
+            raise ValueError("DifferentiableMPM requires Direct ULIPCEngine")
         mpm = simulation.mpm
         if not simulation.ipc.supports_plastic_adjoint():
             raise ValueError("DifferentiableMPM requires DP, von Mises or coupled physical MCC")

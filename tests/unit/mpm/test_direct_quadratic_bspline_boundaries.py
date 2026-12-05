@@ -11,9 +11,9 @@ pytestmark = [pytest.mark.unit, pytest.mark.cpu, pytest.mark.serial]
 
 @pytest.mark.parametrize("shape_name,node_count", [("bspline", 3), ("bspline", 4), ("linear", 3)])
 def test_boundary_grid_requires_distinct_first_and_last_two_nodes(shape_name, node_count):
-    from src.mpm.engines.direct.MPMSolver import MPMSolver
+    from src.mpm.ParticleScene import ParticleScene
 
-    engine = object.__new__(MPMSolver)
+    engine = object.__new__(ParticleScene)
     engine.shape_function_name = shape_name
     engine.bodies = SimpleNamespace(bodies={"soil": dict(grid_size=1.0, xmin=[0.0, 0.0], xmax=[node_count - 1.0] * 2)})
     if shape_name == "bspline" and node_count < 4:
@@ -25,10 +25,10 @@ def test_boundary_grid_requires_distinct_first_and_last_two_nodes(shape_name, no
 
 
 def _basis(dimension):
-    from src.mpm.engines.direct.ImplicitMPM import ImplicitMPM
-    from src.mpm.engines.direct.MPMSolver import MPMSolver as _MPMSolver__make_shape_function_owner
+    from src.mpm.engines.FiniteStrainImplicitOperator import FiniteStrainImplicitOperator
+    from src.mpm.ParticleScene import ParticleScene as _MPMSolver__make_shape_function_owner
 
-    engine = object.__new__(ImplicitMPM)
+    engine = object.__new__(FiniteStrainImplicitOperator)
     engine.shape_func, engine.shape_function_name = _MPMSolver__make_shape_function_owner._make_shape_function(
         "QuadBSpline"
     )

@@ -60,7 +60,7 @@ class DistributedMPM:
             sims.mode in ("Normal", "Lightweight")
             and sims.solver_type == "Explicit"
             and sims.configuration in ("ULMPM", "TLMPM")
-            and not sims.is_direct_backend()
+            and not sims.uses_particle_input()
             and sims.dimension in (2, 3)
             and (
                 sims.material_type == "Solid"

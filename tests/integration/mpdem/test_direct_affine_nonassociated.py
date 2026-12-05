@@ -55,7 +55,6 @@ def _case(
     mpm, dem = coupling.mpm, coupling.dem
     mpm.set_configuration(
         dimension=3,
-        mpm_backend="Direct",
         solver_type="Implicit",
         configuration="ULMPM",
         domain=[1.0, 1.0, 1.0],

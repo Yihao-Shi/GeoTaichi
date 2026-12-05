@@ -4,7 +4,7 @@ import taichi as ti
 import numpy as np
 
 import src.mpm.config as config
-from src.mpm.engines.direct.MPMSolver import MPMSolver
+from src.mpm.ParticleScene import ParticleScene
 from src.utils.VectorFunction import copy_field, copy_grad
 from src.physics_model.constitutive_model.finite_strain.NeoHookean import NeoHookeanModel
 from src.physics_model.constitutive_model.finite_strain.DruckerPrager import (
@@ -26,7 +26,7 @@ from src.utils.TimeIntegration import newmark_parameters
 
 
 @ti.data_oriented
-class ImplicitMPM(MPMSolver):
+class FiniteStrainImplicitOperator(ParticleScene):
     def __init__(self, bodies, dirichlet=None, neumann=None, **kwargs):
         material = kwargs.get("material", "NeoHookean")
         material_key = str(material).replace("-", "").replace("_", "").replace(" ", "").lower()

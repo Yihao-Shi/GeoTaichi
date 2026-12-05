@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from src.mpdem.mainDEMPM import DEMPM
-from src.mpm.engines.direct.MPMSolver import MPMSolver
+from src.mpm.ParticleScene import ParticleScene
 from src.utils.StepRetry import StepRetryPolicy
 from src.utils.errors import LineSearchError
 
@@ -13,7 +13,7 @@ from src.utils.errors import LineSearchError
 @pytest.mark.parametrize("adjust_timestep", [False, True])
 def test_preintegration_control_runs_before_every_attempt(adjust_timestep):
     coupling = object.__new__(DEMPM)
-    mpm = object.__new__(MPMSolver)
+    mpm = object.__new__(ParticleScene)
     mpm.time, mpm.step_count, mpm.dt = 0.0, 0, 0.2
     mpm.history = []
     mpm.step_retry = StepRetryPolicy(enabled=True, maximum_retries=1)

@@ -21,15 +21,15 @@ from taichi.lang.impl import current_cfg
 import src.mpm.config as config
 from src.contact_detection.continuous_contact_detection.AdditiveCCD import linear_gap_accd
 from src.contact_detection.continuous_contact_detection.AdditiveCCD import point_point_accd
-from src.mpm.engines.direct.Convergence import mpm_correction_measure
-from src.mpm.engines.direct.ImplicitMPM import ImplicitMPM
+from src.mpm.engines.Convergence import mpm_correction_measure
+from src.mpm.engines.FiniteStrainImplicitOperator import FiniteStrainImplicitOperator
 from src.physics_model.contact_model.ipc.ContactGeometry import aabb_overlap_with_clearance
 from src.mpm.generator.Ground import Ground
 from src.physics_model.contact_model.ipc.Barrier import Barrier
 from src.physics_model.contact_model.ipc.Friction import Friction
 from src.physics_model.contact_model.ipc.ContactAssembly import scatter_hash_scalar
 from src.physics_model.contact_model.ipc.ContactMeasure import point_contact_measure, symmetric_contact_measure
-from src.mpm.engines.direct.IPCFunction import PointPointDerivative, PointGroundDerivative
+from src.mpm.engines.IPCFunction import PointPointDerivative, PointGroundDerivative
 from src.utils.VectorFunction import add_field, copy_field
 from src.linear_solver.BuildTriplet import BuildTriplet
 from src.utils.MatrixFunction import contraction, flatten_matrix, unflatten_matrix
@@ -37,7 +37,7 @@ from src.utils.errors import IPCInfeasibleContactState
 
 
 @ti.data_oriented
-class IPCMPM:
+class IPCOperator:
 
     def supports_plastic_adjoint(self):
         name = type(self.mpm.material).__name__
@@ -124,7 +124,7 @@ class IPCMPM:
             raise ValueError(f"{name} must be finite and nonnegative")
         return float_value
 
-    def __init__(self, mpm: ImplicitMPM, ground: Ground = None, **kwargs):
+    def __init__(self, mpm: FiniteStrainImplicitOperator, ground: Ground = None, **kwargs):
         self.mpm = mpm
         self.ground = ground
         self.ground.finalize()
@@ -154,7 +154,7 @@ class IPCMPM:
         self.line_search_stagnation_energy_tol = kwargs.get("line_search_stagnation_energy_tol", 1.0e-6)
         self.line_search_max_backtracks = kwargs.get("line_search_max_backtracks", 25)
         self.line_search_descent_fallback = kwargs.get("line_search_descent_fallback", True)
-        self.line_search_armijo = IPCMPM._positive_float(
+        self.line_search_armijo = IPCOperator._positive_float(
             kwargs.get("line_search_armijo", 1.0e-4),
             "line_search_armijo",
         )
@@ -172,18 +172,18 @@ class IPCMPM:
         self.line_search_last_trial_energy = 0.0
         self.line_search_last_accepted_energy = 0.0
         self.friction_reference_initialized = False
-        self.friction_mode = IPCMPM._normalize_friction_mode(kwargs.get("friction_mode", "lagged"))
-        self.friction_iterations = IPCMPM._normalize_friction_iterations(
+        self.friction_mode = IPCOperator._normalize_friction_mode(kwargs.get("friction_mode", "lagged"))
+        self.friction_iterations = IPCOperator._normalize_friction_iterations(
             kwargs.get(
                 "friction_iterations",
                 kwargs.get("friction_fixed_point_iterations", 1),
             )
         )
-        self.friction_max_iterations = IPCMPM._positive_integer(
+        self.friction_max_iterations = IPCOperator._positive_integer(
             kwargs.get("friction_max_iterations", 50),
             "friction_max_iterations",
         )
-        self.friction_tolerance = IPCMPM._positive_float(
+        self.friction_tolerance = IPCOperator._positive_float(
             kwargs.get(
                 "friction_residual",
                 kwargs.get(
@@ -201,7 +201,7 @@ class IPCMPM:
         self.last_friction_iterations = 0
         self.last_friction_residual = np.inf
         self.last_friction_converged = False
-        self.fully_implicit_armijo = IPCMPM._positive_float(
+        self.fully_implicit_armijo = IPCOperator._positive_float(
             kwargs.get("fully_implicit_armijo", 1.0e-4),
             "fully_implicit_armijo",
         )
@@ -210,15 +210,15 @@ class IPCMPM:
         self.fully_implicit_backtrack = float(kwargs.get("fully_implicit_backtrack", 0.5))
         if not 0.0 < self.fully_implicit_backtrack < 1.0:
             raise ValueError("fully_implicit_backtrack must lie in (0, 1)")
-        self.fully_implicit_max_backtracks = IPCMPM._positive_integer(
+        self.fully_implicit_max_backtracks = IPCOperator._positive_integer(
             kwargs.get("fully_implicit_max_backtracks", 30),
             "fully_implicit_max_backtracks",
         )
-        self.fully_implicit_residual_atol = IPCMPM._nonnegative_float(
+        self.fully_implicit_residual_atol = IPCOperator._nonnegative_float(
             kwargs.get("fully_implicit_residual_atol", 1.0e-12),
             "fully_implicit_residual_atol",
         )
-        self.fully_implicit_residual_rtol = IPCMPM._nonnegative_float(
+        self.fully_implicit_residual_rtol = IPCOperator._nonnegative_float(
             kwargs.get("fully_implicit_residual_rtol", 1.0e-8),
             "fully_implicit_residual_rtol",
         )
@@ -226,7 +226,7 @@ class IPCMPM:
         self.last_fully_implicit_initial_residual = np.inf
         self.last_fully_implicit_backtracks = 0
         self.fully_implicit_velocity_predictor = bool(kwargs.get("fully_implicit_velocity_predictor", True))
-        self.contact_search = IPCMPM._normalize_contact_search(
+        self.contact_search = IPCOperator._normalize_contact_search(
             kwargs.get("contact_search", kwargs.get("search", "LinkedCell"))
         )
         self.last_particle_search_backend = self.contact_search
@@ -390,7 +390,7 @@ class IPCMPM:
         # Transactional rollback remains device-resident on every backend.
         self.device_grid_disp_snapshot = ti.field(ti.f64, shape=self.mpm.degree_of_freedom)
 
-        dhat_value = IPCMPM._first_float(kwargs.get("dhat", 1.0e-3), 1.0e-3)
+        dhat_value = IPCOperator._first_float(kwargs.get("dhat", 1.0e-3), 1.0e-3)
         surface_starts = [0 for _ in range(max(self.mpm.n_body, 1))]
         surface_counts = [0 for _ in range(max(self.mpm.n_body, 1))]
         cursor = 0
@@ -435,7 +435,7 @@ class IPCMPM:
         self.body_min = ti.Vector.field(config.DIM, ti.f64, shape=max(self.mpm.n_body, 1))
         self.body_max = ti.Vector.field(config.DIM, ti.f64, shape=max(self.mpm.n_body, 1))
         self.surface_sweep_disp = ti.Vector.field(config.DIM, ti.f64, shape=max(int(self.mpm.total_surface_num), 1))
-        cell_size = IPCMPM._first_float(kwargs.get("contact_cell_size", None), max(2.0 * dhat_value, 1.0e-5))
+        cell_size = IPCOperator._first_float(kwargs.get("contact_cell_size", None), max(2.0 * dhat_value, 1.0e-5))
         domain = np.asarray(self.mpm.domain, dtype=np.float64).reshape(-1)
         if domain.size < config.DIM:
             domain = np.pad(domain, (0, config.DIM - domain.size), mode="constant", constant_values=cell_size)
@@ -485,7 +485,7 @@ class IPCMPM:
         solve of each time step.  It intentionally stores no Newton trial or
         CCD branch; the adjoint is conditional on this accepted relation.
         """
-        capacity = IPCMPM._positive_integer(capacity, "trajectory contact tape capacity")
+        capacity = IPCOperator._positive_integer(capacity, "trajectory contact tape capacity")
         if getattr(self, "trajectory_contact_capacity", 0) >= capacity:
             return
         if not self.activate_barrier:
@@ -2607,7 +2607,7 @@ class IPCMPM:
         young = float(getattr(self.mpm.material, "young", 0.0))
         if type(self.mpm.material).__name__ != "NeoHookeanModel" or not np.isfinite(young) or young <= 0.0:
             # ponytail: add per-model parameter kernels only when another
-            # direct elastic material is exposed by ImplicitMPM.
+            # direct elastic material is exposed by FiniteStrainImplicitOperator.
             raise ValueError("Direct IPC-MPM Young-modulus VJP currently requires the " "NeoHookeanModel")
         adjoint = self.solve_elastic_adjoint(loss_gradient)
         self._differentiate_elastic_gravity()

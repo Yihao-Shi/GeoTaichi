@@ -13,7 +13,7 @@ __all__ = ["MPM", "DifferentiableMPM"]
 def __getattr__(name):
     if name == "DifferentiableMPM":
         value = getattr(
-            import_module("src.mpm.engines.direct.DifferentiableMPM"),
+            import_module("src.mpm.DifferentiableMPM"),
             name,
         )
         globals()[name] = value

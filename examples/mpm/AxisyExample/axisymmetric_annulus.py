@@ -12,7 +12,6 @@ from pathlib import Path
 
 import numpy as np
 
-
 ROOT = Path(__file__).resolve().parents[3]
 CASE_DIR = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
@@ -162,7 +161,6 @@ def _configure_direct_implicit(gt, arguments):
     mpm = gt.MPM(log=True)
     mpm.set_configuration(
         dimension=2,
-        mpm_backend="Direct",
         solver_type="Implicit",
         configuration="ULMPM",
         domain=list(DOMAIN),

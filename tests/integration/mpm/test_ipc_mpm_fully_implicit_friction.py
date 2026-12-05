@@ -32,10 +32,10 @@ def _build_point_plane_contact(
     material_parameters=None,
 ):
     import src.mpm.config as config
-    from src.mpm.engines.direct.ImplicitULMPM import ImplicitULMPM
+    from src.mpm.engines.ULFiniteStrainOperator import ULFiniteStrainOperator
     from src.mpm.generator.Body import Body
     from src.mpm.generator.Ground import Ground
-    from src.mpm.engines.direct.IPCMPM import IPCMPM
+    from src.mpm.engines.IPCOperator import IPCOperator
 
     config.set_dimension(2)
     bodies = Body()
@@ -47,7 +47,7 @@ def _build_point_plane_contact(
         xmax=[1.0, 1.0],
     )
     material_parameters = {} if material_parameters is None else dict(material_parameters)
-    mpm = ImplicitULMPM(
+    mpm = ULFiniteStrainOperator(
         domain=[1.0, 1.0],
         dx=0.1,
         dt=1.0e-3,
@@ -81,7 +81,7 @@ def _build_point_plane_contact(
 
     ground = Ground()
     ground.append([0.0, 0.0], [0.0, 1.0])
-    contact = IPCMPM(
+    contact = IPCOperator(
         mpm,
         ground,
         ipc_model=ipc_model,
@@ -394,7 +394,7 @@ def test_plastic_equilibrium_adjoint_uses_exact_consistent_tangent(tmp_path, mat
 
 def test_complete_plastic_particle_trajectory_vjp_matches_directional_fd(tmp_path):
     from src.mpm import DifferentiableMPM
-    from src.mpm.engines.direct.IPCULMPM import IPCULMPM
+    from src.mpm.engines.ULIPCEngine import ULIPCEngine
 
     def build():
         _, mpm, contact = _build_point_plane_contact(
@@ -409,7 +409,7 @@ def test_complete_plastic_particle_trajectory_vjp_matches_directional_fd(tmp_pat
                 "hardening_modulus": 400.0,
             },
         )
-        simulation = object.__new__(IPCULMPM)
+        simulation = object.__new__(ULIPCEngine)
         simulation.mpm = mpm
         simulation.ipc = contact
         mpm.F0.from_numpy(np.array([[[1.02, 0.004, 0.0], [0.002, 0.985, 0.0], [0.0, 0.0, 1.0]]]))
@@ -902,7 +902,7 @@ def test_complete_fully_implicit_residual_jacobian_by_finite_difference(
 def test_fully_implicit_mode_rejects_lagged_outer_iterations():
     # Validation is deliberately covered through the public constructor by the
     # production test above; this small check documents the accepted mode name.
-    from src.mpm.engines.direct.IPCMPM import IPCMPM as _IPCMPM__normalize_friction_mode_owner
+    from src.mpm.engines.IPCOperator import IPCOperator as _IPCMPM__normalize_friction_mode_owner
 
     assert (
         _IPCMPM__normalize_friction_mode_owner._normalize_friction_mode("fully_implicit_experimental")

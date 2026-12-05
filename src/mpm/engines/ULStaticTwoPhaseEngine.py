@@ -1,3 +1,4 @@
+from src.mpm.engines.ULImplicitEngine import ImplicitEngine
 from src.utils.errors import LinearSolveError, NonlinearSolveError
 import os
 import math
@@ -5,7 +6,7 @@ import numpy as np
 import taichi as ti
 
 import src.mpm.config as config
-from src.mpm.engines.direct.MPMSolver import MPMSolver
+from src.mpm.ParticleScene import ParticleScene
 from src.mpm.boundaries.BoundaryCondition import DirichletBoundary, NeumannBoundary
 from src.linear_solver.BuildTriplet import BuildTriplet
 from src.utils.PrefixSum import PrefixSumExecutor
@@ -17,10 +18,10 @@ from third_party.pyevtk.hl import pointsToVTK
 
 
 @ti.data_oriented
-class StaticTwoPhaseULMPM(MPMSolver):
+class StaticTwoPhaseOperator(ParticleScene):
     def __init__(self, bodies, dirichlet=None, neumann=None, name="case", **kwargs):
         if config.DIM not in (2, 3):
-            raise NotImplementedError("StaticTwoPhaseULMPM currently supports 2D and 3D only.")
+            raise NotImplementedError("StaticTwoPhaseOperator currently supports 2D and 3D only.")
 
         self.component = config.DIM + 1
         self.pressure_component = config.DIM
@@ -30,14 +31,16 @@ class StaticTwoPhaseULMPM(MPMSolver):
         self.material_model = kwargs.get("material", "LinearElastic")
         self.shape_function_name = kwargs.get("shape_function", "linear")
         if self.material_model not in ("LinearElastic", "NeoHookean", "DruckerPrager"):
-            raise ValueError("StaticTwoPhaseULMPM material must be 'linearElastic', 'neoHookean', or 'druckerPrager'.")
+            raise ValueError(
+                "StaticTwoPhaseOperator material must be 'linearElastic', 'neoHookean', or 'druckerPrager'."
+            )
         self.fluid_density = kwargs.get("fluid_density", 1.0)
         self.phi0 = kwargs.get("porosity", kwargs.get("phi", 0.5))
         self.mobility = kwargs.get("mobility", kwargs.get("mobility_constant", 0.0))
         self.ppp_stabilization = kwargs.get("pressure_stabilization", True)
         self.formulation = kwargs.get("formulation", "static").lower()
         if self.formulation not in ("static", "dynamic"):
-            raise ValueError("StaticTwoPhaseULMPM formulation must be 'static' or 'dynamic'.")
+            raise ValueError("StaticTwoPhaseOperator formulation must be 'static' or 'dynamic'.")
         self.dynamic_formulation = self.formulation == "dynamic"
         self.max_iters = kwargs.get("max_iters", 20)
         self.tol = kwargs.get("residual", 1e-8)
@@ -57,7 +60,7 @@ class StaticTwoPhaseULMPM(MPMSolver):
             self.linear_solver = requested_solver
         else:
             raise ValueError(
-                "StaticTwoPhaseULMPM linear_solver must be BiCGSTAB or "
+                "StaticTwoPhaseOperator linear_solver must be BiCGSTAB or "
                 "an explicitly selected Scipy/direct/gmres/minres solver"
             )
         self.solve_host_linear_system = no_operation
@@ -781,7 +784,7 @@ class StaticTwoPhaseULMPM(MPMSolver):
         )
         if not result["converged"]:
             raise NonlinearSolveError(
-                "StaticTwoPhaseULMPM device pressure projection did not "
+                "StaticTwoPhaseOperator device pressure projection did not "
                 f"converge: residual={result['residual']:.6e}, "
                 f"iterations={result['iterations']}"
             )
@@ -801,7 +804,7 @@ class StaticTwoPhaseULMPM(MPMSolver):
         )
         if not result["converged"]:
             raise NonlinearSolveError(
-                "StaticTwoPhaseULMPM device pressure projection did not "
+                "StaticTwoPhaseOperator device pressure projection did not "
                 f"converge: residual={result['residual']:.6e}, "
                 f"iterations={result['iterations']}"
             )
@@ -1450,7 +1453,7 @@ class StaticTwoPhaseULMPM(MPMSolver):
         self.find_active_node()
         self.prefix_sum_executor.run(self.node2dof)
         self.active_dof = self.set_active_dof()
-        assert self.active_dof < self.degree_of_freedom, "Increase scale for StaticTwoPhaseULMPM."
+        assert self.active_dof < self.degree_of_freedom, "Increase scale for StaticTwoPhaseOperator."
 
     @ti.kernel
     def update_solution(self):
@@ -1510,7 +1513,7 @@ class StaticTwoPhaseULMPM(MPMSolver):
         )
         if not result["converged"]:
             raise LinearSolveError(
-                "StaticTwoPhaseULMPM device BiCGSTAB did not "
+                "StaticTwoPhaseOperator device BiCGSTAB did not "
                 f"converge: residual={result['residual']:.6e}, "
                 f"iterations={result['iterations']}"
             )
@@ -1621,7 +1624,7 @@ class StaticTwoPhaseULMPM(MPMSolver):
                 break
         if verbose:
             print(
-                "StaticTwoPhaseULMPM iterations: "
+                "StaticTwoPhaseOperator iterations: "
                 f"{it + 1}, delta_inf: {residual:.3e}, rhs_inf: {rhs_inf:.3e}, rhs_target: {rhs_target:.3e}"
             )
         self.last_iterations = it + 1
@@ -1772,3 +1775,10 @@ class StaticTwoPhaseULMPM(MPMSolver):
         self.lp.from_numpy(lp)
 
         self.output_count = int(np.asarray(state["output_count"]))
+
+
+class ULStaticTwoPhaseEngine(ImplicitEngine):
+    """Displacement-pressure Newton integration on particle-owned body grids."""
+
+    def integrate_particles(self, sims, scene, neighbor=None):
+        return scene.substep(verbose=self.verbose)

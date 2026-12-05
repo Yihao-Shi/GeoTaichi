@@ -11,7 +11,7 @@ import time
 import numpy as np
 import taichi as ti
 import src.mpm.config as mpm_config
-from src.mpm.engines.direct.Convergence import particle_correction_measure
+from src.mpm.engines.Convergence import particle_correction_measure
 from src.fem.engines.ClassicalAssembler import ClassicalAssembler
 from src.fem.cloth.ClothAssembler import ClothAssembler
 from src.fempm.contact.IPCAssembler import FEMPMIPCAssembler
@@ -58,7 +58,7 @@ class FEMPMImplicitEngine:
         self.fem_wrapper = fem
         self.mpm_wrapper = mpm
         self.fem = fem.engine
-        self.mpm = mpm.enginer
+        self.mpm = mpm.enginer.particle_scene
         self.nonassociated_newton = self.mpm.configure_nonassociated_newton()
         self.mpm_dimension = int(getattr(self.mpm, "dimension", 3))
         self.contact_model = contact_model

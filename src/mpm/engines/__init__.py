@@ -7,12 +7,20 @@ __all__ = [
     "ULExplicitEngine",
     "ULExplicitTwoPhaseEngine",
     "ImplicitEngine",
+    "TLImplicitEngine",
+    "ULIPCEngine",
+    "TLIPCEngine",
+    "ULStaticTwoPhaseEngine",
     "ULSemiImplicitTwoPhaseDoubleLayerEngine",
     "ULSemiImplicitTwoPhaseEngine",
     "ULSemiImplicitTwoPhaseEngineUP",
 ]
 
 _LAZY_EXPORTS = {
+    "TLImplicitEngine": ("src.mpm.engines.TLImplicitEngine", "TLImplicitEngine"),
+    "ULIPCEngine": ("src.mpm.engines.ULIPCEngine", "ULIPCEngine"),
+    "TLIPCEngine": ("src.mpm.engines.TLIPCEngine", "TLIPCEngine"),
+    "ULStaticTwoPhaseEngine": ("src.mpm.engines.ULStaticTwoPhaseEngine", "ULStaticTwoPhaseEngine"),
     "Engine": ("src.mpm.engines.Engine", "Engine"),
     "IncompressibleEngine": ("src.mpm.engines.IncompressibleEngine", "IncompressibleEngine"),
     "TLExplicitEngine": ("src.mpm.engines.TLExplicitEngine", "TLExplicitEngine"),

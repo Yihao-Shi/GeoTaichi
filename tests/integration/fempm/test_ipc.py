@@ -82,7 +82,6 @@ def _implicit_system(
     mpm = MPM(log=False)
     mpm.set_configuration(
         dimension=3,
-        mpm_backend="Direct",
         solver_type="Implicit",
         configuration="ULMPM",
         domain=[1.0, 1.0, 1.0],
@@ -274,7 +273,7 @@ def test_implicit_ipc_dp_keeps_ccd_and_armijo_pipeline(tmp_path, assembly, dilat
     assert coupling.enginer.mpm_uses_residual_merit == (dilation != 30.0)
     assert coupling.enginer.linear_solver == ("PCG" if dilation == 30.0 else "BiCGSTAB")
     if dilation != 30.0:
-        assert not coupling.mpm.enginer.has_lagged_material
+        assert not coupling.mpm.enginer.particle_scene.has_lagged_material
         assert result["history"][-1]["material_lagged_iterations"] == 0
         assert result["history"][-1]["friction_iterations"][0][0]["constraint_residual"] == pytest.approx(2.0e-4)
         assert engine.fem.state.position[0][2] == pytest.approx(2.0e-4)
@@ -282,7 +281,7 @@ def test_implicit_ipc_dp_keeps_ccd_and_armijo_pipeline(tmp_path, assembly, dilat
     assert record["material"] == "FiniteStrainDruckerPragerModel"
     assert record["contact"]["active_contacts"] >= 1
     assert record["friction_iterations"][0]
-    assert np.linalg.det(coupling.mpm.enginer.F0.to_numpy()[0]) > 0.0
+    assert np.linalg.det(coupling.mpm.enginer.particle_scene.F0.to_numpy()[0]) > 0.0
 
 
 def test_nonassociated_ipc_physical_jacobian_by_fd(tmp_path):
@@ -459,7 +458,7 @@ def test_implicit_ipc_finite_strain_von_mises_pipeline(tmp_path):
     record = result["history"][-1]
     assert record["material"] == "FiniteStrainVonMisesModel"
     assert record["contact"]["active_contacts"] >= 1
-    assert np.linalg.det(coupling.mpm.enginer.F0.to_numpy()[0]) > 0.0
+    assert np.linalg.det(coupling.mpm.enginer.particle_scene.F0.to_numpy()[0]) > 0.0
 
 
 def test_implicit_ipc_finite_strain_modified_cam_clay_pipeline(tmp_path):
@@ -471,9 +470,9 @@ def test_implicit_ipc_finite_strain_modified_cam_clay_pipeline(tmp_path):
     system = coupling.enginer.assemble_system(include_friction=True)
 
     assert not coupling.enginer.mpm_uses_residual_merit
-    assert coupling.mpm.enginer.material.has_incremental_potential
-    assert coupling.mpm.enginer.material.__class__.__name__ == ("FiniteStrainModifiedCamClayModel")
-    assert coupling.mpm.enginer.material.history_state_size == 12
+    assert coupling.mpm.enginer.particle_scene.material.has_incremental_potential
+    assert coupling.mpm.enginer.particle_scene.material.__class__.__name__ == ("FiniteStrainModifiedCamClayModel")
+    assert coupling.mpm.enginer.particle_scene.material.history_state_size == 12
     assert system["active_mpm_dof"] > 0
     assert system["contact_count"] >= 1
     matrix = system["matrix"].to_scipy(system["active_nodes"])
@@ -485,7 +484,9 @@ def test_implicit_ipc_finite_strain_modified_cam_clay_pipeline(tmp_path):
     result = coupling.run(steps=1, verbose=False)
     assert result["converged"]
     assert result["history"][-1]["material_lagged_iterations"] >= 1
-    assert result["history"][-1]["material_lagged_error"] <= (coupling.mpm.enginer.material_lagged_tolerance)
+    assert result["history"][-1]["material_lagged_error"] <= (
+        coupling.mpm.enginer.particle_scene.material_lagged_tolerance
+    )
 
 
 def test_residual_first_matrix_reuses_body_force_and_contact_query(tmp_path, monkeypatch):

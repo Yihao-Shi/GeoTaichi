@@ -14,7 +14,7 @@ from common import build_error, build_ok, emit, find_repo_root, write_json
 CATEGORIES: dict[str, dict[str, Any]] = {
     "mpm": {
         "facade": "MPM",
-        "description": "Material point continuum solid, fluid, porous, and direct-backend workflows.",
+        "description": "Material point continuum solid, fluid, porous, and finite-strain workflows with automatic engine selection.",
         "facade_source": "src/mpm/mainMPM.py",
         "key_sources": [
             "src/mpm/mainMPM.py",

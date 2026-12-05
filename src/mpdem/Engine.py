@@ -158,7 +158,7 @@ class Engine(object):
                         and self.msims.material_type == "Solid"
                         and self.msims.coupling == "Lagrangian"
                         and self.msims.neighbor_detection
-                        and not self.msims.is_direct_backend()
+                        and not self.msims.uses_particle_input()
                         and self.mengine.system_resolve is not no_operation
                     ):
                         # LSDEM rebuild branches can skip system_resolve. Map after interpolation every step.
