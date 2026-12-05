@@ -11,6 +11,7 @@ from src.linear_solver.BuildTriplet import BuildTriplet
 from src.utils.PrefixSum import PrefixSumExecutor
 from src.utils.SolverConsole import print_save_file_info
 from src.utils.linalg import no_operation
+from src.utils.ShapeFunctions import grid_basis_integral
 from src.utils.TimeIntegration import newmark_acceleration, newmark_parameters, newmark_velocity
 from third_party.pyevtk.hl import pointsToVTK
 
@@ -102,7 +103,6 @@ class StaticTwoPhaseULMPM(MPMSolver):
         user_dirichlet = dirichlet
         user_neumann = neumann
         super().__init__(bodies, None, None, name=name, solver="Implicit", **kwargs)
-        self.max_support = self.shape_func.max_node_per_particle
 
         total_dof = self.component * self.total_background_grid_num
         if user_dirichlet is not None:
@@ -115,6 +115,7 @@ class StaticTwoPhaseULMPM(MPMSolver):
             self.neumann.finalize()
         else:
             self.neumann = NeumannBoundary()
+        self._prepare_bspline_boundaries(self.component)
         self.assemble_neumann_step = self.apply_neumann if self.neumann.num > 0 else no_operation
         self.apply_dirichlet_step = self.apply_dirichlet_hash if self.dirichlet.num > 0 else no_operation
 
@@ -136,6 +137,8 @@ class StaticTwoPhaseULMPM(MPMSolver):
                 int(np.ceil(self.max_support ** (1.0 / config.DIM))),
             )
         )
+        if self.shape_function_name == "bspline":
+            support_width = self.bspline_support_width
         neighbor_blocks = (2 * support_width - 1) ** config.DIM
         reduced_block_nnz = min(
             self.stiffness_block_nnz,
@@ -226,6 +229,18 @@ class StaticTwoPhaseULMPM(MPMSolver):
         self.initialize_particle_domain()
         self.initialize_state()
 
+    def _shape_support_capacity(self):
+        if self.shape_function_name != "bspline":
+            return super()._shape_support_capacity()
+        minimum_spacing = min(body["grid_size"] for body in self.bodies.bodies.values())
+        full_span = max(0.0, self.dx / self.ppd - 2.0e-6)
+        self.bspline_support_width = 3 + int(np.ceil(full_span / minimum_spacing))
+        if any(
+            np.any(np.asarray(body["grid_num"]) < self.bspline_support_width) for body in self.bodies.bodies.values()
+        ):
+            raise ValueError("The body grid is too small for the averaged B-spline support")
+        return self.bspline_support_width**config.DIM
+
     @ti.kernel
     def initialize_particle_domain(self):
         lp0 = self.dx / self.ppd / 2.0 - 1.0e-6
@@ -309,42 +324,25 @@ class StaticTwoPhaseULMPM(MPMSolver):
         return left_base, w, dw, wa
 
     @ti.func
-    def bspline_piece_antiderivative(self, xi, piece):
-        val = 0.0
-        if piece == 0:
-            val = xi * xi * xi / 6.0 + 0.75 * xi * xi + 1.125 * xi
-        elif piece == 1:
-            val = 0.75 * xi - xi * xi * xi / 3.0
-        else:
-            val = xi * xi * xi / 6.0 - 0.75 * xi * xi + 1.125 * xi
-        return val
-
-    @ti.func
-    def bspline_interval_integral(self, left, right, seg_left, seg_right, piece):
-        a = ti.max(left, seg_left)
-        b = ti.min(right, seg_right)
-        val = 0.0
-        if b > a:
-            val = self.bspline_piece_antiderivative(b, piece) - self.bspline_piece_antiderivative(a, piece)
-        return val
-
-    @ti.func
-    def bspline_1d_average(self, xp, xg, inv_dx, lp):
+    def bspline_1d_average(self, xp, xg, inv_dx, lp, boundary=0):
         half_span = lp * inv_dx
-        val = self.shape_func.shapefn(xp, xg, inv_dx, 0)
-        if half_span >= 1.0e-12:
+        average = self.shape_func.shapefn(xp, xg, inv_dx, boundary)
+        if half_span >= 1e-12:
             center = (xp - xg) * inv_dx
-            left = center - half_span
-            right = center + half_span
-            integral = 0.0
-            integral += self.bspline_interval_integral(left, right, -1.5, -0.5, 0)
-            integral += self.bspline_interval_integral(left, right, -0.5, 0.5, 1)
-            integral += self.bspline_interval_integral(left, right, 0.5, 1.5, 2)
-            val = integral / (2.0 * half_span)
-        return val
+            average = grid_basis_integral(center - half_span, center + half_span, boundary, self.shape_func.shapefn) / (
+                2 * half_span
+            )
+        return average
+
+    def compute_shapefn(self):
+        if self.shape_function_name == "bspline":
+            super().compute_shapefn()
+            self._compute_bspline_averages()
+        else:
+            self._compute_non_bspline_shapefn()
 
     @ti.kernel
-    def compute_shapefn(self):
+    def _compute_non_bspline_shapefn(self):
         self.offset.fill(0)
         for p in range(self.particleNum[0]):
             if ti.static(self.shape_function_name == "linear"):
@@ -434,57 +432,39 @@ class StaticTwoPhaseULMPM(MPMSolver):
                         count += 1
                     flat_offset += 1
                 self.offset[p] = count
-            else:
-                bid = self.particle[p].bodyID
-                goffset = self.body[bid].goffset
-                grid_num = self.body[bid].grid_num
-                xmin = self.body[bid].xmin
-                dx = self.body[bid].grid_size
-                inv_dx = 1.0 / dx
-                pos = self.particle[p].x
-                base = ti.cast((pos - xmin) * inv_dx - self.shape_func.offset, ti.i32)
 
-                count = 0
-                flat_offset = 0
-                while flat_offset < 3**config.DIM:
-                    offset = self.stencil_offset_from_flat(flat_offset, 3)
-                    grid_id = base + offset
-                    shapefn = ti.Vector.zero(ti.f64, config.DIM)
-                    shapefn_grad = ti.Vector.zero(ti.f64, config.DIM)
-                    for d in ti.static(range(config.DIM)):
-                        xg = xmin[d] + grid_id[d] * dx
-                        shapefn[d] = self.shape_func.shapefn(pos[d], xg, inv_dx, 0)
-                        shapefn_grad[d] = self.shape_func.dshapefn(pos[d], xg, inv_dx, 0)
-
-                    N = 1.0
-                    dN = ti.Vector.zero(ti.f64, config.DIM)
-                    for d in ti.static(range(config.DIM)):
-                        N *= shapefn[d]
-                    for d in ti.static(range(config.DIM)):
-                        grad_comp = shapefn_grad[d]
-                        for e in ti.static(range(config.DIM)):
-                            if e != d:
-                                grad_comp *= shapefn[e]
-                        dN[d] = grad_comp
-
-                    if N > self.val_lim:
-                        linear_grid_id = grid_id[0]
-                        stride = grid_num[0]
-                        for d in ti.static(range(1, config.DIM)):
-                            linear_grid_id += grid_id[d] * stride
-                            stride *= grid_num[d]
-                        navg = 1.0
-                        for d in ti.static(range(config.DIM)):
-                            xg = xmin[d] + grid_id[d] * dx
-                            navg *= self.bspline_1d_average(pos[d], xg, inv_dx, self.lp[p][d])
-                        self.LnID[p, count] = linear_grid_id + goffset
-                        self.shape[p, count] = N
-                        self.shape_avg[p, count] = navg
-                        self.dshape[p, count] = dN
-                        self.dshape_ref[p, count] = dN
-                        count += 1
-                    flat_offset += 1
-                self.offset[p] = count
+    @ti.kernel
+    def _compute_bspline_averages(self):
+        for p in range(self.particleNum[0]):
+            bid = self.particle[p].bodyID
+            body = self.body[bid]
+            count = 0
+            for slot in range(self.offset[p]):
+                node = self.LnID[p, slot]
+                remainder = node - body.goffset
+                coordinate = ti.Vector.zero(ti.i32, config.DIM)
+                for axis in ti.static(range(config.DIM)):
+                    coordinate[axis] = remainder % body.grid_num[axis]
+                    remainder //= body.grid_num[axis]
+                boundary = self.bspline_boundary_types(bid, coordinate)
+                average = 1.0
+                for axis in ti.static(range(config.DIM)):
+                    average *= self.bspline_1d_average(
+                        self.particle[p].x[axis],
+                        body.xmin[axis] + coordinate[axis] * body.grid_size,
+                        1.0 / body.grid_size,
+                        self.lp[p][axis],
+                        boundary[axis],
+                    )
+                N, gradient = self.shape[p, slot], self.dshape[p, slot]
+                if N > self.val_lim or average > self.val_lim or gradient.norm_sqr() > self.val_lim**2:
+                    self.LnID[p, count] = node
+                    self.shape[p, count] = N
+                    self.dshape[p, count] = gradient
+                    self.dshape_ref[p, count] = gradient
+                    self.shape_avg[p, count] = average
+                    count += 1
+            self.offset[p] = count
 
     @ti.kernel
     def grid_reset(self):

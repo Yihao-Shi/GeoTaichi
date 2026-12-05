@@ -5,6 +5,7 @@ import numpy as np
 from src.mpm.boundaries.BoundaryCore import *
 from src.mpm.boundaries.BoundaryStruct import *
 from src.mpm.elements.ElementBase import ElementBase
+from src.mpm.elements.BSplineBoundary import BSplineBoundary, validate_bspline_planes
 from src.mpm.Simulation import Simulation
 from src.utils.ObjectIO import DictIO
 from src.utils.TypeDefinition import vec3i
@@ -28,6 +29,9 @@ class BoundaryConstraints(object):
         self.solid_cell_regions = []
         self.solid_cell_node_planes = []
         self.solid_cell_plane_regions = []
+        self.bspline_wall_regions = []
+        self.bspline_unoriented_regions = []
+        self.bspline_boundary_initialized = False
 
         self.velocity_list = np.zeros(1, dtype=np.int32)
         self.reflection_list = np.zeros(1, dtype=np.int32)
@@ -855,8 +859,12 @@ class BoundaryConstraints(object):
 
             if boundary_type == "VelocityConstraint":
                 self.set_velocity_constraints(sims, boundary, level, nlevel, start_point, end_point, inodes)
+                if sims.shape_function in ("QuadBSpline", "CubicBSpline"):
+                    self._register_bspline_wall(sims, boundary, start_point, end_point, level, nlevel)
             elif boundary_type == "ReflectionConstraint":
                 self.set_reflection_constraints(sims, boundary, level, nlevel, start_point, end_point, inodes)
+                if sims.shape_function in ("QuadBSpline", "CubicBSpline"):
+                    self._register_bspline_wall(sims, boundary, start_point, end_point, level, nlevel)
             elif boundary_type == "FrictionConstraint":
                 self.set_friction_constraints(sims, boundary, level, nlevel, start_point, end_point, inodes)
             elif boundary_type == "AbsorbingConstraint":
@@ -865,6 +873,8 @@ class BoundaryConstraints(object):
                 self.set_traction_constraints(sims, boundary, level, nlevel, start_point, end_point, inodes)
             elif boundary_type == "DisplacementConstraint":
                 self.set_displacement_constraints(sims, boundary, level, nlevel, start_point, end_point, inodes)
+                if sims.shape_function in ("QuadBSpline", "CubicBSpline"):
+                    self._register_bspline_wall(sims, boundary, start_point, end_point, level, nlevel)
 
     def clear_boundary_constraint(self, sims: Simulation, element: ElementBase, boundary):
         boundary_type = DictIO.get_essential(boundary, "BoundaryType")
@@ -1132,8 +1142,102 @@ class BoundaryConstraints(object):
                     },
                 )
 
-    def set_boundary_types(self, sims: Simulation, element: ElementBase):
+    def _register_bspline_wall(self, sims, boundary, start_point, end_point, level, nlevel):
+        lower, upper = np.minimum(start_point, end_point), np.maximum(start_point, end_point)
+        domain = np.asarray(sims.domain)[: sims.dimension]
+        eps = 1e-9 * max(1.0, float(max(domain)))
+        normal = DictIO.get_alternative(boundary, "Norm", None)
+        if normal is not None:
+            if isinstance(normal, (str, int, float)) or np.count_nonzero(np.asarray(normal)) == 1:
+                direction = self.get_norms(sims, normal, DictIO.get_alternative(boundary, "Sign", None))
+                axis, sign = self.get_dirs_and_signs(direction)
+                normal = np.zeros(sims.dimension)
+                normal[axis] = sign
+            normal = np.asarray(normal)
+            point = np.asarray(start_point, dtype=np.float64).copy()
+            axes = np.flatnonzero(abs(normal) > eps)
+            if len(axes) == 1:
+                axis = int(axes[0])
+                point[axis] = upper[axis] if normal[axis] < 0 else lower[axis]
+            self.bspline_wall_regions.append((lower, upper, point, normal, level, level + nlevel))
+        else:
+            flat = np.flatnonzero(abs(upper - lower) <= eps)
+            if len(flat) == 1 and eps < lower[flat[0]] < domain[flat[0]] - eps:
+                self.bspline_unoriented_regions.append((lower, upper, int(flat[0]), level, level + nlevel))
+            # An outer padding strip has an unambiguous material-facing surface.
+            for axis in range(sims.dimension):
+                sign, point = 0, lower.copy()
+                if lower[axis] <= eps and upper[axis] < domain[axis] - eps:
+                    sign, point[axis] = -1, upper[axis]
+                elif upper[axis] >= domain[axis] - eps and lower[axis] > eps:
+                    sign = 1
+                if sign:
+                    normal = np.zeros(sims.dimension)
+                    normal[axis] = sign
+                    self.bspline_wall_regions.append((lower, upper, point, normal, level, level + nlevel))
+
+    def set_boundary_types(self, sims: Simulation, element: ElementBase, particle_num=0, particle=None):
         grid_level = self.grid_layer
-        if self.new_boundaries:
+        spline = sims.shape_function in ("QuadBSpline", "CubicBSpline")
+        if self.new_boundaries or (spline and not self.bspline_boundary_initialized):
             element.set_boundary_type(sims, grid_level)
+            if sims.shape_function in ("QuadBSpline", "CubicBSpline") and element.element_type != "Staggered":
+                planes = list(self.bspline_wall_regions)
+                if particle is not None and (planes or self.bspline_unoriented_regions):
+                    positions = particle.x.to_numpy()[:particle_num]
+                    bodies = particle.bodyID.to_numpy()[:particle_num]
+                    active = particle.active.to_numpy()[:particle_num] != 0
+                    material = particle.materialID.to_numpy()[:particle_num] > 0
+                    for lower, upper, axis, first, last in self.bspline_unoriented_regions:
+                        selected = active & material & (bodies >= first) & (bodies < last)
+                        for tangent in range(sims.dimension):
+                            if tangent != axis:
+                                selected &= (positions[:, tangent] >= lower[tangent]) & (
+                                    positions[:, tangent] <= upper[tangent]
+                                )
+                        delta = positions[selected, axis] - lower[axis]
+                        positive, negative = np.any(delta > 1e-9), np.any(delta < -1e-9)
+                        if positive and negative:
+                            raise ValueError(
+                                "An interior B-spline constraint plane crosses material on both sides; use a wall-conforming split grid or a weak trace constraint"
+                            )
+                        if positive or negative:
+                            normal = np.zeros(sims.dimension)
+                            normal[axis] = -1 if positive else 1
+                            planes.append((lower, upper, lower.copy(), normal, first, last))
+                    physical = []
+                    for lower, upper, point, normal, first, last in planes:
+                        axis = int(np.argmax(abs(normal)))
+                        selected = active & material & (bodies >= first) & (bodies < last)
+                        for tangent in range(sims.dimension):
+                            if tangent != axis:
+                                selected &= (positions[:, tangent] >= lower[tangent]) & (
+                                    positions[:, tangent] <= upper[tangent]
+                                )
+                        signed = np.sum((positions - point) * normal, axis=1)
+                        if not np.any(selected & (signed > 1e-9 * float(max(element.grid_size)))):
+                            physical.append((lower, upper, point, normal, first, last))
+                    planes = physical
+                for lower, upper, point, normal in self.solid_cell_node_planes + self.solid_cell_plane_regions:
+                    planes.append((lower, upper, point, normal, 0, grid_level))
+                spacing = np.asarray(getattr(element, "coarse_grid_size", element.grid_size))
+                periodic = tuple(
+                    i
+                    for i, kind in enumerate(
+                        np.asarray(getattr(sims, "boundary", [-1] * sims.dimension))[: sims.dimension]
+                    )
+                    if kind == 2
+                )
+                planes = validate_bspline_planes(
+                    planes, spacing, np.asarray(sims.domain)[: sims.dimension], periodic=periodic
+                )
+                element.bspline_boundary = BSplineBoundary(sims.dimension, planes)
+                if not getattr(element, "adaptive", False) and not sims.isTHB:
+                    element.bspline_boundary.set_regular_types(element.grid_size, element.gnum, element.boundary_type)
+                elif sims.isTHB:
+                    element.ti_Ntype.from_numpy(element.Ntype)
+                    element.bspline_boundary.set_thb_types(
+                        element.grid_size, element.ti_nodal_coords, element.ti_Nlevels, element.ti_Ntype, grid_level
+                    )
+                self.bspline_boundary_initialized = True
         self.new_boundaries = False

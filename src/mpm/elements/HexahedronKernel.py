@@ -849,13 +849,13 @@ def global_update_spline(
                         particle[np].x, node_coords, ielement_size, btype, shape_function
                     )
                     shapeval = shapen0 * shapen1 * shapen2
-                    if shapeval > THRESHOLD:
-                        dshapen0, dshapen1, dshapen2 = grad_shapefn_spline(
-                            particle[np].x, node_coords, ielement_size, btype, grad_shape_function
-                        )
-                        grad_shapeval = vec3f(
-                            [dshapen0 * shapen1 * shapen2, shapen0 * dshapen1 * shapen2, shapen0 * shapen1 * dshapen2]
-                        )
+                    dshapen0, dshapen1, dshapen2 = grad_shapefn_spline(
+                        particle[np].x, node_coords, ielement_size, btype, grad_shape_function
+                    )
+                    grad_shapeval = vec3f(
+                        [dshapen0 * shapen1 * shapen2, shapen0 * dshapen1 * shapen2, shapen0 * shapen1 * dshapen2]
+                    )
+                    if shapeval > THRESHOLD or grad_shapeval.norm_sqr() > THRESHOLD * THRESHOLD:
                         ln_id[active_id] = node_id
                         shape_fn[active_id] = shapeval
                         dshape_fn[active_id] = grad_shapeval

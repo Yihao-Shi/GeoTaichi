@@ -37,6 +37,8 @@ def test_forced_predictor_preserves_coupled_momentum_and_slip(taichi_runtime, di
     solid_pressure_factor = field(node.shape)
     fluid_mobility = tuple(field(shape) for shape in shapes)
     mixture_mobility = tuple(field(shape) for shape in shapes)
+    solid_drag_weight = field(node.shape)
+    fluid_drag_weight = tuple(field(shape) for shape in shapes)
 
     @ti.kernel
     def initialize(vs: ti.f64, vf: ti.f64):
@@ -82,6 +84,8 @@ def test_forced_predictor_preserves_coupled_momentum_and_slip(taichi_runtime, di
                 fluid_mobility,
                 mixture_mobility,
                 solid_mass,
+                solid_drag_weight,
+                fluid_drag_weight,
             )
             center = size // 2
             np.testing.assert_array_equal(np.array(node.momentums[0, 0]), inactive_velocity)
@@ -95,8 +99,14 @@ def test_forced_predictor_preserves_coupled_momentum_and_slip(taichi_runtime, di
             np.testing.assert_allclose(actual, expected, rtol=1e-11, atol=1e-14)
             mu_s, mu_f = np.linalg.solve(matrix, [1.0 / rho_s, 1.0 / rho_f])
             assert float(solid_pressure_factor[node_id, 0]) == pytest.approx(rho_s * mu_s, rel=1e-12)
+            assert float(solid_drag_weight[node_id, 0]) == pytest.approx(
+                timestep * a / (1.0 + timestep * (a + b)), rel=1e-12
+            )
             for axis in range(dimension):
                 assert float(fluid_mobility[axis][(center,) * dimension]) == pytest.approx(mu_f, rel=1e-12)
+                assert float(fluid_drag_weight[axis][(center,) * dimension]) == pytest.approx(
+                    timestep * b / (1.0 + timestep * (a + b)), rel=1e-12
+                )
                 assert float(mixture_mobility[axis][(center,) * dimension]) == pytest.approx(
                     (1.0 - phi) * mu_s + phi * mu_f, rel=1e-12
                 )

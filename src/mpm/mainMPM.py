@@ -997,8 +997,14 @@ class MPM(SolverDiagnosticsMixin):
         self.scene.calc_mass_cutoff(self.sims)
         if self.first_run:
             self.scene.boundary.set_boundary(self.sims)
-        if self.sims.mode == "Normal" or (self.sims.mode == "Lightweight" and self.sims.is_2DAxisy):
-            self.scene.boundary.set_boundary_types(self.sims, self.scene.element)
+        if (
+            self.sims.mode == "Normal"
+            or self.sims.shape_function in ("QuadBSpline", "CubicBSpline")
+            or (self.sims.mode == "Lightweight" and self.sims.is_2DAxisy)
+        ):
+            self.scene.boundary.set_boundary_types(
+                self.sims, self.scene.element, int(self.scene.particleNum[0]), self.scene.particle
+            )
         if self.sims.is_continue:
             if self.sims.coupling is False:
                 self.solver.last_save_time = 1.0 * self.sims.current_time

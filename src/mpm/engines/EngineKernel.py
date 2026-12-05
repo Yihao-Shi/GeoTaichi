@@ -29,6 +29,7 @@ from src.utils.ShapeFunctions import (
     g_shape_bspline_q,
     shape_bspline_c,
     g_shape_bspline_c,
+    grid_basis_integral,
 )
 from src.utils.Quaternion import set_dq, set_to_rotate
 from src.utils.TypeDefinition import (
@@ -5451,17 +5452,12 @@ def fdm_regular_axis_basis_integral(lower, upper, half_length, btype):
                 cdf = 0.5 * (ti.max(r + 1.0, 0.0) ** 2 - 2.0 * ti.max(r, 0.0) ** 2 + ti.max(r - 1.0, 0.0) ** 2)
             integral += (2 * endpoint - 1) * cdf
     else:
-        # All Linear/Q2/C3 pieces (including modified boundary bases) have
-        # degree <= 3, with knots on this half-cell partition. Two-point
-        # Gauss integration on each clipped piece is therefore exact.
-        for segment in range(8):
-            lo = ti.max(lower, -2.0 + 0.5 * segment)
-            hi = ti.min(upper, -1.5 + 0.5 * segment)
-            if hi > lo:
-                middle, radius = 0.5 * (lo + hi), 0.5 * (hi - lo)
-                left, _ = fdm_regular_axis_shape_grad(middle - radius / ti.sqrt(3.0), 0.0, 1.0, half_length, btype)
-                right, _ = fdm_regular_axis_shape_grad(middle + radius / ti.sqrt(3.0), 0.0, 1.0, half_length, btype)
-                integral += radius * (left + right)
+        if ti.static(GlobalVariable.SHAPEFUNCTION == 0):
+            integral = grid_basis_integral(lower, upper, btype, shape_linear)
+        elif ti.static(GlobalVariable.SHAPEFUNCTION == 2):
+            integral = grid_basis_integral(lower, upper, btype, shape_bspline_q)
+        elif ti.static(GlobalVariable.SHAPEFUNCTION == 3):
+            integral = grid_basis_integral(lower, upper, btype, shape_bspline_c)
     return integral
 
 

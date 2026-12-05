@@ -398,6 +398,40 @@ the axis as well: `u_r = a r` gives radial and hoop stretches `1 + a`.
 The per-radian reference-volume and pressure-area factors are `R`;
 they do not multiply the interpolation basis.
 
+Grid-conforming planar internal walls use the same boundary polynomials as the grid edges.
+The shared `elements/BSplineBoundary.py` selects the wall and first interior
+control points and removes exterior support, for quadratic and cubic splines
+in 2D/3D. Near a lower quadratic wall, this is the affine coefficient extension
+$`u_{b-1}=2u_b-u_{b+1}`$: the retained basis is
+$`\Phi_b=N_b+2N_{b-1}`$, $`\Phi_{b+1}=N_{b+1}-N_{b-1}`$.
+Thus $`\Phi_b(y_b)=1`$ and every free basis vanishes on the wall. Prescribing
+the wall coefficient then prescribes its physical trace, while partition of
+unity and affine reproduction remain intact. Zero-valued basis entries with
+nonzero gradients are retained at exact endpoints.
+
+Native Normal/Lightweight, explicit/implicit, and single/double-layer paths
+consume the corrected shared basis. Adaptive grids select wall types using
+physical coordinates and the current level spacing; THB uses its coordinates
+and `Ntype`, not structured or compact node IDs. Direct MPM uses the same wall
+selection in values, gradients and IPC Hessians. `StaticTwoPhaseULMPM` calls
+the existing `MPMSolver.compute_shapefn()` for B-spline point values/gradients;
+its subsequent average step integrates that same boundary polynomial over
+the particle domain. Its cache includes the full averaged support, which can
+need four nodes per axis even when point interpolation needs only three.
+Particle domains exceeding that allocated support fail explicitly.
+
+`SolidCell`/`SolidPlaneCell` identify physical wall planes. Kinematic padding
+strips are interpreted as walls only when their excluded side contains no
+material; a one-sided flat interior plane is oriented using the particles.
+Fixed material regions remain nodal constraints, rather than being removed
+from interpolation. Physical spline walls must be axis aligned and grid
+aligned, with at least three cells between opposing walls. Oblique/cut walls
+need a weak or cut-wall constraint; a wall cutting THB truncation support needs
+a wall-conforming hierarchy. THB wall geometry must be shared by all body grids.
+These unsupported configurations fail explicitly
+instead of rounding the wall or claiming an exact trace. MAC pressure/velocity
+ghost extensions remain separate from this solid-grid basis correction.
+
 Moving-least-squares transfer uses a polynomial vector
 $`\boldsymbol{p}(\boldsymbol{x})`$, normally
 $`\boldsymbol{p}=(1,x_1,\ldots,x_d)^T`$, and the moment matrix
@@ -1268,33 +1302,58 @@ five/seven-point pressure matrix serves as a defect-correction preconditioner.
 Acceptance checks the mixture flux divergence of the corrected velocities,
 with the original tolerance, rather than only the inner MGPCG residual.
 
-The pressure mobility is
+Let $`a=K_d/[\rho_s(1-n)]`$, $`b=K_d/(\rho_fn)`$ and
+$`D=1+\Delta t(a+b)`$. The predictor freezes the two drag-inverse weights
+$`\omega_s=\Delta t a/D`$ and $`\omega_f=\Delta t b/D`$, including for
+velocity-dependent drag. First assemble each grid's pressure acceleration
+without drag:
 
 ```math
-M_p=\frac{1-n}{\rho_s}+\frac{n}{\rho_f}.
+\boldsymbol r_s=-\frac{1}{m_s}\sum_p N_{ip}V_p(1-n_p)
+\sum_j p_j\nabla N_{jp},\qquad
+\boldsymbol r_f=-G_fp/\rho_f.
 ```
 
-The pressure equation is therefore
+Here $`G_f`$ uses the MAC cut-interface distance and the nodal solid
+pressure retains physical zero atmospheric pressure in AIR cells.
+The pressure correction is
 
 ```math
-\Delta t\nabla\cdot(M_p\nabla p)
-=\nabla\cdot
-\left[
-(1-n)\boldsymbol{v}_s^*
-+n\boldsymbol{v}_f^*
-\right].
+\delta\boldsymbol v_s=\Delta t\left[
+\boldsymbol r_s+\omega_s(T_{f\to s}\boldsymbol r_f-\boldsymbol r_s)\right],
+\qquad
+\delta\boldsymbol v_f=\Delta t\left[
+\boldsymbol r_f+\omega_f(T_{s\to f}\boldsymbol r_s-\boldsymbol r_f)\right].
 ```
 
-After solving it, both phase velocities are corrected:
+The transfers $`T`$ use the same grid sampling as the predictor. Both raw
+forces remain unchanged until both phase corrections are complete. Replacing
+these expressions by a separate mobility times each phase's own gradient
+assumes that the two discrete gradients commute with those transfers. That
+assumption fails near interfaces and for nonuniform pressure. The unequal-force
+two-velocity check in
+`tests/verification/mpdem/test_double_layer_pressure_drag_transfers.py` compares
+the correction to an independent dense drag solve, including equal phase
+densities. Nonuniform solid-force and fluid-viscosity perturbations also check
+both velocity responses against finite differences of the actual 2D/3D
+predictors. Fluid normal velocity and acceleration remain zero at domain walls,
+as in the uncoupled pressure correctors.
+
+For a common resolved gradient the mobilities reduce to
 
 ```math
-\boldsymbol{v}_s^{n+1}
-=\boldsymbol{v}_s^*-\frac{\Delta t}{\rho_s}\nabla p,
+\mu_s=\frac{1-\omega_s}{\rho_s}+\frac{\omega_s}{\rho_f},
+\qquad
+\mu_f=\frac{1-\omega_f}{\rho_f}+\frac{\omega_f}{\rho_s},
+\qquad M_p=(1-n)\mu_s+n\mu_f.
 ```
 
+This mobility supplies the five/seven-point preconditioner. The actual
+pressure equation enforces continuity using the full transferred corrections,
+
 ```math
-\boldsymbol{v}_f^{n+1}
-=\boldsymbol{v}_f^*-\frac{\Delta t}{\rho_f}\nabla p.
+D_h\left[(1-n)(\boldsymbol v_s^*+\delta\boldsymbol v_s)
++n(\boldsymbol v_f^*+\delta\boldsymbol v_f)\right]=0.
 ```
 
 At a fluid-air face, let $`\varphi_F<0`$ and $`\varphi_A>0`$ be the signed-distance
@@ -1345,6 +1404,34 @@ constitutive porosity and stresses are unchanged by this support extension.
 This prevents a full, wall-backed saturated cell from acquiring an artificial
 zero-pressure AIR boundary because its interpolation stencil is truncated.
 Empty gaps are not filled without reflected liquid support.
+
+The `DoublePointConsolidation.py --quasi-static` example provides a separate
+one-dimensional, small-strain comparison with both phase accelerations omitted.
+It uses the generated solid/fluid particles and solid shape-function quadrature,
+with a fixed reference geometry. Particle quadrature assembles the elastic
+stiffness $`K`$ and displacement-pressure coupling $`C`$; Darcy flow supplies the
+cell-pressure operator $`H`$. Each backward-Euler step solves
+
+```math
+K u^{n+1}-C p^{n+1}=f,\qquad
+C^T(u^{n+1}-u^n)+\Delta t H p^{n+1}=0.
+```
+
+The example explicitly selects CPU Taichi assembly and a SciPy LU solve, checks
+force and volume-balance residuals, and recovers fluid velocity from Darcy flow.
+The example uses the shared physical-wall B-spline correction and fixes the
+base coefficient. It does not maintain a separate displacement ghost rule.
+The two-cell checks verify constant-pressure equilibrium, physical base
+displacement and global drained-volume balance.
+It preserves material densities and the existing dynamic example's default.
+This case-specific comparison is not a quasi-static mode of the general
+double-layer velocity-projection engine.
+Its `DoublePointConsolidation` output directory contains `quasistatic_data.npz`
+(all saved fluid-particle pressures and positions), `quasistatic_settings.json`,
+`quasistatic_profiles.csv` (height-bin means at the nine selected dimensionless
+times), `quasistatic_profile_metrics.csv`, and `quasistatic_comparison.png/pdf`.
+Redraw these outputs without rerunning the solve from the repository root:
+`python -m examples.mmpm.Consolidation.DoublePointConsolidation.quasistatic_consolidation`.
 
 ### 12. Incompressible MAC projection
 

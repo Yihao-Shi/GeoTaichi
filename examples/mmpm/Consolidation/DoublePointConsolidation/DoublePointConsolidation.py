@@ -80,6 +80,11 @@ def parse_args():
     parser.add_argument("--top-load-scale", type=float, default=None, help="Defaults to --top-load-layers.")
     parser.add_argument("--profile-bins", type=int, default=None, help="Defaults to column-height / cell-size.")
     parser.add_argument("--postprocess", action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument(
+        "--quasi-static",
+        action="store_true",
+        help="Run the CPU/SciPy 1D small-strain, inertia-free mixed MPM comparison.",
+    )
     return parser.parse_args()
 
 
@@ -301,6 +306,16 @@ def build_and_run(arguments=None):
     if arguments is not None:
         configure(arguments)
     mpm = create_mpm()
+    if arguments is not None and getattr(arguments, "quasi_static", False):
+        from examples.mmpm.Consolidation.DoublePointConsolidation.quasistatic_consolidation import (
+            plot_quasistatic_comparison,
+            run_quasistatic,
+        )
+
+        run_quasistatic(mpm, sys.modules[__name__])
+        if RUN_POSTPROCESS:
+            plot_quasistatic_comparison(SAVE_PATH)
+        return
     mpm.run()
     if RUN_POSTPROCESS:
         postprocess_consolidation(

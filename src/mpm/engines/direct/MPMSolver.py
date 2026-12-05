@@ -11,6 +11,7 @@ import src.mpm.config as config
 from src.utils.ScalarFunction import vectorize_id
 from src.mpm.generator.Body import Body
 from src.mpm.boundaries.BoundaryCondition import DirichletBoundary, NeumannBoundary
+from src.mpm.elements.BSplineBoundary import BSplineBoundary, validate_bspline_planes
 from src.utils.ShapeFunctions import (
     shape_linear,
     g_shape_linear,
@@ -228,6 +229,7 @@ class MPMSolver:
             self.neumann.finalize()
         else:
             self.neumann = NeumannBoundary()
+        self._prepare_bspline_boundaries(config.DIM)
 
         # body data
         self.body = self.body_dtype.field(shape=self.n_body)
@@ -246,15 +248,14 @@ class MPMSolver:
         self.grid = self.grid_dtype.field(shape=int(self.total_background_grid_num))
 
         # shape function data
+        self.max_support = self._shape_support_capacity()
         self.offset = ti.field(int, shape=self.n_particles)  # number of nodes for each particle
-        self.LnID = ti.field(
-            int, shape=(self.n_particles, self.shape_func.max_node_per_particle)
-        )  # linear index of nodes for each particle
+        self.LnID = ti.field(int, shape=(self.n_particles, self.max_support))  # linear index of nodes for each particle
         self.shape = ti.field(
-            ti.f64, shape=(self.n_particles, self.shape_func.max_node_per_particle)
+            ti.f64, shape=(self.n_particles, self.max_support)
         )  # shape function value for each particle-node pair
         self.dshape = ti.Vector.field(
-            config.DIM, ti.f64, shape=(self.n_particles, self.shape_func.max_node_per_particle)
+            config.DIM, ti.f64, shape=(self.n_particles, self.max_support)
         )  # shape function gradient for each particle-node pair
         self.invalid_stencil_particle = ti.field(ti.i32, shape=())
         self.init()
@@ -317,6 +318,53 @@ class MPMSolver:
 
         self.p_temp = ti.Vector.field(config.DIM, ti.f64, shape=self.total_surface_num)
         self.pv_temp = ti.Vector.field(config.DIM, ti.f64, shape=self.total_surface_num)
+
+    def _shape_support_capacity(self):
+        return self.shape_func.max_node_per_particle
+
+    def _prepare_bspline_boundaries(self, components):
+        if self.shape_function_name != "bspline":
+            return
+        planes = []
+        groups = self.dirichlet.np_dofID
+        dofs = (
+            np.concatenate([np.asarray(group, dtype=np.int64).reshape(-1) for group in groups])
+            if groups
+            else np.array([], dtype=np.int64)
+        )
+        for body_id, body in enumerate(self.bodies.bodies.values()):
+            counts, step = np.asarray(body["grid_num"]), body["grid_size"]
+            lower = np.asarray(body["xmin"], dtype=np.float64)
+            upper = lower + (counts - 1) * step
+            mask = np.zeros((int(np.prod(counts)), components), dtype=bool)
+            local = dofs - components * body["goffset"]
+            local = local[(local >= 0) & (local < mask.size)]
+            mask.reshape(-1)[local] = True
+            for axis in range(config.DIM):
+                fixed = mask[:, axis].reshape(tuple(counts), order="F")
+                complete = np.all(fixed, axis=tuple(d for d in range(config.DIM) if d != axis))
+                for sign in (-1, 1):
+                    ordered = complete if sign < 0 else complete[::-1]
+                    free = np.flatnonzero(~ordered)
+                    length = int(free[0]) if free.size else len(ordered)
+                    if 0 < length < len(ordered):
+                        row = length - 1 if sign < 0 else len(ordered) - length
+                        point, normal = lower.copy(), np.zeros(config.DIM)
+                        point[axis] += row * step
+                        normal[axis] = sign
+                        if "points" in body and np.any(
+                            (np.asarray(body["points"])[:, axis] - point[axis]) * sign > 1e-9 * step
+                        ):
+                            continue
+                        planes.append((lower, upper, point, normal, body_id, body_id + 1))
+            validate_bspline_planes(
+                [plane for plane in planes if plane[4] == body_id],
+                np.full(config.DIM, step),
+                upper - lower,
+                lower,
+                precision=ti.f64,
+            )
+        self.bspline_boundary = BSplineBoundary(config.DIM, planes, ti.f64)
 
     def add_body_info(self):
         goffset = 0
@@ -564,6 +612,21 @@ class MPMSolver:
         return boundary
 
     @ti.func
+    def bspline_boundary_types(self, body_id, grid_coord):
+        body = self.body[body_id]
+        boundary = ti.Vector.zero(ti.i32, config.DIM)
+        for axis in ti.static(range(config.DIM)):
+            boundary[axis] = self._bspline_boundary_type(grid_coord[axis], body.grid_num[axis])
+        if ti.static(hasattr(self, "bspline_boundary")):
+            boundary = self.bspline_boundary.types(
+                body.xmin + grid_coord * body.grid_size,
+                ti.Vector([1.0 / body.grid_size] * config.DIM),
+                boundary,
+                body_id,
+            )
+        return boundary
+
+    @ti.func
     def shape_hessian(self, particle_id, local_id):
         """Return d(grad N)/dx without storing an O(particle*stencil) tape."""
         body_id = self.particle[particle_id].bodyID
@@ -578,6 +641,9 @@ class MPMSolver:
         inv_dx = 1.0 / dx
         xmin = self.body[body_id].xmin
         position = self.particle[particle_id].x
+        boundary_types = ti.Vector.zero(ti.i32, config.DIM)
+        if ti.static(self.shape_function_name == "bspline"):
+            boundary_types = self.bspline_boundary_types(body_id, grid_coord)
         shape = ti.Vector.zero(ti.f64, config.DIM)
         gradient = ti.Vector.zero(ti.f64, config.DIM)
         curvature = ti.Vector.zero(ti.f64, config.DIM)
@@ -585,7 +651,7 @@ class MPMSolver:
             grid_position = xmin[axis] + grid_coord[axis] * dx
             boundary = 0
             if ti.static(self.shape_function_name == "bspline"):
-                boundary = self._bspline_boundary_type(grid_coord[axis], grid_num[axis])
+                boundary = boundary_types[axis]
             shape[axis] = self.shape_func.shapefn(position[axis], grid_position, inv_dx, boundary)
             gradient[axis] = self.shape_func.dshapefn(position[axis], grid_position, inv_dx, boundary)
             curvature[axis] = self.shape_func.hshapefn(position[axis], grid_position, inv_dx, boundary)
@@ -624,14 +690,21 @@ class MPMSolver:
                 ti.i32,
             )
             valid_stencil = 1
+            support_width = ti.static(
+                getattr(self, "bspline_support_width", self.shape_func.max_node_per_particle_one_axis)
+            )
             if ti.static(self.shape_function_name == "bspline"):
+                if ti.static(hasattr(self, "bspline_support_width")):
+                    base = ti.cast(ti.floor((pos - xmin - self.lp[i]) * inv_dx - 0.5), ti.i32)
+                    if (2.0 * self.lp[i] * inv_dx > support_width - 3).any():
+                        valid_stencil = 0
                 for d in ti.static(range(config.DIM)):
                     if pos[d] < xmin[d] or pos[d] > xmin[d] + (grid_num[d] - 1) * dx:
                         valid_stencil = 0
-                    base[d] = ti.min(ti.max(base[d], 0), grid_num[d] - 3)
+                    base[d] = ti.min(ti.max(base[d], 0), grid_num[d] - support_width)
 
-            for count in range(self.shape_func.max_node_per_particle):
-                offset = self.stencil_offset_from_flat(count, self.shape_func.max_node_per_particle_one_axis)
+            for count in range(support_width**config.DIM):
+                offset = self.stencil_offset_from_flat(count, support_width)
                 grid_id = base + offset
                 for d in ti.static(range(config.DIM)):
                     if grid_id[d] < 0 or grid_id[d] >= grid_num[d]:
@@ -640,11 +713,14 @@ class MPMSolver:
                 if valid_stencil != 0:
                     shapefn = ti.Vector.zero(ti.f64, config.DIM)
                     shapefn_grad = ti.Vector.zero(ti.f64, config.DIM)
+                    boundary_types = ti.Vector.zero(ti.i32, config.DIM)
+                    if ti.static(self.shape_function_name == "bspline"):
+                        boundary_types = self.bspline_boundary_types(bid, grid_id)
                     for d in ti.static(range(config.DIM)):
                         xg = xmin[d] + grid_id[d] * dx
                         boundary = 0
                         if ti.static(self.shape_function_name == "bspline"):
-                            boundary = self._bspline_boundary_type(grid_id[d], grid_num[d])
+                            boundary = boundary_types[d]
                         shape_fn = self.shape_func.shapefn(pos[d], xg, inv_dx, boundary)
                         shape_fn_grad = self.shape_func.dshapefn(pos[d], xg, inv_dx, boundary)
                         shapefn[d] = shape_fn
@@ -673,7 +749,7 @@ class MPMSolver:
                         self.shape[i, count] = N
                         self.dshape[i, count] = dN
             if valid_stencil != 0:
-                self.offset[i] = self.shape_func.max_node_per_particle
+                self.offset[i] = support_width**config.DIM
             else:
                 ti.atomic_max(self.invalid_stencil_particle[None], i + 1)
 
@@ -684,7 +760,7 @@ class MPMSolver:
             position = self.particle.x.to_numpy()[invalid].tolist()
             raise SimulationStateError(
                 f"Direct MPM particle {invalid} at {position} has an interpolation stencil "
-                "outside its background grid"
+                "outside its background grid or exceeding its allocated interpolation support"
             )
 
     def calculate_von_mises(self):

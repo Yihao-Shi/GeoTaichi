@@ -3,6 +3,7 @@ import taichi as ti
 from src.mpm.Simulation import Simulation
 from src.utils.TypeDefinition import u1
 from src.utils.linalg import round32
+from src.mpm.elements.BSplineBoundary import BSplineBoundary
 
 
 class ElementBase(object):
@@ -18,6 +19,7 @@ class ElementBase(object):
 
         self.boundary_type = None
         self.boundary_flag = None
+        self.bspline_boundary = None
         self.node_connectivity = None
         self.ti_nodal_coords = None
         self.element_type = element_type
@@ -31,6 +33,7 @@ class ElementBase(object):
 
     def calculate_basis_function(self, sims: Simulation, grid_level):
         if sims.shape_function == "QuadBSpline" or sims.shape_function == "CubicBSpline":
+            self.bspline_boundary = BSplineBoundary(sims.dimension)
             if sims.dimension == 2:
                 self.boundary_type = ti.Vector.field(2, ti.u8, shape=(self.gridSum, grid_level))
             elif sims.dimension == 3:

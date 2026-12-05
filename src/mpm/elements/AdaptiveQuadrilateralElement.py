@@ -488,6 +488,7 @@ class AdaptiveQuadrilateralElement(QuadrilateralElement4Nodes):
                 shape_function_z,
                 grad_shape_function_r,
                 grad_shape_function_z,
+                self.bspline_boundary,
             )
             return
         if self.bridging_domain:
@@ -522,6 +523,7 @@ class AdaptiveQuadrilateralElement(QuadrilateralElement4Nodes):
                 shape_function_z,
                 grad_shape_function_r,
                 grad_shape_function_z,
+                self.bspline_boundary,
             )
             return
         if self.strong_hanging_constraint:
@@ -597,6 +599,7 @@ class AdaptiveQuadrilateralElement(QuadrilateralElement4Nodes):
             shape_function_z,
             grad_shape_function_r,
             grad_shape_function_z,
+            self.bspline_boundary,
         )
         if self.strong_hanging_constraint and int(self.hanging_shape_overflow[None]) != 0:
             raise CapacityError(

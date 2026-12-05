@@ -78,6 +78,8 @@ def test_uniform_drag_is_conservative_and_rotation_invariant(taichi_runtime, dim
             None,
             None,
             solid_mass,
+            None,
+            None,
         )
         center = size // 2
         node_id = sum(center * (size + 1) ** d for d in range(dimension))

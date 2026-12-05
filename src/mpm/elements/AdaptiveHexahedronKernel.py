@@ -201,6 +201,7 @@ def adaptive_global_update(
     dshape_fn: ti.template(),
     shape_function: ti.template(),
     grad_shape_function: ti.template(),
+    bspline_boundary: ti.template(),
 ):
     for np in range(particle_num):
         position = particle[np].x
@@ -248,23 +249,33 @@ def adaptive_global_update(
                                 adaptive_bspline_boundary_type(level_node[1], level_gnum[1]),
                                 adaptive_bspline_boundary_type(level_node[2], level_gnum[2]),
                             )
+                            if ti.static(bspline_boundary != None):
+                                shape_parameter = bspline_boundary.types(
+                                    node_coords, ielement_size, shape_parameter, int(particle[np].bodyID)
+                                )
                         shapen0 = shape_function(position[0], node_coords[0], ielement_size[0], shape_parameter[0])
                         shapen1 = shape_function(position[1], node_coords[1], ielement_size[1], shape_parameter[1])
                         shapen2 = shape_function(position[2], node_coords[2], ielement_size[2], shape_parameter[2])
                         shapeval = shapen0 * shapen1 * shapen2
-                        if shapeval > THRESHOLD:
+                        dshapen0 = grad_shape_function(
+                            position[0], node_coords[0], ielement_size[0], shape_parameter[0]
+                        )
+                        dshapen1 = grad_shape_function(
+                            position[1], node_coords[1], ielement_size[1], shape_parameter[1]
+                        )
+                        dshapen2 = grad_shape_function(
+                            position[2], node_coords[2], ielement_size[2], shape_parameter[2]
+                        )
+                        if (
+                            shapeval > THRESHOLD
+                            or vec3f(
+                                dshapen0 * shapen1 * shapen2, shapen0 * dshapen1 * shapen2, shapen0 * shapen1 * dshapen2
+                            ).norm_sqr()
+                            > THRESHOLD * THRESHOLD
+                        ):
                             logical_id = linearize(fine_node, fine_gnum)
                             compact_id = logical_to_compact[logical_id]
                             if compact_id >= 0:
-                                dshapen0 = grad_shape_function(
-                                    position[0], node_coords[0], ielement_size[0], shape_parameter[0]
-                                )
-                                dshapen1 = grad_shape_function(
-                                    position[1], node_coords[1], ielement_size[1], shape_parameter[1]
-                                )
-                                dshapen2 = grad_shape_function(
-                                    position[2], node_coords[2], ielement_size[2], shape_parameter[2]
-                                )
                                 active_id = append_projected_hanging_node(
                                     active_id,
                                     row_start,
@@ -308,6 +319,8 @@ def append_bridging_support(
     dshape_fn: ti.template(),
     shape_function: ti.template(),
     grad_shape_function: ti.template(),
+    bspline_boundary: ti.template() = None,
+    body_id=0,
 ):
     support_shift = psize
     if shape_mode == 1:
@@ -330,6 +343,10 @@ def append_bridging_support(
                             adaptive_bspline_boundary_type(level_node[1], level_gnum[1]),
                             adaptive_bspline_boundary_type(level_node[2], level_gnum[2]),
                         )
+                        if ti.static(bspline_boundary != None):
+                            shape_parameter = bspline_boundary.types(
+                                node_coords, ielement_size, shape_parameter, body_id
+                            )
                     shapen0 = shape_function(
                         position[0],
                         node_coords[0],
@@ -349,29 +366,35 @@ def append_bridging_support(
                         shape_parameter[2],
                     )
                     shapeval = shapen0 * shapen1 * shapen2
-                    if shapeval > THRESHOLD:
+                    dshapen0 = grad_shape_function(
+                        position[0],
+                        node_coords[0],
+                        ielement_size[0],
+                        shape_parameter[0],
+                    )
+                    dshapen1 = grad_shape_function(
+                        position[1],
+                        node_coords[1],
+                        ielement_size[1],
+                        shape_parameter[1],
+                    )
+                    dshapen2 = grad_shape_function(
+                        position[2],
+                        node_coords[2],
+                        ielement_size[2],
+                        shape_parameter[2],
+                    )
+                    if (
+                        shapeval > THRESHOLD
+                        or vec3f(
+                            dshapen0 * shapen1 * shapen2, shapen0 * dshapen1 * shapen2, shapen0 * shapen1 * dshapen2
+                        ).norm_sqr()
+                        > THRESHOLD * THRESHOLD
+                    ):
                         logical_id = linearize(fine_node, fine_gnum)
                         compact_id = level_to_compact[logical_id]
                         assert compact_id >= 0, "AdaptiveGrid bridging node map is incomplete"
                         if compact_id >= 0:
-                            dshapen0 = grad_shape_function(
-                                position[0],
-                                node_coords[0],
-                                ielement_size[0],
-                                shape_parameter[0],
-                            )
-                            dshapen1 = grad_shape_function(
-                                position[1],
-                                node_coords[1],
-                                ielement_size[1],
-                                shape_parameter[1],
-                            )
-                            dshapen2 = grad_shape_function(
-                                position[2],
-                                node_coords[2],
-                                ielement_size[2],
-                                shape_parameter[2],
-                            )
                             active_id = append_adaptive_support_node(
                                 active_id,
                                 row_end,
@@ -420,6 +443,7 @@ def adaptive_bridging_global_update(
     dshape_fn: ti.template(),
     shape_function: ti.template(),
     grad_shape_function: ti.template(),
+    bspline_boundary: ti.template(),
 ):
     for np in range(particle_num):
         position = particle[np].x
@@ -465,6 +489,8 @@ def adaptive_bridging_global_update(
                 dshape_fn,
                 shape_function,
                 grad_shape_function,
+                bspline_boundary,
+                int(particle[np].bodyID),
             )
         coarse_size = active_id - np * total_nodes
         bridge_coarse_size[np] = ti.cast(coarse_size, ti.u8)
@@ -489,6 +515,8 @@ def adaptive_bridging_global_update(
                 dshape_fn,
                 shape_function,
                 grad_shape_function,
+                bspline_boundary,
+                int(particle[np].bodyID),
             )
         assert active_id - np * total_nodes <= 2 * level_nodes
         node_size[np] = ti.cast(active_id - np * total_nodes, ti.u8)

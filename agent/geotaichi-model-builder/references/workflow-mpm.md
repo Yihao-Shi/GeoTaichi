@@ -98,6 +98,15 @@ particles outside still fail. Values, gradients and IPC shape Hessians must
 use the same boundary type. In axisymmetry, check an affine radial field
 against both radial and hoop stretches and retain the per-radian measures.
 
+Internal physical B-spline walls use the shared wall boundary polynomials in
+all consuming MPM paths. Use axis-aligned, grid-aligned physical planes and at
+least three cells between opposing walls; oblique/cut walls require a weak or
+cut-wall constraint, and THB truncation support must conform to the wall.
+Do not treat a volume of fixed material as empty wall padding. Static two-phase
+Direct MPM reuses the standard point-basis calculation and adds only the
+particle-domain mean required by pressure stabilization; include that mean's
+larger support in storage and matrix capacity.
+
 ## 5. Resolution and capacity
 
 Interpret `nParticlesPerCell` per coordinate axis. A value `q` creates up to

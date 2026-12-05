@@ -266,7 +266,11 @@ def g_shape_bernstein_q(xp, xg, idx, btype):
 #           Quadratic B-spline shape function               #
 # ========================================================= #
 @ti.func
-def _quadratic_boundary_coordinate(d, btype):
+def _bspline_boundary_coordinate(xp, xg, idx, btype):
+    d = (xp - xg) * idx
+    tolerance = 1.0e-12
+    if xp == ti.cast(xp, ti.f32) and xg == ti.cast(xg, ti.f32):
+        tolerance = 9.5367431640625e-7 * ti.max(1.0, ti.max(ti.abs(xp), ti.abs(xg)) * idx)
     edge = 0.0
     if btype == 2:
         edge = -1.0
@@ -274,7 +278,7 @@ def _quadratic_boundary_coordinate(d, btype):
         edge = 1.0
     # Fused arithmetic can place an exact domain endpoint just outside its
     # one-sided support. Keep both its value and derivative on the endpoint.
-    if btype != 0 and ti.abs(d - edge) < 1.0e-12:
+    if btype != 0 and ti.abs(d - edge) < tolerance:
         d = edge
     return d
 
@@ -282,7 +286,7 @@ def _quadratic_boundary_coordinate(d, btype):
 @ti.func
 def shape_bspline_q(xp, xg, idx, btype):
     nx = 0.0
-    d = _quadratic_boundary_coordinate((xp - xg) * idx, btype)
+    d = _bspline_boundary_coordinate(xp, xg, idx, btype)
     if btype == 0:
         if d >= 0.5 and d < 1.5:
             nx = (0.5 * d - 1.5) * d + 1.125
@@ -320,7 +324,7 @@ def shape_bspline_q(xp, xg, idx, btype):
 @ti.func
 def g_shape_bspline_q(xp, xg, idx, btype):
     dnx = 0.0
-    d = _quadratic_boundary_coordinate((xp - xg) * idx, btype)
+    d = _bspline_boundary_coordinate(xp, xg, idx, btype)
     if btype == 0:
         if d >= 0.5 and d < 1.5:
             dnx = d - 1.5
@@ -358,7 +362,7 @@ def g_shape_bspline_q(xp, xg, idx, btype):
 @ti.func
 def h_shape_bspline_q(xp, xg, idx, btype):
     d2nx = 0.0
-    d = (xp - xg) * idx
+    d = _bspline_boundary_coordinate(xp, xg, idx, btype)
     if btype == 0:
         if 0.5 <= d < 1.5:
             d2nx = 1.0
@@ -391,8 +395,12 @@ def h_shape_bspline_q(xp, xg, idx, btype):
 @ti.func
 def shape_bspline_c(xp, xg, idx, btype):
     nx = 0.0
-    d = (xp - xg) * idx
-    if d >= 1 and d < 2:
+    d = _bspline_boundary_coordinate(xp, xg, idx, btype)
+    if btype == 255:
+        d = 3.0
+    if btype == 4 and d == 0.0:
+        nx = 1.0
+    elif d >= 1 and d < 2:
         if btype != 3:
             nx = ((-1.0 / 6.0 * d + 1) * d - 2) * d + 4.0 / 3.0
     elif d >= 0 and d < 1:
@@ -411,14 +419,22 @@ def shape_bspline_c(xp, xg, idx, btype):
             nx = (-0.5 * d - 1) * d * d + 2.0 / 3.0
     elif d >= -2 and d < -1:
         nx = ((1.0 / 6.0 * d + 1) * d + 2) * d + 4.0 / 3.0
+    if (btype == 1 and d < 0.0) or (btype == 2 and d < -1.0) or (btype == 4 and d > 0.0):
+        nx = 0.0
     return nx
 
 
 @ti.func
 def g_shape_bspline_c(xp, xg, idx, btype):
     dnx = 0.0
-    d = (xp - xg) * idx
-    if d >= 1 and d < 2:
+    d = _bspline_boundary_coordinate(xp, xg, idx, btype)
+    if btype == 255:
+        d = 3.0
+    if btype == 4 and d == 0.0:
+        dnx = 1.0
+    elif btype == 3 and d == 1.0:
+        dnx = -1.0
+    elif d >= 1 and d < 2:
         if btype != 3:
             dnx = (-0.5 * d + 2) * d - 2.0
     elif d >= 0 and d < 1:
@@ -437,6 +453,8 @@ def g_shape_bspline_c(xp, xg, idx, btype):
             dnx = (-3.0 / 2.0 * d - 2.0) * d
     elif d >= -2 and d < -1:
         dnx = (0.5 * d + 2.0) * d + 2.0
+    if (btype == 1 and d < 0.0) or (btype == 2 and d < -1.0) or (btype == 4 and d > 0.0):
+        dnx = 0.0
     return dnx * idx
 
 
@@ -445,7 +463,14 @@ def shape_bspline_c_thb(xp, xg, dx, nlevel, ntype):
     nx = 0.0
     r = xp - xg
     subdx = dx / (2.0**nlevel)
-    r /= subdx
+    boundary = 0
+    if ntype == 1 or ntype == 2:
+        boundary = ntype
+    elif ntype == 8:
+        boundary = 3
+    elif ntype == 9:
+        boundary = 4
+    r = _bspline_boundary_coordinate(xp, xg, 1.0 / subdx, boundary)
     if ntype == 3:
         if -2.00 <= r < -1.00:
             nx = r**3 / 6.0 + r**2 + 2.0 * r + 4.0 / 3.0
@@ -520,6 +545,8 @@ def shape_bspline_c_thb(xp, xg, dx, nlevel, ntype):
             nx = -11.0 / 6.0 * r**3 - 7.0 / 4.0 * r**2 + 1.0 / 8.0 * r + 17.0 / 48.0
         elif -1.00 <= r < -0.50:
             nx = 2.0 / 3.0 * r**3 + 2.0 * r**2 + 2.0 * r + 2.0 / 3.0
+    if (ntype == 1 and r < 0.0) or (ntype == 9 and r > 0.0):
+        nx = 0.0
     return nx
 
 
@@ -528,7 +555,14 @@ def g_shape_bspline_c_thb(xp, xg, dx, nlevel, ntype):
     dnx = 0.0
     r = xp - xg
     subdx = dx / (2.0**nlevel)
-    r /= subdx
+    boundary = 0
+    if ntype == 1 or ntype == 2:
+        boundary = ntype
+    elif ntype == 8:
+        boundary = 3
+    elif ntype == 9:
+        boundary = 4
+    r = _bspline_boundary_coordinate(xp, xg, 1.0 / subdx, boundary)
     if ntype == 3:
         if -2.00 <= r < -1.00:
             dnx = r**2 / 2.0 + 2.0 * r + 2.0
@@ -603,7 +637,28 @@ def g_shape_bspline_c_thb(xp, xg, dx, nlevel, ntype):
             dnx = -11.0 / 2.0 * r**2 - 3.5 * r + 1.0 / 8.0
         elif -1.00 <= r < -0.50:
             dnx = 2.0 * r**2 + 4.0 * r + 2.0
+    if ntype == 9 and r == 0.0:
+        dnx = 1.0
+    elif ntype == 8 and r == 1.0:
+        dnx = -1.0
+    if (ntype == 1 and r < 0.0) or (ntype == 9 and r > 0.0):
+        dnx = 0.0
     return dnx / subdx
+
+
+@ti.func
+def grid_basis_integral(lower, upper, boundary, shape_function: ti.template()):
+    """Exact Linear/Q2/C3 integral on their shared half-cell knot partition."""
+    integral = 0.0
+    for segment in range(8):
+        lo = ti.max(lower, -2.0 + 0.5 * segment)
+        hi = ti.min(upper, -1.5 + 0.5 * segment)
+        if hi > lo:
+            middle, radius = 0.5 * (lo + hi), 0.5 * (hi - lo)
+            left = shape_function(middle - radius / ti.sqrt(3.0), 0.0, 1.0, boundary)
+            right = shape_function(middle + radius / ti.sqrt(3.0), 0.0, 1.0, boundary)
+            integral += radius * (left + right)
+    return integral
 
 
 # ========================================================= #

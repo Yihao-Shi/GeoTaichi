@@ -510,6 +510,7 @@ class AdaptiveHexahedronElement(HexahedronElement8Nodes):
                 self.dshape_fn,
                 self.shape_function,
                 self.grad_shape_function,
+                self.bspline_boundary,
             )
             return
         if self.strong_hanging_constraint:
@@ -544,6 +545,7 @@ class AdaptiveHexahedronElement(HexahedronElement8Nodes):
             self.dshape_fn,
             self.shape_function,
             self.grad_shape_function,
+            self.bspline_boundary,
         )
         if self.strong_hanging_constraint and int(self.hanging_shape_overflow[None]) != 0:
             raise CapacityError(

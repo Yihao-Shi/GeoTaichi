@@ -80,6 +80,8 @@ def test_viscous_predictor_uses_unmodified_neighbor_velocities(taichi_runtime, d
         None,
         None,
         tuple(field(shape) for shape in shapes),
+        None,
+        None,
     )
     for axis in range(dimension):
         np.testing.assert_allclose(velocity[axis].to_numpy(), expected[axis][0], rtol=1e-10, atol=1e-10)

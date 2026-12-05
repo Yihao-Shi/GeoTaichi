@@ -17,8 +17,10 @@ def run_case(save_path, affine=False):
     init(dim=2, arch="cpu", cpu_max_num_threads=2, offline_cache=False, log=False)
 
     mpm = MPM(log=False)
+    # The distinct first/last spline boundary stencils need four nodes per axis.
+    extent = 0.3 if affine else 0.2
     mpm.set_configuration(
-        domain=[0.2, 0.2],
+        domain=[extent, extent],
         background_damping=0.0,
         gravity=[0.0, -9.8],
         alphaPIC=1.0,
@@ -145,19 +147,19 @@ def run_case(save_path, affine=False):
                 "BoundaryType": "VelocityConstraint",
                 "Velocity": [None, 0.0],
                 "StartPoint": [0.0, 0.0],
-                "EndPoint": [0.2, 0.0],
+                "EndPoint": [extent, 0.0],
             },
             {
                 "BoundaryType": "VelocityConstraint",
                 "Velocity": [0.0, None],
                 "StartPoint": [0.0, 0.0],
-                "EndPoint": [0.0, 0.2],
+                "EndPoint": [0.0, extent],
             },
             {
                 "BoundaryType": "VelocityConstraint",
                 "Velocity": [0.0, None],
-                "StartPoint": [0.2, 0.0],
-                "EndPoint": [0.2, 0.2],
+                "StartPoint": [extent, 0.0],
+                "EndPoint": [extent, extent],
             },
         ]
     )
