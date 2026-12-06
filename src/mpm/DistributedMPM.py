@@ -6,54 +6,56 @@ import taichi as ti
 from src.utils.errors import ConfigurationError
 
 
-@ti.kernel
-def exchange_grid(
-    node: ti.template(),
-    values: ti.types.ndarray(ndim=2),
-    dimension: ti.template(),
-    force: ti.template(),
-    pack: ti.template(),
-):
-    for n, b in node:
-        row = n * node.shape[1] + b
-        if ti.static(force):
-            for d in ti.static(range(dimension)):
-                if ti.static(pack):
-                    values[row, d] = node[n, b].force[d]
-                else:
-                    node[n, b].force[d] = values[row, d]
-        else:
-            if ti.static(pack):
-                values[row, 0] = node[n, b].m
-            else:
-                node[n, b].m = values[row, 0]
-            for d in ti.static(range(dimension)):
-                if ti.static(pack):
-                    values[row, d + 1] = node[n, b].momentum[d]
-                else:
-                    node[n, b].momentum[d] = values[row, d + 1]
-
-
-@ti.kernel
-def exchange_field(field: ti.template(), values: ti.types.ndarray(ndim=2), width: ti.template(), pack: ti.template()):
-    for index in ti.grouped(field):
-        row = 0
-        for axis in ti.static(range(len(field.shape))):
-            row = row * field.shape[axis] + index[axis]
-        if ti.static(width == 0):
-            if ti.static(pack):
-                values[row, 0] = field[index]
-            else:
-                field[index] = values[row, 0]
-        else:
-            for d in ti.static(range(width)):
-                if ti.static(pack):
-                    values[row, d] = field[index][d]
-                else:
-                    field[index][d] = values[row, d]
-
-
+@ti.data_oriented
 class DistributedMPM:
+    @ti.kernel
+    def exchange_grid(
+        self,
+        node: ti.template(),
+        values: ti.types.ndarray(ndim=2),
+        dimension: ti.template(),
+        force: ti.template(),
+        pack: ti.template(),
+    ):
+        for n, b in node:
+            row = n * node.shape[1] + b
+            if ti.static(force):
+                for d in ti.static(range(dimension)):
+                    if ti.static(pack):
+                        values[row, d] = node[n, b].force[d]
+                    else:
+                        node[n, b].force[d] = values[row, d]
+            else:
+                if ti.static(pack):
+                    values[row, 0] = node[n, b].m
+                else:
+                    node[n, b].m = values[row, 0]
+                for d in ti.static(range(dimension)):
+                    if ti.static(pack):
+                        values[row, d + 1] = node[n, b].momentum[d]
+                    else:
+                        node[n, b].momentum[d] = values[row, d + 1]
+
+    @ti.kernel
+    def exchange_field(
+        self, field: ti.template(), values: ti.types.ndarray(ndim=2), width: ti.template(), pack: ti.template()
+    ):
+        for index in ti.grouped(field):
+            row = 0
+            for axis in ti.static(range(len(field.shape))):
+                row = row * field.shape[axis] + index[axis]
+            if ti.static(width == 0):
+                if ti.static(pack):
+                    values[row, 0] = field[index]
+                else:
+                    field[index] = values[row, 0]
+            else:
+                for d in ti.static(range(width)):
+                    if ti.static(pack):
+                        values[row, d] = field[index][d]
+                    else:
+                        field[index][d] = values[row, d]
+
     def __init__(self, model, clock=None, coupled_settings=()):
         sims, scene = model.sims, model.scene
         if not (
@@ -243,9 +245,9 @@ class DistributedMPM:
 
     def reduce_grid(self, force):
         values = self.force if force else self.mass_momentum
-        exchange_grid(self.node, values, self.dimension, force, True)
+        self.exchange_grid(self.node, values, self.dimension, force, True)
         self._sum(values)
-        exchange_grid(self.node, values, self.dimension, force, False)
+        self.exchange_grid(self.node, values, self.dimension, force, False)
 
     def sum_field(self, field):
         width = getattr(field, "n", 0)
@@ -254,9 +256,9 @@ class DistributedMPM:
         if key not in self.buffers:
             self.buffers[key] = self._buffer(shape, field.dtype)
         values = self.buffers[key]
-        exchange_field(field, values, width, True)
+        self.exchange_field(field, values, width, True)
         self._sum(values)
-        exchange_field(field, values, width, False)
+        self.exchange_field(field, values, width, False)
 
     def minimum_timestep(self, value):
         return self._reduce_scalar(value, self.dist.ReduceOp.MIN)

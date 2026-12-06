@@ -4,6 +4,31 @@
 `CODING_GUIDELINES.md` 第 5 节；每次迁移说明实际归属问题，再更新本记录。
 不要把“检查全部代码”理解为机械拆分、统一改名或搬迁全部文件。
 
+## 2026-12-06 分布式交换 kernel 归属修正
+
+全量结构检查发现 `DistributedMPM.py` 的 `exchange_grid`、`exchange_field`
+和 `DistributedLSDEM.py` 的 `exchange_rigid_reactions` 与类混放。调用搜索确认
+三者仅由各自交换类消费，因此直接移为所属 `@ti.data_oriented` 类的实例 kernel，
+调用点使用 `self`，保留原模块、函数名、参数、字段布局和 NCCL 同步顺序。
+不新增伴生工具模块或转发层。局部回归用真实 Taichi 场与 NumPy 交换缓冲区检查
+打包、模拟求和和回写；这些检查不替代 CUDA/NCCL 多进程通信验证。
+
+验证（geotaichi Python 环境，实际 CPU/ARM64；交换场为 f64）：
+
+```bash
+python -m pytest -q tests/unit/coupling/test_distributed_exchange.py \
+  tests/unit/testing/test_source_layout.py --taichi-arch cpu -x
+python -m pytest -q tests/unit/utils/test_solver_runtime.py \
+  tests/unit/coupling/test_explicit_runtime_binding.py \
+  tests/integration/mpm/test_lightweight_axisymmetric.py -k distributed --taichi-arch cpu -x
+python tests/testing/run_partition.py pre-commit -q --taichi-arch cpu \
+  --basetemp=/tmp/geotaichi_distributed_layout_commit_check
+```
+
+分别 25 passed、12 passed（48 deselected）、114 passed（59 deselected）。
+AST 对照确认三个 kernel 的函数体和原有参数未改变；Black、语法编译与
+`git diff --check` 通过。门禁使用独立临时目录，避免并行 pytest 共用默认目录。
+
 ## 2026-12-06 推导衔接复查：从 DRSTEP-1 扩展到全部模块
 
 用户指出 DRSTEP-1 的矩阵来源仍不清楚，并要求同样检查其他 src README。

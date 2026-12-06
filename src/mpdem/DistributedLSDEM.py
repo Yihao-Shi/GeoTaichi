@@ -7,19 +7,19 @@ from src.mpm.DistributedMPM import DistributedMPM
 from src.utils.errors import ConfigurationError
 
 
-@ti.kernel
-def exchange_rigid_reactions(rigid: ti.template(), values: ti.types.ndarray(ndim=2), pack: ti.template()):
-    for body in range(values.shape[0]):
-        for d in ti.static(range(3)):
-            if ti.static(pack):
-                values[body, d] = rigid[body].contact_force[d]
-                values[body, d + 3] = rigid[body].contact_torque[d]
-            else:
-                rigid[body].contact_force[d] = values[body, d]
-                rigid[body].contact_torque[d] = values[body, d + 3]
-
-
+@ti.data_oriented
 class DistributedLSDEM(DistributedMPM):
+    @ti.kernel
+    def exchange_rigid_reactions(self, rigid: ti.template(), values: ti.types.ndarray(ndim=2), pack: ti.template()):
+        for body in range(values.shape[0]):
+            for d in ti.static(range(3)):
+                if ti.static(pack):
+                    values[body, d] = rigid[body].contact_force[d]
+                    values[body, d + 3] = rigid[body].contact_torque[d]
+                else:
+                    rigid[body].contact_force[d] = values[body, d]
+                    rigid[body].contact_torque[d] = values[body, d + 3]
+
     def __init__(self, model):
         msims, dsims, sims = model.mpm.sims, model.dem.sims, model.sims
         dscene = model.dem.scene
@@ -84,6 +84,6 @@ class DistributedLSDEM(DistributedMPM):
         self.reactions = self._buffer((rigid_count, 6), rigid.contact_force.dtype)
 
     def reduce_reactions(self):
-        exchange_rigid_reactions(self.rigid, self.reactions, True)
+        self.exchange_rigid_reactions(self.rigid, self.reactions, True)
         self._sum(self.reactions)
-        exchange_rigid_reactions(self.rigid, self.reactions, False)
+        self.exchange_rigid_reactions(self.rigid, self.reactions, False)

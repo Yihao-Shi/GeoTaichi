@@ -28,6 +28,7 @@ class Simulation(object):
         self.ipc_contact = False
         self.ipc_contact_parameters = {}
         self.static_twophase = False
+        self.mixed = False
         self.domain = [0.0, 0.0, 0.0]
         self.boundary = [0, 0, 0]
         self.gravity = [0.0, 0.0, 0.0]
@@ -1112,6 +1113,39 @@ class Simulation(object):
         raise SimulationStateError(f"{feature} currently requires: {', '.join(requirements)}")
 
     def validate_configuration(self, require_solver_parameters=True):
+        if self.mixed:
+            if (
+                self.solver_type != "Implicit"
+                or self.configuration != "ULMPM"
+                or self.material_type != "Solid"
+                or self.is_2DAxisy
+                or self.ipc_contact
+                or self.static_twophase
+                or self.sparse_grid
+                or self.soft_particle
+                or self.contact_detection
+                or self.coupling
+                or self.stabilize
+                or self.quasi_static
+                or self.mode != "Normal"
+                or self.gauss_number
+                or self.isTHB
+                or self.mls
+                or self.discretization != "FEM"
+                or self.calculate_reaction_force
+                or self.pressure_smoothing
+                or self.strain_smoothing
+                or self.free_surface_detection
+                or self.energy_tracking
+                or self.velocity_projection_scheme not in (None, "Affine")
+            ):
+                raise SimulationStateError(
+                    "Mixed MPM requires standalone Cartesian implicit ULMPM solid Q1-P0 without contact, stabilization, or sparse/adaptive grids"
+                )
+            if self.shape_function not in ("Linear", "SmoothLinear"):
+                raise SimulationStateError("Mixed MPM requires Linear (Q1) velocity shape functions")
+            if require_solver_parameters and self.assemble_type not in ("COO", "HashTriplet"):
+                raise SimulationStateError("Mixed MPM assemble_type must be COO or HashTriplet")
         if self.soft_particle and self.ipc_contact:
             raise ConfigurationError("MPM soft particles require explicit integration and contact")
         if self.dimension not in (2, 3):

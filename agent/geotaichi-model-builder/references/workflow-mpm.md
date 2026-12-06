@@ -73,6 +73,18 @@ both a representative high-PPC benchmark and an end-to-end speedup first.
 
 ## 4. Implicit solid
 
+For the Newton/Daviet mixed velocity/stress path, use
+`set_configuration(solver_type="Implicit", mixed=True)`, particle-coordinate
+bodies and `material="DruckerPrager"`. Q1–P0 supports Cartesian 2D plane strain
+and 3D, `COO`/`HashTriplet`, APIC by default, independent dilation and no
+hardening/cap/viscosity. This is not the Newmark displacement solve.
+Use physical cohesion (Pa) and friction/dilation angles (degrees), with the
+existing DP cone fit and cohesive tensile apex; do not pass Newton's raw
+shear-intercept value as `cohesion`.
+See [the owning MPM guide](../../../src/mpm/README.md#mixed-finite-strain-mpm-newton-q1p0-path)
+for fixed quadrature volumes, DB16 signs, velocity Dirichlet data and rejected-step
+behavior. Contact, adaptive grids and coupling are unsupported.
+
 Verify:
 
 - Newmark parameters, quasi-static choice, nonlinear tolerances, and maximum

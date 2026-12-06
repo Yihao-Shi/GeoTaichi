@@ -3,6 +3,35 @@ import taichi as ti
 from src.utils.TypeDefinition import vec3f
 
 
+@ti.func
+def tensor_to_db16(tensor):
+    """Newton/DB16 mapping: vector dot equals half the symmetric tensor contraction."""
+    return ti.Vector(
+        [
+            tensor.trace() / ti.sqrt(6.0),
+            0.5 * (tensor[0, 0] - tensor[1, 1]),
+            (2 * tensor[2, 2] - tensor[0, 0] - tensor[1, 1]) / (2 * ti.sqrt(3.0)),
+            0.5 * (tensor[1, 2] + tensor[2, 1]),
+            0.5 * (tensor[0, 2] + tensor[2, 0]),
+            0.5 * (tensor[0, 1] + tensor[1, 0]),
+        ]
+    )
+
+
+@ti.func
+def db16_to_tensor(vector):
+    a = vector[0] * ti.sqrt(2.0 / 3.0)
+    b = vector[1]
+    c = vector[2] / ti.sqrt(3.0)
+    return ti.Matrix(
+        [
+            [a + b - c, vector[5], vector[4]],
+            [vector[5], a - b - c, vector[3]],
+            [vector[4], vector[3], a + 2 * c],
+        ]
+    )
+
+
 # ========================== Constitutive Model Utility ========================== #
 @ti.func
 def calculate_vorticity_increment2d(velocity_gradient, dt):

@@ -15,6 +15,19 @@ time integration, then link here instead of duplicating material laws.
   softening models.
 - Rate-dependent fluids: Newtonian and Bingham responses.
 
+The existing finite-strain `DruckerPrager.py` also owns
+`initialize_mixed_from_kwargs`, `solve_mixed_sliding` and
+`integrate_mixed_stress` for [mixed MPM](../../mpm/README.md#mixed-finite-strain-mpm-newton-q1p0-path).
+This is a Cauchy stress/plastic-rate perfect DP law in Newton's DB16 coordinates,
+with physical `Cohesion` (Pa), `FrictionAngle` and `DilationAngle` (degrees).
+The cone coefficients and fit choices reuse the standard DP conversion; its
+cohesive tensile apex is retained rather than imposing Newton's default
+zero-pressure cutoff. There is no compressive cap, viscosity or hardening.
+Its anisotropic local metric is supplied by the solver;
+it does not call the existing multiplicative return mapping.
+Shared `MaterialKernel.tensor_to_db16` / `db16_to_tensor` preserve half tensor
+contractions and use spherical/deviatoric coordinates, unlike ordinary Voigt.
+
 ## Measures, local balance and assumptions
 
 A constitutive law closes the continuum balance; it does not choose spatial

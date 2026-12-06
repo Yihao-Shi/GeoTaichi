@@ -2331,6 +2331,135 @@ MPM. Particle-coordinate MPM's outer `residual_tolerance` does not reset linear 
 
 The linked implicit IPC examples describe accepted-state rollback and bounded timestep retry controls. These are solver-specific runtime options, not additional MPM formulations.
 
+### Mixed finite-strain MPM (Newton Q1–P0 path)
+
+`set_configuration(solver_type="Implicit", mixed=True)` selects a separate
+velocity/stress formulation following [Daviet (2026)](https://research.nvidia.com/labs/prl/mixed_mpm/)
+and [Newton implicit_mpm](https://github.com/newton-physics/newton/tree/679cd47d954ad42f6e04c2e0fa5b1024382afac5/newton/_src/solvers/implicit_mpm).
+Use particle-coordinate bodies, Cartesian 2D plane strain or 3D, Q1 velocities
+and P0 cell stresses. See the [finite-strain DP example](../../examples/mpm/MixedMPM/finite_strain_dp.py).
+The material remains `FiniteStrainDruckerPragerModel`; its
+`initialize_mixed_from_kwargs` and `integrate_mixed_stress` implement the
+mixed Cauchy stress/plastic rate contract independently of its existing
+multiplicative return mapping.
+
+`MPM.add_material(material="DruckerPrager", young_modulus=..., density=...,
+poisson_ratio=..., friction_angle=..., dilation_angle=..., cohesion=...)`
+accepts angles in degrees, `0 <= dilation_angle <= friction_angle < 90`.
+Dilation defaults to zero. Young's modulus may be positive infinity and
+Poisson's ratio may equal 0.5 because this path uses compliance.
+The DP law has no compressive cap, viscosity, softening or hardening.
+`cohesion` is the physical geotechnical cohesion (Pa), not Newton's raw
+`yield_stress` shear intercept. Friction and dilation use the same conversion
+as the existing standard DP material. `yield_surface_type` (or `dpType`)
+accepts `Circumscribed` (default), `MiddleCircumscribed` and `Inscribed`;
+these select the existing Mohr–Coulomb-to-DP cone fit.
+For the default circumscribed fit:
+
+```math
+f(\sigma)=\sqrt{J_2}+q_\phi I_1/3-k_\phi \leq 0 \tag{MIX-DP1}
+```
+
+Here `I1=tr(sigma)` is tension-positive and `J2=dev(sigma):dev(sigma)/2`.
+
+```math
+g(\sigma)=\sqrt{J_2}+q_\psi I_1/3 \tag{MIX-DP2}
+```
+
+Here `g` defines the nonassociated plastic flow direction on the smooth cone.
+
+```math
+q_\theta=\frac{6\sin\theta}{\sqrt{3}(3-\sin\theta)},\qquad \theta\in\{\phi,\psi\} \tag{MIX-DP3}
+```
+
+Here `phi` and `psi` are the physical friction and dilation angles.
+
+```math
+k_\phi=\frac{6c\cos\phi}{\sqrt{3}(3-\sin\phi)} \tag{MIX-DP4}
+```
+
+Here `c` is the physical cohesion in Pa. The corresponding hydrostatic tensile
+apex is `c*cot(phi)` when `phi>0`. This retains the standard cohesive cone
+instead of Newton's default zero-pressure tension cutoff. For `phi=0` the
+model has no normal-stress bound and reduces to the standard frictionless DP
+limit. The mixed compliance and local solver remain Newton's formulation;
+the physical parameter conversion and cohesive apex are intentional choices.
+
+Set `assemble_type="COO"` or `"HashTriplet"` in `set_solver`, or through
+`set_implicit_solver_parameters`. HashTriplet is the default. Both store the
+same stress Delassus operator; six stress components use two dense 3×3 blocks
+per cell in HashTriplet. They use colored Gauss–Seidel, the spherical/deviatoric
+majorizer, and the anisotropic local scalar root from Newton. There is no
+Krylov/Newmark solve on this path. `max_iters=250` and `residual=1e-4` default
+to Newton's iteration budget and maximum nodal strain-residual threshold.
+Unlike Newton's capped-iteration acceptance, nonconvergence rejects the step.
+
+APIC transfers are enabled by default; `set_solver({"velocity_projection": False})`
+selects PIC. Particle quadrature volumes and masses stay fixed, as in Newton;
+the tracked total deformation gradient does not rescale quadrature.
+The Hencky compliance approximation, elastic-gradient update and spin match
+Newton's `carry_residual_strain="none"` branch. Particle fields, total/elastic
+gradients, APIC gradients and stress are committed only after a valid trial.
+Invalid geometry or a particle leaving the background grid rejects the step;
+this path does not copy Newton's strain/velocity clamping policies.
+`initial_deformation_gradient` has shape `(particles, 3, 3)`, including in
+2D, where it must preserve the out-of-plane plane-strain embedding.
+
+The runtime engine is `engines/MixedImplicitEngine.py`. Tensor conversions
+are the shared `tensor_to_db16` / `db16_to_tensor` in constitutive
+`MaterialKernel.py`, not the ordinary Voigt conversions.
+With compression-positive stress coordinates, the assembled equations are:
+
+```math
+\boldsymbol W=\boldsymbol C+\Delta t^2\boldsymbol B\boldsymbol M^{-1}\boldsymbol B^T \tag{MIX-1}
+```
+
+Here `M` is lumped nodal mass, `B` integrates symmetric velocity gradients
+against cell stresses, and `C` integrates elastic compliance using particle
+volumes. DB16 vector dots equal half tensor contractions, so both `B` and `C`
+include the corresponding factor of two.
+
+```math
+\boldsymbol b=2\sum_p V_p\,\mathcal M(\log U_p^e)+\Delta t\,\boldsymbol B\boldsymbol v^\star \tag{MIX-2}
+```
+
+Here `M` in calligraphic notation is the DB16 mapping, `U_p^e` is the left
+elastic stretch at the start of the step, and `v*` is the external-force
+velocity predictor, including prescribed nodal velocities.
+
+```math
+\boldsymbol\varepsilon_{\mathrm p}^{\,\mathrm{int}}=\boldsymbol W\boldsymbol\tau+\boldsymbol b \tag{MIX-3}
+```
+
+Here `tau` represents minus the tension-positive Cauchy stress; the integrated
+plastic increment satisfies the local DP complementarity/flow law.
+
+```math
+\boldsymbol v=\boldsymbol v^\star+\Delta t\,\boldsymbol M^{-1}\boldsymbol B^T\boldsymbol\tau \tag{MIX-4}
+```
+
+Constrained inverse-mass components are zero; prescribed values enter `v*`
+before assembly. Direct `DirichletBoundary.value` therefore means velocity
+(m/s) on this mixed path, while `NeumannBoundary.value` is force (N).
+Particle pressure/traction records use the existing fixed reference areas.
+
+Contact/coupling, adaptive/BlockScan grids, GIMP/B-spline bases, FLIP blending,
+background damping, axisymmetry and quasi-static solves are not implemented.
+The numerical loops and sparse assembly remain in Taichi fields. No Newton or
+Warp runtime dependency is added.
+
+Evidence: [local law tests](../../tests/unit/physics_model/materials/test_mixed_drucker_prager.py)
+and [integration tests](../../tests/integration/mpm/test_mixed_mpm.py) cover
+DB16, anisotropic nonassociated flow, dense assembly/matvec oracles,
+COO/HashTriplet, changing active-cell counts, free fall, finite deformation,
+incompressibility and rollback.
+[Newton reference data](../../tests/data/mpm/newton_implicit_mpm.json) record
+revision `679cd47d`, CPU/Warp 1.20.0 float32 outputs from six upstream test
+functions (seven local inputs), nine additional physical-cohesion/angle inputs
+run through Newton with equivalent yield parameters, and a two-step 3D APIC trajectory. GeoTaichi
+CPU float64 agrees within the tests' float32 comparison tolerances; this does
+not establish CUDA correctness or reproduce the paper's large benchmarks.
+
 ### State-dependent DP in coupled implicit ULMPM
 
 Select the independent finite-strain model on the Particle-coordinate MPM child:

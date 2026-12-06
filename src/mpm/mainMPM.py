@@ -57,6 +57,12 @@ class MPM(SolverDiagnosticsMixin):
         self.direct_element = {}
 
     def set_configuration(self, log=True, **kwargs):
+        mixed = kwargs.get("mixed", self.sims.mixed)
+        if not isinstance(mixed, (bool, np.bool_)):
+            raise TypeError("MPM mixed must be a boolean")
+        self.sims.mixed = bool(mixed)
+        if self.sims.mixed and self.sims.assemble_type == "MatrixFree":
+            self.sims.set_assemble_type("HashTriplet")
         obsolete = {"mpm_backend", "solver_backend", "backend"}.intersection(kwargs)
         if obsolete:
             raise ConfigurationError(
@@ -155,7 +161,8 @@ class MPM(SolverDiagnosticsMixin):
         self.sims.set_drift_correct(DictIO.get_alternative(kwargs, "drift_correct", True))
         self.sims.set_track_energy(DictIO.get_alternative(kwargs, "track_energy", self.sims.energy_tracking))
         if (
-            self.sims.ipc_contact
+            self.sims.mixed
+            or self.sims.ipc_contact
             or self.sims.static_twophase
             or (self.sims.configuration == "TLMPM" and self.sims.solver_type == "Implicit")
         ):
@@ -204,7 +211,11 @@ class MPM(SolverDiagnosticsMixin):
                 DictIO.get_alternative(implicit_parameters, "newmark_parameter", [0.5, 0.25])
             )
             self.sims.set_max_iteration(DictIO.get_alternative(implicit_parameters, "max_iteration_number", 50))
-            self.sims.set_assemble_type(DictIO.get_alternative(implicit_parameters, "assemble_type", "MatrixFree"))
+            self.sims.set_assemble_type(
+                DictIO.get_alternative(
+                    implicit_parameters, "assemble_type", "HashTriplet" if self.sims.mixed else "MatrixFree"
+                )
+            )
             self.sims.set_hash_triplet_matrix_symmetric(
                 DictIO.get_alternative(implicit_parameters, "matrix_symmetric", None)
             )
@@ -219,6 +230,8 @@ class MPM(SolverDiagnosticsMixin):
             self.direct_solver["residual"] = self.sims.residual_tolerance
         if "linear_solver_relative_tolerance" in implicit_parameters:
             self.direct_solver["linear_solver_relative_tolerance"] = self.sims.linear_solver_relative_tolerance
+        if self.sims.mixed and "max_iteration_number" in implicit_parameters:
+            self.direct_solver["max_iters"] = self.sims.iter_max
         self.sims.set_linear_solver(linear_solver)
         if self.sims.linear_solver == "MGPCG":
             self.sims.set_multigrid_paramter(
@@ -403,7 +416,10 @@ class MPM(SolverDiagnosticsMixin):
             entries.extend(
                 [
                     ("Assembly Type", self.sims.assemble_type),
-                    ("Linear Solver", self.sims.linear_solver),
+                    (
+                        "Stress Solver" if self.sims.mixed else "Linear Solver",
+                        "Colored Gauss-Seidel" if self.sims.mixed else self.sims.linear_solver,
+                    ),
                 ]
             )
         entries.extend(
@@ -583,6 +599,10 @@ class MPM(SolverDiagnosticsMixin):
         self._restart_checkpoint = (file_number, file_path) if is_continue else None
 
     def add_boundary_condition(self, boundary=None, dirichlet=None, neumann=None):
+        if self.sims.mixed and boundary is not None:
+            raise ValueError(
+                "Mixed MPM uses DirichletBoundary/NeumannBoundary objects with prescribed velocities/forces"
+            )
         if dirichlet is not None or neumann is not None:
             self._use_particle_input()
         if self.sims.uses_particle_input():
@@ -668,6 +688,11 @@ class MPM(SolverDiagnosticsMixin):
         self.sims.set_mpm_coupling(False)
 
     def _set_direct_solver(self, solver):
+        if self.sims.mixed and "assemble_type" in solver:
+            self.sims.set_assemble_type(solver["assemble_type"])
+            if self.sims.assemble_type not in ("COO", "HashTriplet"):
+                raise ValueError("Mixed MPM assemble_type must be COO or HashTriplet")
+            solver = {**solver, "assemble_type": self.sims.assemble_type}
         if "linear_solver_tolerance" in solver:
             solver = dict(solver)
             solver.setdefault("linear_solver_relative_tolerance", 0.0)
@@ -755,6 +780,8 @@ class MPM(SolverDiagnosticsMixin):
         return model
 
     def _add_direct_element(self, element):
+        if self.sims.mixed and element.get("AdaptiveGrid"):
+            raise ValueError("Mixed MPM does not support AdaptiveGrid")
         self.direct_element.update(element)
         dx = DictIO.get_optional(element, "ElementSize")
         if dx is None:
@@ -836,15 +863,23 @@ class MPM(SolverDiagnosticsMixin):
         kwargs.setdefault("visualize", self.sims.visualize)
         kwargs.setdefault("damping", self.sims.background_damping)
         kwargs.setdefault("alphaPIC", self.sims.alphaPIC)
-        kwargs.setdefault("velocity_projection", self.sims.velocity_projection_scheme == "Affine")
+        kwargs.setdefault("velocity_projection", self.sims.mixed or self.sims.velocity_projection_scheme == "Affine")
         kwargs.setdefault("track_energy", self.sims.energy_tracking)
-        kwargs.setdefault("residual", 1.0e-8 if self.sims.ipc_contact else self.sims.residual_tolerance)
-        kwargs.setdefault("max_iters", self.sims.iter_max)
+        kwargs.setdefault(
+            "residual",
+            1.0e-4 if self.sims.mixed else (1.0e-8 if self.sims.ipc_contact else self.sims.residual_tolerance),
+        )
+        kwargs.setdefault("max_iters", 250 if self.sims.mixed else self.sims.iter_max)
         kwargs.setdefault("newmark", [0.5, self.sims.newmark_beta, self.sims.newmark_gamma])
         kwargs.setdefault("is_2DAxisy", self.sims.is_2DAxisy)
         kwargs.setdefault("axis_offset", self.sims.axis_offset)
 
-        if self.sims.static_twophase:
+        if self.sims.mixed:
+            from src.mpm.engines.MixedImplicitEngine import MixedImplicitOperator
+
+            engine_cls = MixedImplicitOperator
+            kwargs.setdefault("assemble_type", self.sims.assemble_type)
+        elif self.sims.static_twophase:
             from src.mpm.engines.ULStaticTwoPhaseEngine import (
                 StaticTwoPhaseOperator,
             )
@@ -895,6 +930,10 @@ class MPM(SolverDiagnosticsMixin):
             )
             return engine
         particle_scene = engine_cls(self.direct_bodies, self.direct_dirichlet, self.direct_neumann, **kwargs)
+        if self.sims.mixed:
+            from src.mpm.engines.MixedImplicitEngine import MixedImplicitEngine
+
+            return MixedImplicitEngine(self.sims, particle_scene)
         if self.sims.static_twophase:
             from src.mpm.engines.ULStaticTwoPhaseEngine import ULStaticTwoPhaseEngine
 
