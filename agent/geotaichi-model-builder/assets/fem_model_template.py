@@ -1,4 +1,8 @@
-"""Contract-driven volume or cloth FEM lifecycle template."""
+"""SolverJob integration scaffold for an explicitly requested contract bundle.
+
+For ordinary examples, write the model directly in one Python file and keep
+result evaluation separate. Do not copy this JSON/job launcher into examples.
+"""
 
 from __future__ import annotations
 
@@ -54,9 +58,7 @@ def build_and_run(contract: dict, output_directory: str | None = None) -> None:
         or ("mesh" not in problem and not problem.get("soft_particles"))
         or "material" not in problem
     ):
-        raise TypeError(
-            "FEM problem factory must return material and either mesh or soft_particles"
-        )
+        raise TypeError("FEM problem factory must return material and either mesh or soft_particles")
 
     model = FEM(title=contract["title"])
     model.set_configuration(**api["configuration"])
@@ -87,13 +89,9 @@ def build_and_run(contract: dict, output_directory: str | None = None) -> None:
     if problem.get("soft_particle_contact"):
         contact = dict(problem["soft_particle_contact"])
         pairs = contact.pop("pairs", [])
-        model.add_soft_particle_contact(
-            contact.pop("model", "Linear"), **contact
-        )
+        model.add_soft_particle_contact(contact.pop("model", "Linear"), **contact)
         for pair in pairs:
-            model.add_soft_particle_property(
-                pair["body1"], pair["body2"], pair.get("property", {})
-            )
+            model.add_soft_particle_property(pair["body1"], pair["body2"], pair.get("property", {}))
     solver = dict(api["solver"])
     if output_directory:
         solver.setdefault("path", output_directory)

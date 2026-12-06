@@ -18,233 +18,197 @@ used independently for curve, surface, and volume processing.
   fitting helpers.
 - ASAP and MIPS surface energies and control-point/weight optimization.
 
-## B-spline and NURBS basis theory
+## Approximation problem and assumptions
 
-For degree $`p`$ and nondecreasing knot vector
-$`\{u_0,\ldots,u_{n+p+1}\}`$, the degree-zero B-spline basis is
-
-```math
-N_{i,0}(u)=
-\begin{cases}
-1,&u_i\leq u<u_{i+1},\\[0pt]
-0,&\text{otherwise},
-\end{cases}
-```
-
-with the final knot assigned to the final active span. The Cox--de Boor
-recursion is
+NURBS represent geometry on a nondecreasing knot vector. Positive rational
+weights give a nonnegative partition of unity and a control-hull bound. Shape
+regularity additionally requires a nondegenerate surface metric or volume
+Jacobian; positive weights alone do not prevent a folded patch. Geometry is
+static here unless a consuming solver supplies time-dependent control points.
 
 ```math
-N_{i,p}(u)
-=\frac{u-u_i}{u_{i+p}-u_i}N_{i,p-1}(u)
-+\frac{u_{i+p+1}-u}{u_{i+p+1}-u_{i+1}}N_{i+1,p-1}(u),
+N_{i,0}(u)=\begin{cases}1,&u_i\leq u<u_{i+1},\\0,&\text{otherwise},\end{cases} \tag{NURBS-1}
 ```
 
-where a fraction with zero denominator contributes zero. Its first derivative
-is
+Here $`u`$ is a dimensionless parameter, $`u_i`$ knots and $`i`$ a basis index. The final parameter endpoint is assigned to the final active span.
+
+Repeatedly substituting the lower-degree functions into the recursion below
+constructs a degree-$`p`$ basis. A term with zero knot denominator is defined as
+zero, including at repeated knots.
 
 ```math
-N'_{i,p}(u)
-=\frac{p}{u_{i+p}-u_i}N_{i,p-1}(u)
--\frac{p}{u_{i+p+1}-u_{i+1}}N_{i+1,p-1}(u).
+N_{i,p}(u)=\frac{u-u_i}{u_{i+p}-u_i}N_{i,p-1}(u)+\frac{u_{i+p+1}-u}{u_{i+p+1}-u_{i+1}}N_{i+1,p-1}(u) \tag{NURBS-2}
 ```
 
-Tensor-product polynomial bases are products of the univariate functions. For
-a surface,
+Here $`p`$ is degree and $`N_{i,p}`$ the B-spline basis associated with knots $`u_i,\ldots,u_{i+p+1}`$.
 
 ```math
-B_{ij}(u,v)=N_{i,p}(u)M_{j,q}(v),
+N_{i,p}^{\prime}(u)=\frac{pN_{i,p-1}(u)}{u_{i+p}-u_i}-\frac{pN_{i+1,p-1}(u)}{u_{i+p+1}-u_{i+1}} \tag{NURBS-3}
 ```
 
-and a volume adds $`L_{k,r}(w)`$. Given positive weights $`w_A`$, define
+Here a prime differentiates with respect to $`u`$; all knots and basis functions are those of (NURBS-2). Higher derivatives follow by differentiating this relation again on each nonzero knot span.
+
+## Spatial geometry and derivatives
+
+For a surface, multiply two univariate bases; a volume uses three. A single
+index $`A`$ below identifies one tensor-product control point.
 
 ```math
-W(\boldsymbol{\xi})=\sum_Aw_AB_A(\boldsymbol{\xi}),
-\qquad
-R_A(\boldsymbol{\xi})
-=\frac{w_AB_A(\boldsymbol{\xi})}{W(\boldsymbol{\xi})}.
+B_{ij}(u,v)=N_{i,p}(u)M_{j,q}(v) \tag{NURBS-4}
 ```
 
-The rational functions form a nonnegative partition of unity:
+Here $`M_{j,q}`$ is the degree-$`q`$ basis in parameter $`v`$ and $`B_{ij}`$ a polynomial surface basis. The volume basis multiplies this by the corresponding basis in the third parameter.
 
 ```math
-R_A\geq0,
-\qquad
-\sum_AR_A=1.
+W(\boldsymbol\xi)=\sum_Aw_AB_A(\boldsymbol\xi),\qquad w_A>0 \tag{NURBS-5}
 ```
 
-Their first parametric derivatives follow directly from the quotient rule,
+Here $`\boldsymbol\xi`$ collects the parameters, $`w_A`$ rational weights and $`W`$ their weighted polynomial denominator.
 
 ```math
-R_{A,\alpha}
-=w_A\frac{B_{A,\alpha}W-B_AW_{,\alpha}}{W^2},
-\qquad
-W_{,\alpha}=\sum_Bw_BB_{B,\alpha}.
+R_A(\boldsymbol\xi)=\frac{w_AB_A(\boldsymbol\xi)}{W(\boldsymbol\xi)} \tag{NURBS-6}
 ```
 
-Second derivatives use the same quotient rule:
+Here $`R_A`$ is a rational basis and $`B_A,W,w_A`$ are defined by (NURBS-4)–(NURBS-5). Dividing the sum of numerators by their denominator proves that the $`R_A`$ sum to one.
 
 ```math
-R_{A,\alpha\beta}
-=\frac{w_AB_{A,\alpha\beta}}{W}
--\frac{w_A(B_{A,\alpha}W_{,\beta}
-+B_{A,\beta}W_{,\alpha}+B_AW_{,\alpha\beta})}{W^2}
-+\frac{2w_AB_AW_{,\alpha}W_{,\beta}}{W^3}.
+\boldsymbol x(\boldsymbol\xi)=\sum_AR_A(\boldsymbol\xi)\boldsymbol P_A \tag{NURBS-7}
 ```
 
-## Rational geometry and differential quantities
+Here $`\boldsymbol P_A`$ are physical control-point positions and $`\boldsymbol x`$ the represented curve, surface or volume position.
 
-Moving contact surfaces accumulate the homogeneous numerator and denominator
-and their derivatives directly over the active support. The quotient rule then
-returns position, both tangents, and the three second derivatives. This avoids
-support-sized rational derivative matrices inside the closest-point iteration,
-reducing Taichi compilation work without changing the NURBS geometry.
-`test_moving_surface_homogeneous_derivatives_match_rational_basis` compares all
-six results against the independent rational basis evaluation, including
-nonuniform weights, endpoints, and degree `(3, 1)` wavy surfaces.
-
-For control points $`\boldsymbol{P}_A`$, a NURBS curve, surface, or volume is
+Apply the quotient rule to (NURBS-6), then substitute its derivative into
+(NURBS-7). The first and second geometry derivatives follow without introducing
+an independent interpolation law.
 
 ```math
-\boldsymbol{x}(\boldsymbol{\xi})
-=\sum_AR_A(\boldsymbol{\xi})\boldsymbol{P}_A.
+R_{A,\alpha}=\frac{w_AB_{A,\alpha}}{W}-\frac{w_AB_AW_{,\alpha}}{W^2} \tag{NURBS-8}
 ```
 
-Therefore
+Here a comma followed by $`\alpha`$ denotes a derivative with respect to parameter $`\xi_\alpha`$; $`W_{,\alpha}`$ is the weighted sum of $`B_{A,\alpha}`$.
 
 ```math
-\boldsymbol{x}_{,\alpha}
-=\sum_AR_{A,\alpha}\boldsymbol{P}_A,
-\qquad
-\boldsymbol{x}_{,\alpha\beta}
-=\sum_AR_{A,\alpha\beta}\boldsymbol{P}_A.
+R_{A,\alpha\beta}=\frac{w_AB_{A,\alpha\beta}}{W}-\frac{w_A(B_{A,\alpha}W_{,\beta}+B_{A,\beta}W_{,\alpha}+B_AW_{,\alpha\beta})}{W^2}+\frac{2w_AB_AW_{,\alpha}W_{,\beta}}{W^3} \tag{NURBS-9}
 ```
 
-For a surface, the unit normal and area measure are
+Here $`\alpha,\beta`$ are parameter directions and all differentiated quantities are those of (NURBS-5)–(NURBS-8). The mixed derivative is evaluated within the active knot span.
 
 ```math
-\boldsymbol{n}
-=\frac{\boldsymbol{x}_{,u}\times\boldsymbol{x}_{,v}}
-{\|\boldsymbol{x}_{,u}\times\boldsymbol{x}_{,v}\|},
-\qquad
-\mathrm dA
-=\|\boldsymbol{x}_{,u}\times\boldsymbol{x}_{,v}\|\,\mathrm du\,\mathrm dv.
+\boldsymbol x_{,\alpha}=\sum_AR_{A,\alpha}\boldsymbol P_A \tag{NURBS-10}
 ```
 
-For a volume, with
-$`\boldsymbol{J}_{\xi}=
-[\boldsymbol{x}_{,u}\ \boldsymbol{x}_{,v}\ \boldsymbol{x}_{,w}]`$,
+Here $`\boldsymbol x_{,\alpha}`$ is a geometry tangent and $`R_{A,\alpha}`$ comes from (NURBS-8); control points are held fixed during parameter differentiation.
 
 ```math
-\mathrm dV=|\det\boldsymbol{J}_{\xi}|\,\mathrm du\,\mathrm dv\,\mathrm dw.
+\boldsymbol x_{,\alpha\beta}=\sum_AR_{A,\alpha\beta}\boldsymbol P_A \tag{NURBS-11}
 ```
 
-These derivatives also define tangents, metric tensors, curvature inputs, and
-the Jacobians used by isogeometric analysis.
-
-## Point inversion and closest projection
-
-For a query point $`\boldsymbol{q}`$, closest projection minimizes
+Here $`\boldsymbol x_{,\alpha\beta}`$ is a second geometry derivative; $`R_{A,\alpha\beta}`$ is (NURBS-9).
 
 ```math
-E(\boldsymbol{\xi})
-=\frac12\|\boldsymbol{x}(\boldsymbol{\xi})-\boldsymbol{q}\|^2.
+\boldsymbol n=\frac{\boldsymbol x_{,u}\times\boldsymbol x_{,v}}{\|\boldsymbol x_{,u}\times\boldsymbol x_{,v}\|} \tag{NURBS-12}
 ```
 
-The stationarity equations and exact parameter-space Hessian are
+Here $`\boldsymbol n`$ is an oriented surface normal and $`u,v`$ surface parameters. A zero cross product is a singular surface parameterization.
 
 ```math
-g_\alpha
-=(\boldsymbol{x}-\boldsymbol{q})\cdot\boldsymbol{x}_{,\alpha}=0,
+\mathrm dA=\|\boldsymbol x_{,u}\times\boldsymbol x_{,v}\|\,\mathrm du\,\mathrm dv \tag{NURBS-13}
 ```
+
+Here $`\mathrm dA`$ is physical surface area; the tangents are (NURBS-10). This factor converts parameter-space quadrature to physical quadrature.
 
 ```math
-H_{\alpha\beta}
-=\boldsymbol{x}_{,\alpha}\cdot\boldsymbol{x}_{,\beta}
-+(\boldsymbol{x}-\boldsymbol{q})\cdot
-\boldsymbol{x}_{,\alpha\beta}.
+\mathrm dV=|\det[\boldsymbol x_{,u}\ \boldsymbol x_{,v}\ \boldsymbol x_{,w}]|\,\mathrm du\,\mathrm dv\,\mathrm dw \tag{NURBS-14}
 ```
 
-A projected Newton step solves
+Here $`u,v,w`$ are volume parameters and $`\mathrm dV`$ physical volume. The determinant must be nonzero, and its orientation must satisfy the consuming solid solver.
+
+## Projection, refinement and fitting iterations
+
+Projection is a constrained geometric minimization over the parameter domain,
+not physical time integration. Differentiating its objective once and twice
+using (NURBS-10)–(NURBS-11) gives (NURBS-16)–(NURBS-17).
 
 ```math
-\boldsymbol{H}\Delta\boldsymbol{\xi}=-\boldsymbol{g}
+E(\boldsymbol\xi)=\tfrac12\|\boldsymbol x(\boldsymbol\xi)-\boldsymbol q\|^2 \tag{NURBS-15}
 ```
 
-and clamps or projects the trial coordinates to the admissible knot domain.
-Multi-start projection is needed when a surface has several local closest
-points.
-
-## Knot insertion, continuity, and fitting
-
-Inserting a knot changes the basis and control polygon but preserves the
-geometry:
+Here $`\boldsymbol q`$ is a query point, $`\boldsymbol\xi`$ a candidate parameter and $`E`$ half squared distance (length squared).
 
 ```math
-\sum_iN_{i,p}(u)\boldsymbol{P}_i
-=\sum_i\widetilde N_{i,p}(u)\widetilde{\boldsymbol{P}}_i.
+g_\alpha=(\boldsymbol x-\boldsymbol q)\cdot\boldsymbol x_{,\alpha} \tag{NURBS-16}
 ```
 
-At a knot of multiplicity $`m`$, a degree-$`p`$ polynomial B-spline is generally
-$`C^{p-m}`$ continuous. Refinement increases resolution without changing the
-represented shape, provided the corresponding control-point transformation is
-applied.
-
-For samples $`\boldsymbol{q}_s`$ at prescribed parameters
-$`\boldsymbol{\xi}_s`$, weighted least-squares fitting minimizes
+Here $`g_\alpha`$ is component $`\alpha`$ of the objective gradient in parameter space. It vanishes at an interior closest point; a boundary minimizer instead satisfies the constrained optimality condition.
 
 ```math
-E(\boldsymbol{P})
-=\frac12\sum_sw_s
-\left\|\sum_AR_A(\boldsymbol{\xi}_s)\boldsymbol{P}_A
--\boldsymbol{q}_s\right\|^2.
+H_{\alpha\beta}=\boldsymbol x_{,\alpha}\cdot\boldsymbol x_{,\beta}+(\boldsymbol x-\boldsymbol q)\cdot\boldsymbol x_{,\alpha\beta} \tag{NURBS-17}
 ```
 
-With design matrix $`\boldsymbol{N}_{sA}=R_A(\boldsymbol{\xi}_s)`$, the normal
-equations are
+Here $`H_{\alpha\beta}`$ is the exact parameter-space Hessian of (NURBS-15). The second term contains surface curvature and cannot be discarded in an exact projection derivative.
 
 ```math
-(\boldsymbol{N}^T\boldsymbol{W}\boldsymbol{N})\boldsymbol{P}
-=\boldsymbol{N}^T\boldsymbol{W}\boldsymbol{Q}.
+\boldsymbol H\Delta\boldsymbol\xi=-\boldsymbol g \tag{NURBS-18}
 ```
 
-When the sample parameters are also unknown, projection and control-point
-updates are alternated or combined in a Gauss--Newton iteration.
-
-## Surface distortion energies
-
-Let the singular values of a two-dimensional surface deformation gradient be
-$`\sigma_1,\sigma_2>0`$. The as-similar-as-possible energy is
+Here $`\Delta\boldsymbol\xi`$ is a Newton parameter correction and $`\boldsymbol g,\boldsymbol H`$ are (NURBS-16)–(NURBS-17). Project the trial coordinates to the valid knot domain and compare distinct candidate minima; local Newton convergence does not prove a global closest point.
 
 ```math
-\Psi_{ASAP}
-=\sigma_1^2+\sigma_2^2-2(\sigma_1+\sigma_2)+2
-=(\sigma_1-1)^2+(\sigma_2-1)^2.
+\sum_iN_{i,p}(u)\boldsymbol P_i=\sum_i\widetilde N_{i,p}(u)\widetilde{\boldsymbol P}_i \tag{NURBS-19}
 ```
 
-The MIPS distortion energy is
+Here a tilde identifies basis/control points after knot insertion. The identity is the refinement invariant: knots and coefficients change together while geometry remains fixed. At multiplicity $`m`$, generic continuity is $`C^{p-m}`$.
 
 ```math
-\Psi_{MIPS}
-=\frac{\sigma_1^2+\sigma_2^2}{\sigma_1\sigma_2}.
+E_{\mathrm{fit}}(\boldsymbol P)=\tfrac12\sum_s\omega_s\left\|\sum_AR_A(\boldsymbol\xi_s)\boldsymbol P_A-\boldsymbol q_s\right\|^2 \tag{NURBS-20}
 ```
 
-For control variables $`\boldsymbol{z}`$ and deformation-gradient Jacobian
-$`\boldsymbol{J}_F=\partial\mathrm{vec}\boldsymbol{F}/
-\partial\boldsymbol{z}`$, the chain rule gives
+Here $`\boldsymbol q_s`$ are sample positions, $`\boldsymbol\xi_s`$ fixed sample parameters, $`\omega_s>0`$ fitting weights and $`\boldsymbol P`$ the unknown control points. Fitting weights are distinct from rational weights $`w_A`$.
+
+Setting the derivative of (NURBS-20) with respect to control points to zero
+gives the normal equations below. Unknown sample parameters require alternating
+projection and coefficient updates; they are not fixed in that extended problem.
 
 ```math
-\nabla_{\boldsymbol{z}}\Psi
-=\boldsymbol{J}_F^T\nabla_{\boldsymbol{F}}\Psi,
-\qquad
-\nabla_{\boldsymbol{z}}^2\Psi
-=\boldsymbol{J}_F^T
-\nabla_{\boldsymbol{F}}^2\Psi\,
-\boldsymbol{J}_F
+(\boldsymbol N^T\boldsymbol\Omega\boldsymbol N)\boldsymbol P=\boldsymbol N^T\boldsymbol\Omega\boldsymbol Q \tag{NURBS-21}
 ```
 
-when $`\boldsymbol{F}`$ is affine in $`\boldsymbol{z}`$. Positive-semidefinite
-spectral projection may replace the raw Hessian in a descent solve.
+Here $`N_{sA}=R_A(\boldsymbol\xi_s)`$ is the design matrix, $`\boldsymbol\Omega=\operatorname{diag}(\omega_s)`$, and rows of $`\boldsymbol Q`$ are the samples. A unique unconstrained solution requires sufficient design-matrix rank.
+
+```math
+\Psi_{\mathrm{ASAP}}=(\sigma_1-1)^2+(\sigma_2-1)^2 \tag{NURBS-22}
+```
+
+Here $`\sigma_1,\sigma_2`$ are singular values of a two-dimensional surface deformation map and $`\Psi_\mathrm{ASAP}`$ its implemented distortion density.
+
+```math
+\Psi_{\mathrm{MIPS}}=\frac{\sigma_1^2+\sigma_2^2}{\sigma_1\sigma_2},\qquad \sigma_1\sigma_2>0 \tag{NURBS-23}
+```
+
+Here $`\Psi_\mathrm{MIPS}`$ penalizes distortion of the same local surface map; positive singular values exclude a degenerate patch.
+
+```math
+\nabla_{\boldsymbol z}\Psi=\boldsymbol J_F^T\nabla_{\operatorname{vec}\boldsymbol F}\Psi \tag{NURBS-24}
+```
+
+Here $`\boldsymbol z`$ contains optimization variables, $`\boldsymbol F`$ the local deformation map and $`\boldsymbol J_F=\partial\operatorname{vec}\boldsymbol F/\partial\boldsymbol z`$ its Jacobian. The density is (NURBS-22) or (NURBS-23).
+
+```math
+\nabla^2_{\boldsymbol z}\Psi=\boldsymbol J_F^T\nabla^2_{\operatorname{vec}\boldsymbol F}\Psi\boldsymbol J_F,\qquad \boldsymbol F\text{ affine in }\boldsymbol z \tag{NURBS-25}
+```
+
+Here the Hessian and Jacobian are those of (NURBS-24). For a nonlinear map, the additional contraction of the density gradient with the second derivative of $`\boldsymbol F`$ is required. Spectral PSD projection changes the search matrix, not the density.
+
+## Computational sequence
+
+| Operation / stage | Read and evaluate | Write and next consumer |
+| --- | --- | --- |
+| 1. Basis coefficients | Locate the active nonzero knot span; evaluate (NURBS-1)–(NURBS-3), then tensor products and rational normalization (NURBS-4)–(NURBS-6). `coefficient` returns the active rational weights. | Active control indices and dimensionless basis values, with the final-endpoint convention applied before recursion. |
+| 2. Point and derivative sampling | `single_point` contracts coefficients with control positions (NURBS-7). `coefficient_derivate` / `coefficient_second_derivate` apply (NURBS-8)–(NURBS-9), then `derivative` / `second_derivative` contract (NURBS-10)–(NURBS-11). | Position, tangents and curvature derivatives at the same parameter; derive normal/measure by (NURBS-12)–(NURBS-14) only for regular geometry. |
+| 3. Closest-point iteration | `projection` evaluates distance (NURBS-15), parameter gradient/Hessian (NURBS-16)–(NURBS-17), then correction (NURBS-18), restricted to the valid parameter domain/free coordinates. | Candidate closest coordinates; compare span, edge and corner candidates before returning a closest point. Local convergence alone is not a global certificate. |
+| 4. Refinement alternative | `insert_knot` / `refine_knot` update knots and homogeneous control coefficients together to satisfy (NURBS-19). | New basis/controls/weights representing the same geometry. Consumers rebuild their quadrature/contact caches; old basis indices cannot be reused unchanged. |
+| 5. Fitting alternative | With sample parameters fixed, assemble the design matrix and weighted objective (NURBS-20), solve (NURBS-21), and update control positions. If parameters are unknown, project samples again and repeat. | New fitted geometry and residual; design rank/constraints determine uniqueness. |
+| 6. Distortion optimization | Evaluate local deformation and density (NURBS-22) or (NURBS-23); pull gradient/Hessian through (NURBS-24)–(NURBS-25), then use the owning constrained optimizer. | Trial control/weight update. Reevaluate the actual density/domain at each trial; a PSD search matrix does not redefine that density. |
 
 ## Package layout
 

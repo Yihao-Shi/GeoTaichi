@@ -11,12 +11,15 @@
 
 ## 1. Contract rule
 
-Create the contract before writing a materially new model. It captures the
-physical problem independently of the final API dictionaries and prevents an
-agent from silently selecting material, contact, drainage, restraint, or units.
+Resolve this physical checklist before writing a materially new model. For an
+ordinary example, keep physical inputs directly in its Python script and
+acceptance/postprocessing in a separate evaluation script. Do not create a JSON
+configuration, model-contract sidecar or example README.
 
-Copy `assets/model-contract.json` and validate it with
-`scripts/validate_model_contract.py`.
+The fields below remain useful planning information. Their JSON schema and
+`validate_model_contract.py` apply when an explicitly requested Blender/MCP/
+SolverJob integration needs that exchange boundary. The contract-driven assets
+and external factories belong to that integration, not ordinary example layout.
 
 ## 2. Required fields
 
@@ -105,8 +108,9 @@ Choose at least one result that can falsify the model, for example:
 Specify an expected value or bounded trend and a tolerance justified by
 precision, scale, conditioning, and discretization error.
 
-Before execution, declare every solver-specific invariant used by the scorer in
-`validation.invariants`. Each entry contains a rubric `kind`, machine-readable
+Before execution, declare the ordinary example’s invariants, expected values
+and tolerances in its separate evaluation script. For an explicit scoring/job
+bundle, declare the invariants in `validation.invariants`. Each entry contains a rubric `kind`, machine-readable
 `expectation`, machine-readable `tolerance`, and the physical/numerical `basis`
 for that tolerance. Evidence files must repeat the same expected value and
 tolerance exactly. This binding prevents an agent from changing acceptance

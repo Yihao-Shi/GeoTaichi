@@ -158,7 +158,7 @@ second-level threshold.
 
 
 For the current sensitive-clay paper validation, use the fixed-grid DP case
-contract and README. Do not configure AdaptiveGrid while validating this
+Python model inputs and separate evaluation. Do not configure AdaptiveGrid while validating this
 baseline. Section 4.3 prescribes cohesion 20/4 kPa and slope -50 kPa; the
 zero-friction/dilation Inscribed DP control has sqrt(J2)=c and accumulated
 strain endpoint 0.32. This is a DP approximation to the paper's Tresca model.

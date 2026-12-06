@@ -573,6 +573,28 @@ python -m black --check path/to/changed_file.py
 
 ## 12. Examples and documentation
 
+### Module README theory chapters
+
+- Present the mathematical model in dependency order: assumptions and governing equations, spatial discretization, time discretization/nonlinear solution, then the computational sequence. For static geometry or algebra modules, state the mathematical problem and iteration variable instead of inventing a physical evolution equation.
+- State configuration, stress/strain measures, phase-volume conventions, signs, boundary/initial conditions, and closure assumptions before using them. Introduce a simpler parent model before its extension; in MPM, derive single-phase incompressible MAC projection before semi-implicit two-phase projection.
+- Display one equation per source line and per math block. A domain restriction or range belonging to that equation may share its line. Define every newly used symbol directly below the equation, including units or index spaces where ambiguous; do not rely on unexplained code variable names.
+- Number equations locally and connect derivation steps explicitly: state which relation is substituted into which balance or constraint to obtain the next equation. Omit routine algebra, but retain assumptions, approximations, boundary terms and terms deliberately discarded. Before a matrix system or closed-form update, write the discrete balance/constraint, identify its unknowns and fixed inputs, and state the elimination or substitution that produces the result. Distinguish a chosen empirical/algorithmic closure from a derived identity.
+- End each numerical formulation with ordered computational steps that identify the equations evaluated and the corresponding operation or a small number of actual callable names. Keep Python file paths, API options, backend notes, migration history and verification commands outside the theory chapter; shared-law links may avoid duplicate closure derivations only when every consumer-specific evolution law and discrete transfer remains explicit.
+- Trace those steps through the actual driver and kernels. For each stage state the input location/time level, evaluated equations, output fields and next consumer. Explain normalized momentum/force fields that change meaning, frozen versus overwritten intermediates, pressure increments versus total pressure, boundary reapplication, inner/outer loops and acceptance/commit. Distinguish numerical branches with different operators or ordering; a slip-decay identity, a list of formula numbers or a generic Newton summary alone does not document the implemented algorithm.
+- Keep prose functional: each sentence must define an assumption/symbol, connect a derivation, specify an approximation/domain, or identify an executed operation and its data. Remove table-reading introductions, repeated background, repeated warnings and explanations already stated in the adjacent equation or stage. Preserve necessary numerical conditions when shortening text.
+- A mathematical rewrite must be traced to the current implementation and maintained numerical checks. Do not replace an implemented stencil, stress measure, drag correlation or stopping criterion by a superficially similar textbook formula.
+
+Before reorganizing a theory chapter, inventory its existing equations and
+retain every governing, closure, evolution, discretization and diagnostic
+relation. Merge only mathematical duplicates with an explicit equivalent
+relation; a link to another module alone does not replace a module-specific
+surface/state evolution law. Integrate restored equations at their derivation
+point, with definitions before use and derivatives beside the energy, balance
+or constraint they differentiate. Do not append detached supplemental formula
+lists: review the dependency chain as well as the equation inventory, then
+connect each formulation to its computational steps. Check display and inline math with strict KaTeX
+parsing, scan for control-character escapes and tabs inside math, and preserve referenced anchors. Use raw strings for generated LaTeX, including inline prose math; a tab from `\t` can parse without representing the intended symbol.
+
 ### 12.1 Documentation synchronization gate
 
 Every feature addition, behavior change, bug fix that changes observable behavior, public API change, configuration
@@ -623,6 +645,14 @@ instead of retaining a dormant compatibility layer.
   API/theory material.
 - Inspect one to three adjacent examples and follow their facade, call order, naming, and output style.
 - Examples use public APIs, only necessary non-default options, repository-relative assets, and a bounded problem size.
+- Ordinary examples are one self-contained Python model script with parameters, geometry, materials, boundaries,
+  solver calls and execution defined directly in Python. Do not add a configuration/model-contract JSON or an
+  example README. Do not route an ordinary example through a contract-driven launcher or a separate model factory.
+- Put postprocessing, benchmark comparison, acceptance criteria and evaluation reports in a separate evaluation
+  script (use the existing `draw/` location when present). The model writes physical output; it does not score its
+  own results or automatically launch evaluation. Keep essential input/state validation in the model.
+- JSON exchange contracts remain available only for an explicitly requested Blender/MCP/SolverJob integration;
+  they are not mandatory sidecars for examples. Preserve existing results and externally supplied geometry/data.
 - Each module owns a self-contained example script. Do not import another example or dispatch to it via `runpy`,
   `exec`, or dynamic loading. Keep scene geometry, initialization, boundaries, solver setup, output, and run logic
   in that script; ordinary library imports are allowed. Shared solver algorithms remain in `src/`.

@@ -50,7 +50,7 @@ destabilize the recurrence of strongly scaled nonsymmetric IPC systems.
 Lagged forward solves in `AffineBodyEngine` retain all 12 degrees of freedom
 of each body's four control points in its principal block: HashTriplet uses
 `preconditioner_group_size=4`, and COO (including the legacy MatrixFree selection)
-uses the same device `BlockJacobi` factorization. FEM--ABD (HashTriplet and COO) and Direct MPM--ABD
+uses the same device `BlockJacobi` factorization. FEM--ABD (HashTriplet and COO) and finite-strain MPM--ABD
 use the same device `BlockJacobi`: the affine-control prefix has complete
 12-DOF body blocks and the remaining grid nodes have 3-DOF blocks.
 `preconditioner_group_nodes` marks that prefix in block rows; omitting it
@@ -103,280 +103,323 @@ the same.
 Both mixture MGPCG variants reuse the graph dispatch while retaining their
 own stencils, signed pressure operators and breakdown thresholds.
 
-## Matching linear and Newton tolerances
+<a id="matching-linear-and-newton-tolerances"></a>
 
-A fixed absolute residual tolerance has units and must match the nonlinear
-motion criterion. For BackwardEuler projected ABD with assembled matrix
-`A = M + K`, positive-definite inertial mass `M` and `K >= 0`, the remaining
-linear error satisfies
+## Mathematical problem and assumptions
 
-```text
-max_i |b_i A^-1 r| / dt
-    <= sqrt(max_i(b_i M^-1 b_i^T) / lambda_min(M)) * ||r||_2 / dt.
-```
-
-Here `b_i` maps affine controls to one surface coordinate and `r = rhs - A*x`
-is the true, unpreconditioned residual. The immutable mass and basis, together
-with the minimum allowed timestep, give a case-specific fixed linear tolerance
-below a chosen fraction of the Newton velocity tolerance. This does not adapt
-or relax a tolerance during a solve. The cube example explicitly uses Newton
-`0.05 m/s` with PCG absolute `1e-10`, giving a minimum-step linear velocity
-bound of `1.2e-3 m/s`. The bunny example uses Newton `1e-5 m/s` with PCG
-absolute `1e-12`, giving a bound of `9.9e-7 m/s`. Its strong orthogonality
-penalty requires tighter rotation corrections; the complete 4 s CUDA trajectory
-is still under validation in the owning example.
-Static systems and nonsymmetric or unprojected tangents need a different error
-bound; this argument is not a universal absolute tolerance for every solver.
-Other time integrators use their actual `dv/dq` factor in place of `1/dt`.
-
-## Sparse block assembly
-
-Let $`\mathcal I_e(a)`$ map local degree of freedom $`a`$ of element or contact
-stencil $`e`$ to a global block row. Assembly is the additive scatter
+The linear subproblem is algebraic. Its matrix comes from the owning spatial
+and time discretization; Krylov iteration count is not physical time. Strong
+Dirichlet constraints must be eliminated consistently from both matrix and
+right-hand side before a symmetric solve is claimed.
 
 ```math
-\boldsymbol{A}_{IJ}
-=\sum_e\sum_{a,b}
-[\mathcal I_e(a)=I]
-[\mathcal I_e(b)=J]\,
-\boldsymbol{A}_{ab}^{e},
+\boldsymbol A\boldsymbol x=\boldsymbol b \tag{LIN-1}
 ```
+
+Here $`\boldsymbol A`$ is the assembled or matrix-free linear operator, $`\boldsymbol x`$ the unknown increment/field, and $`\boldsymbol b`$ its right-hand side. Their units are determined by the consuming mechanical or pressure equation.
 
 ```math
-\boldsymbol{b}_{I}
-=\sum_e\sum_a
-[\mathcal I_e(a)=I],\boldsymbol{b}_a^e.
+\boldsymbol r(\boldsymbol x)=\boldsymbol b-\boldsymbol A\boldsymbol x \tag{LIN-2}
 ```
 
-Raw triplets with the same coordinate are therefore reduced by
+Here $`\boldsymbol r`$ is the true physical residual of (LIN-1). A preconditioned residual or an equilibrated residual is a different quantity.
+
+PCG requires a symmetric positive-definite operator on the free unknowns and
+a symmetric positive-definite preconditioner. BiCGSTAB admits nonsymmetry but
+still requires well-defined, nonsingular preconditioning and nonzero recurrence
+denominators. Neither method turns an inconsistent or singular model into a
+well-posed problem.
+
+## Spatial assembly and preconditioning
+
+Assembly substitutes each local-to-global unknown map into the element/contact
+bilinear form and sums contributions. This gives:
 
 ```math
-(I,J,\boldsymbol{A}_{IJ}^{(1)}),\ldots,
-(I,J,\boldsymbol{A}_{IJ}^{(m)})
-\longmapsto
-\left(I,J,\sum_{q=1}^{m}\boldsymbol{A}_{IJ}^{(q)}\right).
+\boldsymbol A_{IJ}=\sum_e\sum_{a,b}[\mathcal I_e(a)=I][\mathcal I_e(b)=J]\boldsymbol A^e_{ab} \tag{LIN-3}
 ```
 
-For block vector $`\boldsymbol{x}`$, matrix--vector multiplication is
+Here $`e`$ indexes an element/contact stencil, $`a,b`$ local block indices, $`I,J`$ global block indices, $`\mathcal I_e`$ the local-to-global map and brackets an indicator. $`\boldsymbol A^e_{ab}`$ is a local matrix block.
 
 ```math
-(\boldsymbol{A}\boldsymbol{x})_I
-=\sum_J\boldsymbol{A}_{IJ}\boldsymbol{x}_J.
+\boldsymbol b_I=\sum_e\sum_a[\mathcal I_e(a)=I]\boldsymbol b_a^e \tag{LIN-4}
 ```
 
-If only one triangle of a symmetric matrix is stored, every off-diagonal
-block contributes both
-$`\boldsymbol{A}_{IJ}\boldsymbol{x}_J`$ and
-$`\boldsymbol{A}_{IJ}^{T}\boldsymbol{x}_I`$. A block-Jacobi preconditioner
-uses
+Here $`\boldsymbol b_a^e`$ is a local right-hand-side block; all index maps are those of (LIN-3). This additive reduction must include duplicate coordinates.
 
 ```math
-\boldsymbol{M}^{-1}
-=\mathrm{blockdiag}(\boldsymbol{A}_{00}^{-1},
-\boldsymbol{A}_{11}^{-1},\ldots).
+(\boldsymbol A\boldsymbol x)_I=\sum_J\boldsymbol A_{IJ}\boldsymbol x_J \tag{LIN-5}
 ```
 
-## Preconditioned conjugate gradients
+Here $`\boldsymbol x_J`$ is block $`J`$ of the vector. COO, CSR, reduced block triplets and matrix-free evaluation must represent this same operator action.
 
-For a symmetric positive-definite system
-$`\boldsymbol{A}\boldsymbol{x}=\boldsymbol{b}`$, start with
+A stored strict upper-triangular block contributes to both rows through the
+block and its transpose. This reduction is valid only for an actually symmetric
+operator. In particular, a nonsymmetric friction or plastic tangent cannot be
+made exact merely by mirroring its upper triangle.
 
 ```math
-\boldsymbol{r}_0=\boldsymbol{b}-\boldsymbol{A}\boldsymbol{x}_0,
-\qquad
-\boldsymbol{z}_0=\boldsymbol{M}^{-1}\boldsymbol{r}_0,
-\qquad
-\boldsymbol{p}_0=\boldsymbol{z}_0.
+\boldsymbol M^{-1}=\operatorname{blockdiag}(\boldsymbol A_{B_1B_1}^{-1},\ldots,\boldsymbol A_{B_mB_m}^{-1}) \tag{LIN-6}
 ```
 
-One PCG iteration is
+Here $`B_j`$ is a chosen group of degrees of freedom and $`\boldsymbol M^{-1}`$ the block-Jacobi inverse action. A body block can include several vector nodes. Blocks are taken from the final constrained operator, including contact terms.
+
+Positive blocks may use Cholesky; nonsymmetric blocks need a suitable LU
+solve. A singular or invalid factor is a failure, not a zero correction.
+Diagonal equilibration changes coordinates, not the physical system:
 
 ```math
-\alpha_k
-=\frac{\boldsymbol{r}_k^T\boldsymbol{z}_k}
-{\boldsymbol{p}_k^T\boldsymbol{A}\boldsymbol{p}_k},
-\qquad
-\boldsymbol{x}_{k+1}=\boldsymbol{x}_k+\alpha_k\boldsymbol{p}_k,
+D_{ii}=\begin{cases}|A_{ii}|^{-1/2},&A_{ii}\neq0,\\1,&A_{ii}=0,\end{cases} \tag{LIN-7}
 ```
+
+Here $`\boldsymbol D`$ is a positive diagonal scale and $`A_{ii}`$ a scalar diagonal entry of the unscaled matrix. The unit fallback avoids dividing by a zero diagonal; it does not repair singularity.
 
 ```math
-\boldsymbol{r}_{k+1}
-=\boldsymbol{r}_k-\alpha_k\boldsymbol{A}\boldsymbol{p}_k,
-\qquad
-\boldsymbol{z}_{k+1}=\boldsymbol{M}^{-1}\boldsymbol{r}_{k+1},
+(\boldsymbol D\boldsymbol A\boldsymbol D)\boldsymbol z=\boldsymbol D\boldsymbol b \tag{LIN-8}
 ```
+
+Here $`\boldsymbol z`$ is the equilibrated unknown and $`\boldsymbol D`$ is (LIN-7). This equation is obtained by substituting $`\boldsymbol x=\boldsymbol D\boldsymbol z`$ into (LIN-1) and multiplying by $`\boldsymbol D`$.
 
 ```math
-\beta_k
-=\frac{\boldsymbol{r}_{k+1}^T\boldsymbol{z}_{k+1}}
-{\boldsymbol{r}_k^T\boldsymbol{z}_k},
-\qquad
-\boldsymbol{p}_{k+1}=\boldsymbol{z}_{k+1}+\beta_k\boldsymbol{p}_k.
+\boldsymbol x=\boldsymbol D\boldsymbol z \tag{LIN-9}
 ```
 
-Convergence is decided from the true Euclidean residual, not the
-preconditioned recurrence scalar:
+Here $`\boldsymbol x`$ is the recovered physical unknown. Convergence is verified with (LIN-2), not only with the residual of (LIN-8).
+
+## Iterative solution
+
+### Preconditioned conjugate gradients
+
+Initialize the residual by (LIN-2), then apply the preconditioner:
 
 ```math
-\|\boldsymbol{b}-\boldsymbol{A}\boldsymbol{x}_k\|_2
-\leq
-\max\left(\varepsilon_{abs},
-\varepsilon_{rel}\|\boldsymbol{r}_0\|_2\right).
+\boldsymbol z_0=\boldsymbol M^{-1}\boldsymbol r_0 \tag{LIN-10}
 ```
 
-Periodic residual replacement recomputes
-$`\boldsymbol{r}=\boldsymbol{b}-\boldsymbol{A}\boldsymbol{x}`$ to prevent
-finite-precision drift in stiff systems.
+Here subscript $`0`$ denotes the initial iterate, $`\boldsymbol r_0=\boldsymbol r(\boldsymbol x_0)`$ and $`\boldsymbol z_0`$ its preconditioned residual.
 
-### Choosing fixed tolerances
+```math
+\boldsymbol p_0=\boldsymbol z_0 \tag{LIN-11}
+```
 
-An absolute residual threshold has the units and scale of the assembled right-hand
-side. Multiplying both $`A`$ and $`b`$ by a positive constant leaves the solution
-unchanged but scales that residual. The relative term above preserves this
-uniform-scaling invariance when it controls the threshold. Both tolerance
-parameters are fixed before the solve; iteration exhaustion does not relax them.
-The public controls reach both the forward and supported adjoint device solves:
+Here $`\boldsymbol p_0`$ is the initial search direction; $`\boldsymbol z_0`$ comes from (LIN-10).
 
-| Solver entry | Absolute residual keyword | Relative residual keyword |
+For an SPD operator, (LIN-1) is stationarity of the quadratic objective:
+
+```math
+\mathcal E(\boldsymbol x)=\tfrac12\boldsymbol x^T\boldsymbol A\boldsymbol x-\boldsymbol b^T\boldsymbol x \tag{LIN-D1}
+```
+
+Here $`\mathcal E`$ is an algebraic objective, $`\boldsymbol A\succ0`$ the constrained operator and $`\boldsymbol b`$ its right-hand side. Its negative gradient is the true residual (LIN-2).
+
+Set the derivative along the current search direction to zero:
+
+```math
+-\boldsymbol p_k^T\boldsymbol r_k+\alpha_k\boldsymbol p_k^T\boldsymbol A\boldsymbol p_k=0 \tag{LIN-D2}
+```
+
+Here $`\alpha_k`$ is the line minimizer and $`\boldsymbol p_k`$ the PCG direction. The conjugate-direction recurrence gives $`\boldsymbol p_k^T\boldsymbol r_k=\boldsymbol z_k^T\boldsymbol r_k`$; substitute that identity and divide by the positive directional curvature to obtain (LIN-12).
+
+Each recurrence uses the preceding line's updated values; $`k`$ is an algebraic iteration index.
+
+```math
+\alpha_k=\frac{\boldsymbol r_k^T\boldsymbol z_k}{\boldsymbol p_k^T\boldsymbol A\boldsymbol p_k} \tag{LIN-12}
+```
+
+Here $`\alpha_k`$ is the line coefficient, $`\boldsymbol r_k`$ residual, $`\boldsymbol z_k`$ preconditioned residual and $`\boldsymbol p_k`$ search direction. SPD assumptions make the denominator positive for a nonzero direction.
+
+```math
+\boldsymbol x_{k+1}=\boldsymbol x_k+\alpha_k\boldsymbol p_k \tag{LIN-13}
+```
+
+Here $`\boldsymbol x_{k+1}`$ is the updated unknown; $`\alpha_k,\boldsymbol p_k`$ are those of (LIN-12).
+
+```math
+\boldsymbol r_{k+1}=\boldsymbol r_k-\alpha_k\boldsymbol A\boldsymbol p_k \tag{LIN-14}
+```
+
+Here $`\boldsymbol r_{k+1}`$ is the recursively updated residual. Substituting (LIN-13) into (LIN-2) proves the relation in exact arithmetic.
+
+```math
+\boldsymbol z_{k+1}=\boldsymbol M^{-1}\boldsymbol r_{k+1} \tag{LIN-15}
+```
+
+Here $`\boldsymbol z_{k+1}`$ is the newly preconditioned residual; $`\boldsymbol M`$ is held fixed during the standard PCG recurrence.
+
+Choose the next direction to satisfy $`\boldsymbol p_k^T\boldsymbol A\boldsymbol p_{k+1}=0`$. Substitute (LIN-17), then use the residual update (LIN-14) and fixed-preconditioner residual orthogonality; collecting the coefficient gives (LIN-16):
+
+```math
+\beta_k=\frac{\boldsymbol r_{k+1}^T\boldsymbol z_{k+1}}{\boldsymbol r_k^T\boldsymbol z_k} \tag{LIN-16}
+```
+
+Here $`\beta_k`$ is the conjugacy coefficient, distinct from any Newmark integration parameter.
+
+```math
+\boldsymbol p_{k+1}=\boldsymbol z_{k+1}+\beta_k\boldsymbol p_k \tag{LIN-17}
+```
+
+Here $`\boldsymbol p_{k+1}`$ is the next conjugate direction, using the values from (LIN-15)–(LIN-16).
+
+### BiCGSTAB for nonsymmetric systems
+
+Choose a fixed shadow residual, initialize the first search direction with the
+residual, and apply the recurrence below. With right preconditioning, an
+operator product means applying the matrix to the preconditioned direction;
+the physical iterate is updated with that same preconditioned direction.
+
+```math
+\rho_k=\widehat{\boldsymbol r}^{T}\boldsymbol r_{k-1} \tag{LIN-18}
+```
+
+Here $`\widehat{\boldsymbol r}`$ is the fixed shadow residual, usually the initial residual, and $`\rho_k`$ an iteration scalar, not material density.
+
+```math
+\beta_k=\frac{\rho_k\alpha_{k-1}}{\rho_{k-1}\omega_{k-1}} \tag{LIN-19}
+```
+
+Here $`\alpha_{k-1},\omega_{k-1}`$ are the previous BiCGSTAB coefficients and $`\beta_k`$ its direction coefficient. Zero denominators are breakdowns.
+
+```math
+\boldsymbol p_k=\boldsymbol r_{k-1}+\beta_k(\boldsymbol p_{k-1}-\omega_{k-1}\boldsymbol v_{k-1}) \tag{LIN-20}
+```
+
+Here $`\boldsymbol p_k`$ is the unpreconditioned search direction and $`\boldsymbol v_{k-1}`$ the previous matrix product. For the first iteration use $`\boldsymbol p_1=\boldsymbol r_0`$.
+
+```math
+\boldsymbol y_k=\boldsymbol M^{-1}\boldsymbol p_k \tag{LIN-21}
+```
+
+Here $`\boldsymbol y_k`$ is the right-preconditioned direction; taking $`\boldsymbol M=\boldsymbol I`$ gives unpreconditioned BiCGSTAB.
+
+```math
+\boldsymbol v_k=\boldsymbol A\boldsymbol y_k \tag{LIN-22}
+```
+
+Here $`\boldsymbol v_k`$ is the matrix action used in the first stage of iteration $`k`$.
+
+The first stage imposes $`\widehat{\boldsymbol r}^{T}\boldsymbol s_k=0`$. Insert (LIN-24), replace the old shadow product by (LIN-18), and solve for the step coefficient:
+
+```math
+\alpha_k=\frac{\rho_k}{\widehat{\boldsymbol r}^{T}\boldsymbol v_k} \tag{LIN-23}
+```
+
+Here $`\alpha_k`$ is the first-stage correction coefficient; the shadow residual and $`\rho_k`$ are (LIN-18).
+
+```math
+\boldsymbol s_k=\boldsymbol r_{k-1}-\alpha_k\boldsymbol v_k \tag{LIN-24}
+```
+
+Here $`\boldsymbol s_k`$ is the intermediate residual. If it already meets the true-residual criterion after updating the physical iterate, the second stage is unnecessary.
+
+```math
+\boldsymbol z_k=\boldsymbol M^{-1}\boldsymbol s_k \tag{LIN-25}
+```
+
+Here $`\boldsymbol z_k`$ is the preconditioned intermediate residual, distinct from PCG notation in (LIN-10).
+
+```math
+\boldsymbol t_k=\boldsymbol A\boldsymbol z_k \tag{LIN-26}
+```
+
+Here $`\boldsymbol t_k`$ is the second-stage matrix product.
+
+The second stage minimizes $`\|\boldsymbol s_k-\omega\boldsymbol t_k\|_2^2/2`$. Setting its scalar derivative $`-\boldsymbol t_k^T\boldsymbol s_k+\omega\boldsymbol t_k^T\boldsymbol t_k`$ to zero gives:
+
+```math
+\omega_k=\frac{\boldsymbol t_k^T\boldsymbol s_k}{\boldsymbol t_k^T\boldsymbol t_k} \tag{LIN-27}
+```
+
+Here $`\omega_k`$ minimizes the intermediate residual along $`\boldsymbol t_k`$. A zero squared norm is a breakdown unless convergence has already been established.
+
+```math
+\boldsymbol x_k=\boldsymbol x_{k-1}+\alpha_k\boldsymbol y_k+\omega_k\boldsymbol z_k \tag{LIN-28}
+```
+
+Here $`\boldsymbol x_k`$ is the physical iterate and $`\boldsymbol y_k,\boldsymbol z_k`$ are (LIN-21), (LIN-25).
+
+```math
+\boldsymbol r_k=\boldsymbol s_k-\omega_k\boldsymbol t_k \tag{LIN-29}
+```
+
+Here $`\boldsymbol r_k`$ is the recursive residual. Substituting (LIN-28) into (LIN-2) gives this relation in exact arithmetic.
+
+### Multigrid and stopping conditions
+
+A multigrid V-cycle approximately solves the residual equation by smoothing
+high-frequency error and transferring the remaining defect to coarser levels.
+
+```math
+\boldsymbol A_\ell\boldsymbol e_\ell=\boldsymbol b_\ell-\boldsymbol A_\ell\boldsymbol x_\ell \tag{LIN-30}
+```
+
+Here $`\ell`$ is a grid level, $`\boldsymbol e_\ell`$ its unknown error correction, and $`\boldsymbol A_\ell,\boldsymbol b_\ell,\boldsymbol x_\ell`$ its operator, right-hand side and current iterate.
+
+```math
+\boldsymbol r_{\ell+1}=\boldsymbol R_\ell(\boldsymbol b_\ell-\boldsymbol A_\ell\boldsymbol x_\ell) \tag{LIN-31}
+```
+
+Here $`\boldsymbol R_\ell`$ restricts a fine-level residual to the next coarse level and $`\boldsymbol r_{\ell+1}`$ is the coarse right-hand side.
+
+```math
+\boldsymbol x_\ell\leftarrow\boldsymbol x_\ell+\boldsymbol P_\ell\boldsymbol e_{\ell+1} \tag{LIN-32}
+```
+
+Here $`\boldsymbol P_\ell`$ prolongates the coarse correction. Pre/post smoothing and transfer choices must preserve the SPD preconditioner requirements when the V-cycle is used inside PCG.
+
+```math
+\boldsymbol x^{m+1}=\boldsymbol x^m+\omega\boldsymbol D^{-1}(\boldsymbol b-\boldsymbol A\boldsymbol x^m) \tag{LIN-33}
+```
+
+Here $`m`$ is a Jacobi smoothing iteration, $`\boldsymbol D`$ the matrix diagonal and $`\omega`$ its damping factor. This $`\boldsymbol D`$ is not the equilibration scale in (LIN-7). Red–black Gauss–Seidel instead updates the two grid colors successively.
+
+```math
+\|\boldsymbol b-\boldsymbol A\boldsymbol x_k\|_2\leq\max(\varepsilon_{\mathrm{abs}},\varepsilon_{\mathrm{rel}}\|\boldsymbol r_0\|_2) \tag{LIN-34}
+```
+
+Here $`\varepsilon_\mathrm{abs}\geq0`$ has residual units, $`\varepsilon_\mathrm{rel}\geq0`$ is dimensionless and $`\boldsymbol r_0`$ is the initial true residual. At least one effective tolerance is required. Both thresholds remain fixed during the solve.
+
+Roundoff can separate recursive and true residuals. Recompute (LIN-2) before
+acceptance; an unsuccessful check requires continued iteration or a checked
+restart, not a relaxed tolerance. A preconditioned squared-norm ratio is not
+the Euclidean relative tolerance in (LIN-34).
+
+For a conservative dynamic subproblem with positive inertial matrix and a
+positive-semidefinite projected stiffness, an inner residual can be related
+to a represented velocity error:
+
+```math
+\boldsymbol A=\boldsymbol M+\boldsymbol K,\qquad \boldsymbol M\succ0,\ \boldsymbol K\succeq0 \tag{LIN-35}
+```
+
+Here $`\boldsymbol M`$ is the inertial matrix in the assembled system and $`\boldsymbol K`$ its remaining PSD contribution. They need not be unscaled physical mass/stiffness matrices; the consuming time discretization fixes their scaling.
+
+Since (LIN-35) implies $`\boldsymbol A^{-1}\preceq\boldsymbol M^{-1}`$, apply Cauchy–Schwarz in the inverse-operator metric:
+
+```math
+|\boldsymbol B_i\boldsymbol A^{-1}\boldsymbol r|\leq\sqrt{\boldsymbol B_i\boldsymbol A^{-1}\boldsymbol B_i^T}\sqrt{\boldsymbol r^T\boldsymbol A^{-1}\boldsymbol r} \tag{LIN-D3}
+```
+
+Here $`\boldsymbol B_i`$ maps unknown error to one represented displacement component. Bound the first factor by $`\sqrt{\boldsymbol B_i\boldsymbol M^{-1}\boldsymbol B_i^T}`$ and the second by $`\|\boldsymbol r\|_2/\sqrt{\lambda_{min}(\boldsymbol M)}`$, then divide by the backward-Euler step to obtain (LIN-36).
+
+```math
+\frac{|\boldsymbol B_i\boldsymbol A^{-1}\boldsymbol r|}{\Delta t}\leq\frac{1}{\Delta t}\sqrt{\frac{\boldsymbol B_i\boldsymbol M^{-1}\boldsymbol B_i^T}{\lambda_{\min}(\boldsymbol M)}}\,\|\boldsymbol r\|_2 \tag{LIN-36}
+```
+
+Here $`\boldsymbol B_i`$ maps unknown error to one physical displacement component, $`\Delta t`$ is the backward-Euler displacement-to-velocity scale and $`\lambda_{\min}`$ the smallest eigenvalue. The bound follows from (LIN-35), the inverse-order inequality and Cauchy–Schwarz. Other integrators use their actual displacement-to-velocity factor; static, nonsymmetric or unprojected systems do not satisfy these assumptions automatically.
+
+## Computational sequence and equation correspondence
+
+| Stage / actual operation | Read and evaluate | Write and next consumer |
 | --- | --- | --- |
-| ABD | `linear_tolerance` | `linear_relative_tolerance` |
-| FEM, IGA, Direct MPM, FEM--ABD, FEM--MPM | `linear_solver_tolerance` | `linear_solver_relative_tolerance` |
-| Direct IPC-MPM / Direct MPM--ABD | MPM child's `linear_solver_tolerance` | MPM child's `linear_solver_relative_tolerance` |
-| Native MPM `set_implicit_solver_parameters` | `residual_tolerance` | `linear_solver_relative_tolerance` |
-| Monolithic IGA--MPM | `monolithic_linear_solver_tolerance` | `monolithic_linear_solver_relative_tolerance` |
+| 1. `reset_system` and assembly | Clear transient values; scatter local blocks/RHS through (LIN-3)–(LIN-4), using the current local-to-global maps and optional installed fixed pattern. | Raw additive blocks; duplicate coordinates are not yet distinct physical interactions. |
+| 2. Constraints and `finalize_taichi_assembly` | Impose prescribed components consistently in matrix and RHS, reduce duplicate blocks and finalize active coordinates. | The physical operator for (LIN-1), shared by `matvec` (LIN-5) and the final residual check. Symmetric mirroring is used only for a truly symmetric operator. |
+| 3. Coordinate/preconditioner setup | Extract final constrained principal blocks (LIN-6). If equilibration is selected, form (LIN-7)–(LIN-8) while retaining the original operator. | Preconditioner factors and optional scaled unknown. Singular/invalid factors fail instead of returning zero correction. |
+| 4. Krylov iteration | `solve` dispatches PCG (LIN-10)–(LIN-17) or BiCGSTAB (LIN-18)–(LIN-29), using the same operator action and supported preconditioner. | New algebraic vector and recursive residual; breakdown scalars are checked before dividing. CUDA's fused graph changes dispatch, not these recurrences. |
+| 5. Optional V-cycle action | For the preconditioner application, smooth by (LIN-33), restrict defect (LIN-30)–(LIN-31), solve/coarsen and prolong correction (LIN-32), then post-smooth. | Approximate inverse action returned to Krylov; the coarse solution is not an independently accepted physical pressure state. |
+| 6. Physical recovery/check | Undo coordinate scaling by (LIN-9), compute original `b - A*x` (LIN-2) and enforce (LIN-34). A failed prospective convergence check continues or uses a checked true-residual restart. | Verified physical correction or failure at the iteration budget. A small scaled/preconditioned residual alone is insufficient. |
+| 7. Return to owner | Leave the verified solution in its field or selected explicit output boundary. | The owning Newton/projection loop separately checks its motion/force/divergence/friction criteria; (LIN-35)–(LIN-36) calibrate only their stated conservative case. |
 
-Zero relative tolerance selects absolute-only stopping; zero absolute tolerance
-selects relative-only stopping when the relative value is positive. Both must be
-finite and non-negative. Newly exposed relative controls default to zero pending
-representative physical calibration; existing FEM/coupling defaults are retained.
-Monolithic IGA--MPM still requires a positive absolute tolerance because some
-of its nonlinear safeguards request an absolute-only inner solve.
-Fully implicit friction can tighten both branches to its existing force-residual
-bound, so a loose linear setting cannot bypass that nonlinear safeguard. This
-does not change the stored user parameters. Pressure solvers retain their own
-pressure-equation controls; nonlinear force, velocity, divergence and friction
-tests are separate from this linear criterion. Direct SciPy factorization has no
-Krylov stopping tolerance.
-
-An explicitly supplied absolute linear threshold selects absolute-only stopping
-unless the same configuration call also supplies a relative threshold. This
-applies to the public entries above, including repeated setter calls: setting
-only an absolute value replaces an earlier relative setting with zero. Supplying
-both values explicitly selects the combined `max(atol, rtol * initial_residual)`
-criterion. Omitted absolute values use the path's existing defaults/settings.
-Native MPM's `residual_tolerance` is a linear threshold; the same keyword on
-Direct MPM controls the outer nonlinear iteration and does not reset its linear
-relative setting.
-
-For a previously validated example, explicitly retain the threshold(s) used by
-that run, along with its outer Newton/friction tolerances, iteration limits,
-time step and integration parameters. A formerly absolute-only example needs
-only its original absolute keyword, not an extra relative-zero keyword. Use the
-run's effective configuration, not today's defaults, as the source. This
-preserves the requested stopping policy; it does not guarantee bitwise
-reproduction across solver or backend changes. A run that failed at its former
-threshold is not a validated reference for that threshold.
-
-A criterion $`|r_k^T M^{-1}r_k| \leq \eta |r_0^T M^{-1}r_0|`$ measures a squared
-preconditioned-norm ratio. For example, $`\eta=10^{-3}`$ corresponds to a norm
-ratio of about 0.0316 for an SPD preconditioner. This differs from GeoTaichi's
-Euclidean relative residual criterion, so these numerical thresholds cannot
-be substituted directly.
-
-Neither relative residual nor a floating-point backward-error bound alone
-certifies the physical correction: $`e=A^{-1}r`$ also depends on conditioning.
-Choose an inner tolerance using representative systems and check the resulting
-surface/node velocity error against the outer Newton target; retain independent
-friction convergence checks where applicable. A tolerance supported by one
-captured contact matrix is case-specific evidence, not a general default for
-ABD, FEM, and their coupling. A stalled solve remains a failure; do not increase
-its threshold until it passes.
-
-## BiCGSTAB for nonsymmetric systems
-
-Choose a fixed shadow residual $`\widehat{\boldsymbol{r}}=\boldsymbol{r}_0`$.
-With $`\rho_k=\widehat{\boldsymbol{r}}^T\boldsymbol{r}_{k-1}`$, the stabilized
-recurrence is
-
-```math
-\beta_k
-=\frac{\rho_k}{\rho_{k-1}}
-\frac{\alpha_{k-1}}{\omega_{k-1}},
-\qquad
-\boldsymbol{p}_k
-=\boldsymbol{r}_{k-1}
-+\beta_k(\boldsymbol{p}_{k-1}-\omega_{k-1}\boldsymbol{v}_{k-1}),
-```
-
-```math
-\boldsymbol{v}_k=\boldsymbol{A}\boldsymbol{p}_k,
-\qquad
-\alpha_k=\frac{\rho_k}
-{\widehat{\boldsymbol{r}}^T\boldsymbol{v}_k},
-\qquad
-\boldsymbol{s}_k=\boldsymbol{r}_{k-1}-\alpha_k\boldsymbol{v}_k,
-```
-
-```math
-\boldsymbol{t}_k=\boldsymbol{A}\boldsymbol{s}_k,
-\qquad
-\omega_k=\frac{\boldsymbol{t}_k^T\boldsymbol{s}_k}
-{\boldsymbol{t}_k^T\boldsymbol{t}_k},
-```
-
-```math
-\boldsymbol{x}_k
-=\boldsymbol{x}_{k-1}+\alpha_k\boldsymbol{p}_k
-+\omega_k\boldsymbol{s}_k,
-\qquad
-\boldsymbol{r}_k=\boldsymbol{s}_k-\omega_k\boldsymbol{t}_k.
-```
-
-Zero denominators or non-finite recurrence coefficients are algebraic
-breakdowns and must not be reported as convergence.
-
-## Geometric multigrid preconditioning
-
-On level $`\ell`$, the residual equation is
-
-```math
-\boldsymbol{A}_{\ell}\boldsymbol{e}_{\ell}
-=\boldsymbol{r}_{\ell},
-\qquad
-\boldsymbol{r}_{\ell}
-=\boldsymbol{b}_{\ell}-\boldsymbol{A}_{\ell}\boldsymbol{x}_{\ell}.
-```
-
-A V-cycle applies pre-smoothing, restricts the defect, solves or repeatedly
-smooths on the coarsest grid, prolongates the correction, and post-smooths:
-
-```math
-\boldsymbol{r}_{\ell+1}
-=\boldsymbol{R}_{\ell}\boldsymbol{r}_{\ell},
-\qquad
-\boldsymbol{e}_{\ell}
-\leftarrow\boldsymbol{e}_{\ell}
-+\boldsymbol{P}_{\ell}\boldsymbol{e}_{\ell+1}.
-```
-
-The resulting approximate inverse acts as the PCG preconditioner. Red--black
-Gauss--Seidel and damped Jacobi use, respectively, color-separated relaxation
-and
-
-```math
-\boldsymbol{x}^{(m+1)}
-=\boldsymbol{x}^{(m)}
-+\omega\boldsymbol{D}^{-1}
-(\boldsymbol{b}-\boldsymbol{A}\boldsymbol{x}^{(m)}),
-\qquad \omega=\frac23.
-```
-
-On CUDA, `MGPCGPoissonSolver` batches its V-cycle and CG updates with Taichi
-graphs. CG coefficients remain on the device; each iteration returns one
-residual/breakdown record. Convergence still requires a fresh `b - A*x`.
-Set `GEOTAICHI_MGPCG_GRAPH=0` to compare with the Python dispatch path.
-`GEOTAICHI_SYNC_TIMERS=0` also removes GPU fences used only for stage timing;
-stage timings then measure submission time rather than GPU execution time.
+Matrix-free evaluation and stored assembly represent (LIN-5). An explicitly selected SciPy solve uses the same physical residual and convergence criteria.
 
 ## HashTriplet example
 

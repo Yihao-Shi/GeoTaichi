@@ -14,64 +14,81 @@ PyOpenGL and does not create a Taichi GGUI window.
 - Orbit/trackball camera controls, domain bounds, lights, and diagnostic text.
 - Solver adapters invoked through existing `run(visualize=True)` paths.
 
-## Camera and instance-transform model
+## Geometric problem and assumptions
 
-Visualization owns no governing mechanical equation; it samples already
-computed solver state. If $`n`$ simulation steps of size $`\Delta t`$ have been
-accepted, the displayed physical time is
-
-```math
-t_n=n\Delta t.
-```
-
-For camera eye $`\boldsymbol{e}`$, target $`\boldsymbol{c}`$, and up hint
-$`\boldsymbol{u}_0`$, define the orthonormal frame
+Rendering samples the accepted mechanical state. It introduces no mechanical
+force or integration rule. Camera frames require a nonzero viewing direction
+and an up hint not parallel to it; particle display radii are positive.
 
 ```math
-\boldsymbol{f}
-=\frac{\boldsymbol{c}-\boldsymbol{e}}
-{\|\boldsymbol{c}-\boldsymbol{e}\|},
-\qquad
-\boldsymbol{r}
-=\frac{\boldsymbol{f}\times\boldsymbol{u}_0}
-{\|\boldsymbol{f}\times\boldsymbol{u}_0\|},
-\qquad
-\boldsymbol{u}=\boldsymbol{r}\times\boldsymbol{f}.
+t_n=t_0+\sum_{j=0}^{n-1}\Delta t_j \tag{VIS-1}
 ```
 
-The camera-to-world pose is
+Here $`t_n`$ is displayed physical time after $`n`$ accepted steps, $`t_0`$ the initial time and $`\Delta t_j`$ accepted step lengths. The constant-step special case is $`t_n=t_0+n\Delta t`$; frame count is not physical time.
+
+## Spatial transformations
+
+Normalize the view direction, form a perpendicular right direction and complete
+the orthonormal frame by a cross product:
 
 ```math
-\boldsymbol{T}_{cw}
-=\begin{bmatrix}
-\boldsymbol{r}&\boldsymbol{u}&-\boldsymbol{f}&\boldsymbol{e}\\[0pt]
-0&0&0&1
-\end{bmatrix}.
+\boldsymbol f=\frac{\boldsymbol c-\boldsymbol e}{\|\boldsymbol c-\boldsymbol e\|} \tag{VIS-2}
 ```
 
-With vertical field of view $`\theta`$, aspect ratio $`a`$, and camera-space point
-$`(x_c,y_c,z_c)`$ in front of the OpenGL camera ($`z_c<0`$), perspective division
-gives
+Here $`\boldsymbol e`$ is the camera eye, $`\boldsymbol c`$ its target and $`\boldsymbol f`$ the unit forward direction.
 
 ```math
-x_{ndc}=\frac{x_c}{-z_c\,a\tan(\theta/2)},
-\qquad
-y_{ndc}=\frac{y_c}{-z_c\tan(\theta/2)}.
+\boldsymbol r=\frac{\boldsymbol f\times\boldsymbol u_0}{\|\boldsymbol f\times\boldsymbol u_0\|} \tag{VIS-3}
 ```
 
-A particle at $`\boldsymbol{x}_p`$ with physical visualization radius $`r_p`$ and
-global scale $`s`$ is rendered by instancing a unit sphere with
+Here $`\boldsymbol u_0`$ is the up hint and $`\boldsymbol r`$ the unit right direction. The denominator must be nonzero.
 
 ```math
-\boldsymbol{T}_p
-=\begin{bmatrix}
-sr_p\boldsymbol{I}_{3\times3}&\boldsymbol{x}_p\\[0pt]
-\boldsymbol{0}^T&1
-\end{bmatrix}.
+\boldsymbol u=\boldsymbol r\times\boldsymbol f \tag{VIS-4}
 ```
 
-These transforms affect only rendering; they never modify the mechanical
-positions, radii, or time integration.
+Here $`\boldsymbol u`$ is the corrected unit up direction; $`\boldsymbol r`$ and $`\boldsymbol f`$ come from (VIS-2)–(VIS-3).
+
+Putting the frame axes into the columns of a rigid transform gives the
+camera-to-world pose. The negative forward column follows the camera's local
+negative-z viewing convention.
+
+```math
+\boldsymbol T_{cw}=\begin{bmatrix}\boldsymbol r&\boldsymbol u&-\boldsymbol f&\boldsymbol e\\0&0&0&1\end{bmatrix} \tag{VIS-5}
+```
+
+Here $`\boldsymbol T_{cw}`$ maps homogeneous camera coordinates to world coordinates. Its inverse maps world points to camera coordinates.
+
+At forward depth $`-z_c`$, similar triangles give vertical frustum half-height $`(-z_c)\tan(\theta/2)`$ and horizontal half-width $`a`$ times that value. Dividing camera coordinates by these bounds gives:
+
+```math
+x_{\mathrm{ndc}}=\frac{x_c}{-z_c\,a\tan(\theta/2)},\qquad z_c<0 \tag{VIS-6}
+```
+
+Here $`x_c,z_c`$ are camera-space coordinates, $`a`$ viewport width divided by height, $`\theta`$ vertical field of view and $`x_\mathrm{ndc}`$ the normalized horizontal coordinate.
+
+```math
+y_{\mathrm{ndc}}=\frac{y_c}{-z_c\tan(\theta/2)},\qquad z_c<0 \tag{VIS-7}
+```
+
+Here $`y_c,z_c`$ are camera-space coordinates and $`y_\mathrm{ndc}`$ the normalized vertical coordinate; $`\theta`$ is as in (VIS-6). Depth clipping remains a separate rendering operation.
+
+```math
+\boldsymbol T_p=\begin{bmatrix}s r_p\boldsymbol I&\boldsymbol x_p\\\boldsymbol0^T&1\end{bmatrix} \tag{VIS-8}
+```
+
+Here $`\boldsymbol x_p`$ is particle position, $`r_p`$ its physical display radius, $`s`$ a dimensionless display scale and $`\boldsymbol I`$ the three-dimensional identity. This transform places a unit-sphere instance without modifying mechanical geometry.
+
+## Sampling and computational sequence
+
+| Stage / operation | Read and evaluate | Write and next consumer |
+| --- | --- | --- |
+| 1. `_advance_model` | Consume playback step budget and call the model's physical step callback. Read its actual accepted time (VIS-1), not frame count. | Accepted solver state and time; paused frames perform no mechanical advance. |
+| 2. Source `snapshot` | `_synchronize_scene` reads current particle positions/radii or mesh vertices/faces from the adapter. | Host snapshot of the accepted state. |
+| 3. Camera pose | `_camera_pose` evaluates forward/right/up (VIS-2)–(VIS-4) and assembles (VIS-5). | Camera-to-world pose; the renderer inverts it for world-to-camera coordinates. Invalid viewing/up directions cannot define a valid frame. |
+| 4. Instance geometry | `_particle_poses` applies (VIS-8) to a unit-sphere instance; triangle sources use their accepted vertex coordinates directly. | Instance transforms or mesh vertex buffers. Display scale/radii do not alter mechanical geometry. |
+| 5. Buffer/scene synchronization | Upload updated instance poses when topology/count is compatible; otherwise replace the corresponding rendering object. | Scene for camera projection and rasterization. |
+| 6. Rendering | Apply perspective scaling (VIS-6)–(VIS-7), depth clipping and rasterization through the rendering backend. | Image/frame and playback diagnostics. |
 
 ## Package layout
 

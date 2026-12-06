@@ -1,5 +1,9 @@
 # MPDEM, CFDEM, and Coupled Workflow Profile
 
+For ordinary examples, define the complete model directly in one Python script;
+keep evaluation separate and do not create JSON configuration or README sidecars.
+Contract-driven assets below are for explicitly requested SolverJob integration.
+
 ## Contents
 
 1. Ownership
@@ -40,7 +44,8 @@ must be fully configured before allocation/build/run. Check whether a facade
 call forwards to both sub-solvers or belongs only to the coupling layer. Avoid
 duplicated allocation or setup.
 
-Use `assets/mpdem_model_template.py` for a new Lagrangian MPDEM model. The
+For an explicitly requested SolverJob bundle, use `assets/mpdem_model_template.py`
+for Lagrangian MPDEM. Ordinary examples define their setup directly in Python. The
 older `assets/coupled_model_template.py` remains a generic compatibility
 scaffold and must not be treated as evidence that MPDEM and CFDEM dictionaries
 are interchangeable.

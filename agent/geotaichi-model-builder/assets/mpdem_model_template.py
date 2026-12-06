@@ -1,7 +1,7 @@
-"""Contract-driven Lagrangian MPDEM lifecycle template.
+"""SolverJob integration scaffold for an explicitly requested contract bundle.
 
-This template is intentionally distinct from the generic coupled template so
-an agent selecting ``module="mpdem"`` has an unambiguous output asset.
+For ordinary examples, write the model directly in one Python file and keep
+result evaluation separate. Do not copy this JSON/job launcher into examples.
 """
 
 from __future__ import annotations

@@ -19,7 +19,7 @@ walls. The public facade is named `DEMPM` internally and is exposed as both
 
 ## MPM AffineBody route selection
 
-The continuum Direct MPM--ABD run accepts `preintegration_function`, a callable
+The continuum finite-strain MPM--ABD run accepts `preintegration_function`, a callable
 or callback collection receiving the coupled system before each attempted
 step. Use `system.mpm.time + system.mpm.dt` for endpoint control targets so
 reduced-timestep retries evaluate the same trajectory at the correct time.
@@ -38,11 +38,11 @@ This can suppress a two-cycle without changing the converged equations.
 Relaxation requires convergence mode (`friction_iterations <= 0`);
 trajectory adjoints currently require `friction_relaxation=1.0`.
 
-Continuum Direct-MPM children selecting `QuadBSpline` use the shared finite-grid
+Continuum finite-strain MPM children selecting `QuadBSpline` use the shared finite-grid
 boundary basis for values, gradients and IPC position Hessians; each grid axis
 requires at least four nodes. See [MPM interpolation](../mpm/README.md).
 
-Direct MPM--ABD uses mixed device block Jacobi:
+finite-strain MPM--ABD uses mixed device block Jacobi:
 12x12 principal blocks for each ABD body and 3x3 blocks for active grid nodes.
 The affine prefix is fixed while the grid's active count can change. Blocks
 come from the final constrained coupled matrix, including mixed-contact
@@ -51,7 +51,7 @@ adjoint applications use pivoted LU. Exact adjoints retain their explicit
 PCG-to-BiCGSTAB fallback when the unprojected tangent is not positive definite.
 No full matrix or preconditioned vector is transferred to the host.
 
-For one Direct MPM body, the reduced MPM--MPM block capacity follows the
+For one finite-strain MPM body, the reduced MPM--MPM block capacity follows the
 interpolation supports shared by material, ground and mixed contact assembly.
 The coupled matrix reserves ABD and mixed cross blocks separately. BiCGSTAB
 equilibration uses the coupled matrix's coordinates and row adjacency with a
@@ -81,1364 +81,729 @@ These examples contain the required API selectors and allocation order. They do 
 
 ## MPDEM theory log
 
-### 1. Explicit MPM--DEM contact kinematics
+### 1. Coupled problem and assumptions
 
-Let an MPM contact sample and a DEM sphere have centers
-$`\boldsymbol{x}_p,\boldsymbol{x}_d`$, radii $`R_p,R_d`$, masses $`m_p,m_d`$,
-velocities $`\boldsymbol{v}_p,\boldsymbol{v}_d`$, and angular velocities
-$`\boldsymbol{\omega}_p,\boldsymbol{\omega}_d`$. Define
+MPM supplies continuum momentum and constitutive state; DEM supplies rigid or
+affine body momentum. Their [bulk equations](../mpm/README.md) and
+[rigid/affine equations](../dem/README.md) are unchanged by interface exchange.
+Contact, hydrodynamic drag and immersed-boundary forcing are different closure
+models: select the representation consistent with particle size and fluid
+resolution. Each exchange uses one spatial frame, common physical time and
+compatible force units. Initial states and outer boundary conditions belong
+to the child problems. IPC additionally requires strictly feasible clearance.
 
-```math
-\boldsymbol{n}
-=\frac{\boldsymbol{x}_p-\boldsymbol{x}_d}
-{\|\boldsymbol{x}_p-\boldsymbol{x}_d\|},
-\qquad
-g=\|\boldsymbol{x}_p-\boldsymbol{x}_d\|-R_p-R_d.
-```
-
-The gap-shifted contact evaluation point is
-
-```math
-\boldsymbol{x}_c
-=\boldsymbol{x}_d+\left(R_d+\frac{g}{2}\right)\boldsymbol{n},
-```
-
-and the relative contact velocity is
-
-```math
-\boldsymbol{v}_{rel}
-=\boldsymbol{v}_p
-+\boldsymbol{\omega}_p\times(\boldsymbol{x}_c-\boldsymbol{x}_p)
--\boldsymbol{v}_d
--\boldsymbol{\omega}_d\times(\boldsymbol{x}_c-\boldsymbol{x}_d).
-```
-
-The effective mass and radius are
-
-```math
-m^*=\left(\frac{1}{m_p}+\frac{1}{m_d}\right)^{-1},
-\qquad
-R^*=\left(\frac{1}{R_p+g/2}+\frac{1}{R_d+g/2}\right)^{-1}.
-```
-
-If a shared contact law returns
-$`\boldsymbol{F}=\boldsymbol{F}_n+\boldsymbol{F}_t`$ and a rolling/twisting
-couple $`\boldsymbol{M}_r`$, the two bodies receive
-
-```math
-\boldsymbol{F}_p=\boldsymbol{F},
-\qquad
-\boldsymbol{F}_d=-\boldsymbol{F},
-```
-
-```math
-\boldsymbol{\tau}_p
-=(\boldsymbol{x}_c-\boldsymbol{x}_p)\times\boldsymbol{F}
-+\boldsymbol{M}_r,
-```
-
-```math
-\boldsymbol{\tau}_d
-=(\boldsymbol{x}_c-\boldsymbol{x}_d)\times(-\boldsymbol{F})
--\boldsymbol{M}_r.
-```
-
-The MPM particle resultant is transferred to its background nodes by
+<a id="1-explicit-mpm--dem-contact-kinematics"></a>
 
-```math
-\boldsymbol{f}_i^{M}=N_{pi}\boldsymbol{F}_p.
-```
+### 2. Explicit solid-contact geometry and force exchange
 
-Since $`\sum_iN_{pi}=1`$,
+Sphere and rigid-SDF targets define alternative gap functions. Construct the corresponding contact point, relative velocity and effective curvature before applying the selected [shared contact law](../physics_model/contact_model/README.md):
 
 ```math
-\sum_i\boldsymbol{f}_i^{M}+\boldsymbol{F}_d=\boldsymbol{0}.
+g=\|\boldsymbol x_p-\boldsymbol x_d\|-R_p-R_d \tag{MD-1}
 ```
 
-Thus the cross-system stencil preserves linear action--reaction before the
-child time integrators advance their states. The contact-point moments give
-the corresponding angular-momentum balance.
+Here $`p`$ labels an MPM sample and $`d`$ a DEM sphere, $`\boldsymbol x`$ their centers and $`R`$ their contact radii. Negative gap denotes penalty penetration.
 
-For enhanced boundary coupling, a boundary MPM sample supplies an oriented
-normal $`\boldsymbol{n}_p`$. The DEM sphere uses the local plane gap
-
 ```math
-g=(\boldsymbol{x}_d-\boldsymbol{x}_p)\cdot\boldsymbol{n}_p-R_d-R_p.
+g=\phi(\boldsymbol R_d^T(\boldsymbol x_p-\boldsymbol c_d))-R_p \tag{MD-2}
 ```
 
-A conservative candidate test uses
+Here the alternative target is an LSDEM body with center $`\boldsymbol c_d`$, rotation $`\boldsymbol R_d`$ and negative-inside interpolated body-frame SDF $`\phi`$. The queried sample radius is subtracted once.
 
 ```math
-\|\boldsymbol{x}_d-\boldsymbol{x}_p\|
-<R_d+\sqrt{2}R_p+s,
+\boldsymbol x_c=\boldsymbol x_d+(R_d+g/2)\boldsymbol n \tag{MDG-1}
 ```
-
-where $`s`$ is the combined search skin. Samples with coincident normals are
-collapsed to one local plane so a single physical boundary patch is not
-counted repeatedly.
 
-### 2. MPM point against an LSDEM signed-distance body
+Here $`\boldsymbol x_d`$ sphere center, $`R_d`$ its radius, $`g`$ gap and $`\boldsymbol n`$ direction towards the sample. The symmetric contact point gives both force arms.
 
-Let the LSDEM body have center $`\boldsymbol{c}`$, rotation
-$`\boldsymbol{R}`$, and body-frame signed-distance interpolant
-$`\phi(\boldsymbol{X})`$. For an MPM sample,
-
 ```math
-\boldsymbol{X}
-=\boldsymbol{R}^T(\boldsymbol{x}_p-\boldsymbol{c}),
-\qquad
-g=\phi(\boldsymbol{X})-R_p.
+\boldsymbol v_{rel}=\boldsymbol v_p+\boldsymbol\omega_p\times(\boldsymbol x_c-\boldsymbol x_p)-\boldsymbol v_d-\boldsymbol\omega_d\times(\boldsymbol x_c-\boldsymbol x_d) \tag{MDG-2}
 ```
 
-The spatial raw gradient and unit normal are
+Here $`\boldsymbol v,\boldsymbol\omega`$ translation/spin of each rotational sample. Ordinary continuum MPM omits an independent particle-spin term; its surface velocity comes from continuum transfer.
 
 ```math
-\boldsymbol{g}_{\phi}
-=\boldsymbol{R}\nabla_X\phi(\boldsymbol{X}),
-\qquad
-\boldsymbol{n}
-=\frac{\boldsymbol{g}_{\phi}}{\|\boldsymbol{g}_{\phi}\|}.
+R^*=[(R_p+g/2)^{-1}+(R_d+g/2)^{-1}]^{-1} \tag{MDG-3}
 ```
-
-The common contact point is
 
-```math
-\boldsymbol{x}_c
-=\boldsymbol{x}_p
--\left(R_p+\frac{g}{2}\right)\boldsymbol{n}.
-```
+Here this explicit coupling’s effective contact radius uses the two symmetric force-arm distances. Positive denominators are required; it is distinct from replacing both by their undeformed radii.
 
-Its relative velocity is
+Enhanced MPM boundary samples can instead supply oriented local planes. For a digital-elevation wall, select the terrain-cell triangle and then evaluate its face gap:
 
 ```math
-\boldsymbol{v}_{rel}
-=\boldsymbol{v}_p
-+\boldsymbol{\omega}_p\times(\boldsymbol{x}_c-\boldsymbol{x}_p)
--\boldsymbol{v}_c
--\boldsymbol{\omega}_d\times(\boldsymbol{x}_c-\boldsymbol{c}).
+g_{plane}=(\boldsymbol x_d-\boldsymbol x_p)\cdot\boldsymbol n_p-R_d-R_p \tag{MDG-4}
 ```
 
-For any normal potential $`U(g)`$, the exact conservative force on the MPM
-sample is
+Here $`\boldsymbol n_p`$ oriented MPM boundary-plane normal. This enhanced-plane branch replaces sphere-center gap; candidate distance uses $`R_d+\sqrt2R_p+s`$ with combined search skin $`s`$.
 
 ```math
-\boldsymbol{F}_p^n
-=-\frac{\partial U}{\partial g}\boldsymbol{g}_{\phi}.
+\xi=x/h-\lfloor x/h\rfloor \tag{MDG-5}
 ```
 
-Using the raw interpolated gradient is required for an exact work identity;
-normalizing it is only appropriate for direction-dependent damping and
-friction. The rigid-body reaction and moment are
+Here $`h`$ terrain-cell spacing and $`\xi`$ local x coordinate; the y coordinate $`\eta`$ uses the same formula. The cell diagonal selects triangle 00–10–11 for $`\xi\geq\eta`$, otherwise 11–01–00.
 
 ```math
-\boldsymbol{F}_d=-\boldsymbol{F}_p,
-\qquad
-\boldsymbol{\tau}_d
-=(\boldsymbol{x}_c-\boldsymbol{c})\times\boldsymbol{F}_d.
+g_{terrain}=(\boldsymbol x_p-\boldsymbol x_0)\cdot\boldsymbol n_h-R_p \tag{MDG-6}
 ```
-
-### 3. Plane, finite-wall, and digital-elevation contact
 
-For a wall with projection $`\boldsymbol{x}_q`$ and outward normal
-$`\boldsymbol{n}_w`$, define
+Here $`\boldsymbol x_0`$ a selected terrain triangle vertex and $`\boldsymbol n_h`$ its normalized oriented edge cross product. Apply finite-face overlap and the shared law after this geometry selection.
 
-```math
-d=(\boldsymbol{x}_p-\boldsymbol{x}_q)\cdot\boldsymbol{n}_w,
-\qquad
-g=d-R_p,
-```
-
-```math
-\boldsymbol{x}_c
-=\boldsymbol{x}_q+\frac{g}{2}\boldsymbol{n}_w.
-```
+Finite walls use the sphere–plane intersection disk clipped by the wall
+footprint, as derived for [FEM interface contact](../fedem/README.md#2-explicit-spheretriangle-discretization).
+Digital-elevation terrain selects one of the cell’s two triangles before
+applying that finite-face geometry. Enhanced MPM boundary samples instead
+supply oriented local planes; duplicate representations of one plane must not
+multiply its physical force. Persistent contact history follows the body pair
+and surface sample through neighbor rebuilds.
 
-For a finite wall, the sphere--plane intersection radius is
+Differentiate the normal gap potential, add the selected damping/tangential response and transfer the complete sample force. The MPM basis distributes its force to the continuum grid; the opposite force and its contact-point moment act on DEM:
 
 ```math
-r_c=\sqrt{R_p^2-d^2}.
+\boldsymbol F_p^n=-U^{\prime}(g)\nabla_xg \tag{MD-3}
 ```
 
-If $`\mathcal W`$ is the wall footprint in its plane, the finite-contact
-multiplier is
+Here $`U(g)`$ is selected normal contact energy and $`\nabla_xg`$ its raw spatial gap gradient. The chain rule requires this raw gradient, not only a normalized direction. Damping/friction instead use the unit normal and relative contact velocity from the [shared contact law](../physics_model/contact_model/README.md).
 
 ```math
-\chi
-=\frac{
-\mathrm{area}
-\left[
-\mathcal D(\boldsymbol{x}_q,r_c)\cap\mathcal W
-\right]
-}{\pi r_c^2}.
+\boldsymbol f_i^M=N_{pi}\boldsymbol F_p \tag{MD-4}
 ```
 
-The applied force and particle moment are
+Here $`N_{pi}`$ is MPM grid interpolation weight and $`\boldsymbol F_p`$ complete sample contact force. Partition of unity preserves the resultant on grid deposition; the rigid child receives its exact opposite.
 
 ```math
-\boldsymbol{F}_p
-=\chi(\boldsymbol{F}_n+\boldsymbol{F}_t),
-\qquad
-\boldsymbol{\tau}_p
-=(\boldsymbol{x}_c-\boldsymbol{x}_p)\times\boldsymbol{F}_p
-+\chi\boldsymbol{M}_r.
+\boldsymbol\tau_d=(\boldsymbol x_c-\boldsymbol c_d)\times(-\boldsymbol F_p) \tag{MD-5}
 ```
 
-An active dynamic wall receives the equal and opposite wrench.
+Here $`\boldsymbol x_c`$ is the common force application point and $`\boldsymbol\tau_d`$ reaction torque. Independent rolling/twisting couples, where supported, must also have opposite reactions. A continuum point has no additional rigid spin degree of freedom.
 
-For a digital-elevation cell with spacing $`h`$ and corner heights
-$`z_{00},z_{10},z_{01},z_{11}`$, write its local coordinates as
+Initialization and neighbor construction use the same physical geometry. Enclose material sample half sizes by a contact radius, filter initial wall overlaps, and scale template dimensions consistently:
 
 ```math
-\xi=\frac{x}{h}-\left\lfloor\frac{x}{h}\right\rfloor,
-\qquad
-\eta=\frac{y}{h}-\left\lfloor\frac{y}{h}\right\rfloor.
+R_p=\|\boldsymbol\ell_p\| \tag{MDG-11}
 ```
 
-The cell is split along the $`00`$--$`11`$ diagonal. When $`\xi\geq\eta`$, the
-active triangle is $`(00,10,11)`$; otherwise it is $`(11,01,00)`$. Its normal is
+Here $`\boldsymbol\ell_p`$ supplied material-sample half-size vector and $`R_p`$ its enclosing contact radius. Sphere/SDF overlap removal applies the same geometry used during generation.
 
 ```math
-\boldsymbol{n}_h
-=\frac{
-(\boldsymbol{x}_1-\boldsymbol{x}_0)
-\times
-(\boldsymbol{x}_2-\boldsymbol{x}_0)
-}{
-\|(\boldsymbol{x}_1-\boldsymbol{x}_0)
-\times
-(\boldsymbol{x}_2-\boldsymbol{x}_0)\|
-}.
+R_p^{new}=d_{min}^{wall}\quad(R_p/2\leq d_{min}^{wall}<R_p) \tag{MDG-12}
 ```
 
-The terrain gap then uses the same plane formula,
+Here $`d_{min}^{wall}`$ minimum distance to generated walls. Samples closer than half their original radius are removed; this intermediate branch reduces radius, while farther samples retain it. This is initialization filtering, not physical time evolution.
 
 ```math
-g=(\boldsymbol{x}_p-\boldsymbol{x}_0)\cdot\boldsymbol{n}_h-R_p.
+R_{eq}=sR_{eq}^0 \tag{MDG-13}
 ```
-
-If exactly one elevation sample is missing, the remaining three corners form
-the triangle; fewer than three valid samples make the cell inactive.
 
-### 4. Scalar contact laws and stable explicit step
+Here $`s>0`$ uniform template scale and $`R_{eq}^0`$ initial equivalent radius. Bounding radius scales by the same factor; area and volume scale quadratically and cubically.
 
-The Linear, Hertz--Mindlin, energy-conserving penalty, explicit logarithmic
-Barrier, and rolling/twisting laws are defined in the
-[shared contact-model theory](../physics_model/contact_model/README.md#discrete-contact-kinematics-and-dem-laws).
-The fluid-particle no-slip penalty used by liquid MPM is defined in the
-[same shared theory](../physics_model/contact_model/README.md#fluid-particle-no-slip-penalty-law).
+A neighbor list remains valid only while combined surface motion fits its combined skin. Rebuild before that bound is exhausted:
 
-For Linear, energy-conserving, and fluid-particle penalty contact, a coupling
-stability estimate is
-
 ```math
-\Delta t_c
-=\sqrt{\frac{m_{min}}{k_{max}}}.
+\Delta x_M^{max}+\Delta x_D^{max}<s_M+s_D \tag{MDG-10}
 ```
-
-When adaptive Linear stiffness is selected,
 
-```math
-k_n=\frac{\pi}{2}R_{max}E^*,
-\qquad
-k_t=\frac{k_n}{\gamma_k},
-```
+Here each $`\Delta x^{max}`$ bounds surface motion since neighbor construction and $`s_M,s_D`$ child skins. Sphere candidates use their summed radii plus both skins; SDF candidates use gap below the same combined skin.
 
-where $`\gamma_k`$ is the prescribed normal-to-shear ratio. For Hertz--Mindlin
-contact, the empirical estimate is
+### 3. Soft mechanics, moving trace and work-conjugate contact
 
-```math
-\Delta t_c
-=\frac{
-\pi R_{min}\sqrt{\rho_{min}/E_{max}}
-}{0.1631\nu_{max}+0.8766}.
-```
+A deformable body has material quadrature for mechanics and a separate moving
+surface trace for contact. Surface area weights are essential: soft–rigid
+contact integrates the soft trace once, while two directed soft–soft queries
+each receive half measure. The target trace velocity is interpolated and its
+reaction uses the adjoint of the same map.
 
-The explicit coupled step uses
+The reference mechanical grid carries material mass and stress. Its force and accepted velocity gradient advance the deformable body:
 
 ```math
-\Delta t
-\leq C_{CFL}
-\min\left(
-\Delta t_M,
-\Delta t_D,
-\Delta t_c
-\right).
+\boldsymbol f_i=\sum_p[N_{pi}m_p\boldsymbol g-V_{p0}\boldsymbol P_p\nabla_0N_{pi}]+\boldsymbol f_i^c+\boldsymbol f_i^{ext} \tag{MDS-6}
 ```
 
-### 5. Broad phase, history, and compact contact storage
+Here $`V_{p0}`$ reference material volume, $`\boldsymbol P_p`$ first Piola stress, $`\nabla_0N_{pi}`$ fixed reference gradient and $`\boldsymbol f_i^c`$ transferred trace contact force. This is the soft mechanical-grid force, not its SDF-grid update.
 
-For sphere-like MPM and DEM samples, a conservative Verlet candidate obeys
-
 ```math
-\|\boldsymbol{x}_p-\boldsymbol{x}_d\|
-\leq R_p+R_d+s_M+s_D.
+\boldsymbol F_p^{n+1}=\boldsymbol F_p^n+\Delta t\sum_i\boldsymbol v_i^{n+1}(\nabla_0N_{pi})^T \tag{MDS-7}
 ```
 
-LSDEM candidates first pass a bounding-volume test and then the narrow SDF
-condition
+Here $`\boldsymbol F_p`$ total map and $`\boldsymbol v_i^{n+1}`$ accepted explicit grid velocity. Integrating the reference velocity gradient gives this additive TL update. Grid acceleration, particle PIC/FLIP velocity and PIC position use the [MPM transfer equations](../mpm/README.md); the surface evolves by (EVOL-1)–(EVOL-7) there.
 
-```math
-\phi(\boldsymbol{X})-R_p<s_M+s_D.
-```
+Mechanics advances with explicit reference-gradient internal forces and the
+contact contribution above. The accepted material map then updates the trace
+and its level-set representation. In the reference-map route the immutable
+initial SDF is sampled through a reconstructed total inverse material map;
+local inverse-normal stretch corrects distance near the interface. This is
+not an exact global SDF for curved, nonuniform deformation. Incremental
+transport/redistancing follows the [level-set equations](../levelset/README.md).
 
-The stored list remains valid while the accumulated relative motion stays
-inside its skin budget,
+The moving contact trace has its own surface quadrature and contact effective mass. These do not replace the volume particles used by mechanics:
 
 ```math
-\Delta x_M^{max}+\Delta x_D^{max}<s_M+s_D.
+A_a=s_b^2A_b^0\omega_a \tag{MDS-1}
 ```
 
-Linked cells, hierarchical linked cells, and BVH change only how this
-conservative set is generated. If source object $`i`$ owns $`c_i`$ candidates,
-the compact offsets satisfy
+Here $`s_b`$ fixed template scale, $`A_b^0`$ reference body surface area and $`\omega_a`$ normalized quadrature weight. The body frame maps each local trace point to the world; soft–soft directed quadratures use half this measure.
 
 ```math
-P_0=0,
-\qquad
-P_{i+1}=P_i+c_i.
+m_a=M_b/N_{\Gamma,b} \tag{MDS-2}
 ```
 
-The active contacts of object $`i`$ occupy $`[P_i,P_{i+1})`$. Tangential,
-rolling, twisting, and energy-conserving normal histories are inherited by
-the persistent endpoint pair; opening contacts are cleared rather than
-carrying stale history into a later pair.
+Here $`M_b`$ body mass and $`N_{\Gamma,b}`$ boundary-sample count. This contact sample mass enters reduced contact mass; mechanical-grid mass is still deposited from material particles.
 
-For maximum radii $`R_M^{max},R_D^{max}`$ and a base coordination estimate
-$`C_0`$, the conservative particle-pair allocation factor is
+Deposit target trace area and area-weighted velocity on the SDF grid. Interpolate both at the contact query, then divide by supported area to reconstruct the target surface velocity:
 
 ```math
-q_V
-=\left(
-\frac{R_M^{max}+R_D^{max}+s_M+s_D}
-{R_M^{max}+R_D^{max}}
-\right)^3,
+q_J=\sum_rA_rW_{rJ} \tag{MD-6}
 ```
 
-so a source capacity $`N_M^{max}`$ uses approximately
+Here $`r`$ labels target surface samples, $`A_r`$ their area weights, $`J`$ SDF-grid nodes and $`W_{rJ}`$ trilinear trace-to-grid weights. $`q_J`$ is deposited area, not mass.
 
 ```math
-N_{pair}^{pot}
-=N_M^{max}\left\lfloor C_0q_V\right\rfloor.
+\overline{\boldsymbol v}_J=q_J^{-1}\sum_rA_rW_{rJ}\boldsymbol v_r \tag{MD-7}
 ```
 
-With compaction ratio $`c_{pp}>0`$, the persistent contact-list capacity is
+Here $`\boldsymbol v_r`$ is target trace velocity and $`\overline{\boldsymbol v}_J`$ its area-weighted nodal average on positive support.
 
 ```math
-N_{pair}^{hist}
-=\left\lceil c_{pp}N_{pair}^{pot}\right\rceil.
+D_c=\sum_JW_J(\boldsymbol X_c)q_J \tag{MD-8}
 ```
 
-For a digital-elevation grid with spacing $`h`$ and search radius $`R_s`$, a
-safe triangle coordination bound is
+Here $`\boldsymbol X_c`$ is the queried target point and $`D_c>0`$ its interpolated supported area. Unsupported queries cannot divide by a zero denominator.
 
 ```math
-n_a=\left\lceil\frac{2R_s}{h}\right\rceil+2,
-\qquad
-C_h=2n_a^2.
+\boldsymbol v_s(\boldsymbol X_c)=D_c^{-1}\sum_JW_J(\boldsymbol X_c)q_J\overline{\boldsymbol v}_J \tag{MD-9}
 ```
-
-### 6. Mixed generation and overlap removal
-
-When an MPM sample has no explicit contact radius, its conservative radius is
-formed from its particle half-size vector $`\boldsymbol{l}_p`$:
 
-```math
-R_p=\|\boldsymbol{l}_p\|.
-```
+Here $`\boldsymbol v_s`$ is target surface velocity used in contact relative velocity. Substituting the deposited average expresses it directly as normalized weighted trace velocities.
 
-An MPM sample is removed from a newly generated DEM sphere when
+Use that target velocity to obtain a work-conjugate gap rate and update the nonnegative stored spring penetration. With contact measure frozen in this local evaluation, differentiating the area-weighted gap potential gives normal force:
 
 ```math
-\|\boldsymbol{x}_p-\boldsymbol{x}_d\|-R_p-R_d<0.
+\dot g_a=(\boldsymbol v_a-\boldsymbol v_s)\cdot\nabla_xg_a \tag{MD-11}
 ```
 
-For LSDEM, the bounding-sphere test is followed by
+Here $`\boldsymbol v_a`$ is master trace velocity and $`\dot g_a`$ work-conjugate gap rate. The target and master velocities are evaluated at the common contact query.
 
 ```math
-\phi\left[
-\boldsymbol{R}^T(\boldsymbol{x}_p-\boldsymbol{c})
-\right]<R_p.
+\delta_a^{n+1}=\max(\delta_a^n-\Delta t\dot g_a,0) \tag{MD-12}
 ```
 
-Near a generated wall, let
+Here $`\delta_a`$ is stored nonnegative spring penetration, $`\Delta t`$ physical step and $`n`$ time index. New contact starts with zero stored penetration; a negative transported SDF detects activation but does not insert pre-existing spring energy.
 
 ```math
-d_{min}=\min_w d_w(\boldsymbol{x}_p).
+U_a=\widetilde A_a\widehat U(g_a) \tag{MDS-3}
 ```
 
-The adaptive boundary rule is
+Here $`\widetilde A_a`$ full/half directed surface measure and $`\widehat U`$ gap potential per corresponding measure. The gap is evaluated through the target body’s transformed SDF.
 
 ```math
-d_{min}<\frac{R_p}{2}
-\quad\Longrightarrow\quad
-\text{remove the sample},
+\boldsymbol F_a^n=-\widetilde A_a\widehat U^{\prime}(g_a)\nabla_xg_a \tag{MDS-4}
 ```
 
-and, for the surviving transition layer,
-
-```math
-\frac{R_p}{2}\leq d_{min}<R_p
-\quad\Longrightarrow\quad
-R_p^{new}=d_{min}.
-```
+Here $`\nabla_xg_a`$ raw SDF gradient. Insert the gap-rate relation (MD-11) into force power to derive $`\boldsymbol F_a^n\cdot\boldsymbol v_{rel}=-dU_a/dt`$ when measure is frozen during this local contact work.
 
-For a level-set template scaled by $`s`$, its equivalent and bounding radii are
+Transpose the target-velocity interpolation to return the opposite load: first scatter to the trace grid, then gather to target trace samples. Substitution of the deposited area proves resultant cancellation and equality of contact and nodal power:
 
 ```math
-R_{eq}=sR_{eq}^{0},
-\qquad
-R_b=sR_b^{0}.
+\boldsymbol Q_J=-W_J(\boldsymbol X_c)\boldsymbol F_a/D_c \tag{MDS-5}
 ```
-
-### 7. Explicit exchange order and DEM subcycling
 
-After cross-contact assembly, each DEM body advances the rigid balance
-
-```math
-m_d\dot{\boldsymbol{v}}_d
-=\boldsymbol{F}_{ext}+\boldsymbol{F}_{contact},
-```
+Here $`\boldsymbol Q_J`$ intermediate target-trace-grid reaction, $`D_c`$ supported-area denominator and $`W_J`$ target query weights. Gathering with $`A_rW_{rJ}`$ gives the adjoint reaction in (MD-10).
 
 ```math
-\boldsymbol{I}_d\dot{\boldsymbol{\omega}}_d
-+\boldsymbol{\omega}_d\times
-(\boldsymbol{I}_d\boldsymbol{\omega}_d)
-=\boldsymbol{\tau}_{ext}+\boldsymbol{\tau}_{contact},
+\boldsymbol f_r^{reaction}=-\frac{A_r}{D_c}\sum_JW_{rJ}W_J(\boldsymbol X_c)\boldsymbol F_a \tag{MD-10}
 ```
 
-while the MPM contact resultant enters the ordinary particle-to-grid momentum
-balance. Both children advance over the same coupled interval $`\Delta t`$.
+Here $`\boldsymbol F_a`$ is force on master sample $`a`$. Applying the transpose of the target-velocity interpolation yields this reaction distribution; summing over $`r`$ and using the definition of $`q_J`$ gives exactly $`-\boldsymbol F_a`$.
 
-When the DEM stability limit is smaller, the number of rigid substeps is
+Finally scatter each trace force to mass-carrying mechanical support. The support normalization preserves the full resultant and must have a positive denominator:
 
 ```math
-N_D
-=\max\left(
-1,
-\left\lceil\frac{\Delta t}{\Delta t_D}\right\rceil
-\right),
-\qquad
-\delta t_D=\frac{\Delta t}{N_D}.
+\boldsymbol f_i^c=\frac{N_{ai}}{\sum_{j:m_j>0}N_{aj}}\boldsymbol f_a\quad(m_i>0) \tag{MD-13}
 ```
 
-For incompressible fluid coupling, the hydrodynamic load evaluated over the
-outer step is held during these rigid contact substeps. DEM contact and wall
-forces are recomputed at every $`\delta t_D`$.
+Here $`\boldsymbol f_a`$ is a surface force, $`N_{ai}`$ mechanical-grid support weight and $`m_i`$ grid mass. Renormalizing only over mass-carrying support preserves the complete force; its denominator must be positive.
 
-### 8. Explicit LSMPM soft-particle--level-set coupling
+<a id="9-semi-resolved-incompressible-sphere-coupling"></a>
 
-The explicit LSMPM route represents each deformable particle by material
-points on a body-attached mechanical grid and by a level set used only for
-contact geometry. It can coexist with rigid LSDEM bodies in the same contact
-search. LSMPM uses explicit DEM contact for soft particles, including contact
-with rigid LSDEM bodies. Legacy IPC selectors raise a configuration error.
+### 4. Semi-resolved fluid–sphere volume balance and drag
 
-For soft body $`b`$, let $`p`$ denote material points and $`i`$ its mechanical-grid
-nodes. The reference lumped mass and current nodal force are
+Here the fluid is incompressible at intrinsic scale and sphere effects are
+volume-averaged over a compact kernel. This is a closure for unresolved fluid
+around a sphere, not a no-slip boundary-resolved force integration.
 
-```math
-m_i=\sum_{p\in b}N_{pi}m_p,
-```
+Incompressibility of intrinsic fluid does not imply zero divergence of its volume-averaged flux. Moving solid occupancy enters fluid volume balance:
 
 ```math
-\boldsymbol{f}_i
-=\sum_{p\in b}
-\left[
-N_{pi}m_p\boldsymbol{g}
--V_{p0}\boldsymbol{P}_p\nabla_0N_{pi}
-\right]
-+\boldsymbol{f}_i^c
-+\boldsymbol{f}_i^{ext}.
+\partial_t\epsilon_f+\nabla\cdot(\epsilon_f\boldsymbol u_f)=0 \tag{MD-31}
 ```
 
-Here $`\boldsymbol{P}_p=\partial\Psi/\partial\boldsymbol{F}_p`$. The supported
-finite-strain elastic energies are defined in the
-[shared constitutive-model theory](../physics_model/constitutive_model/README.md);
-the present section concerns their explicit coupling to level-set contact.
+Here $`\epsilon_f`$ is evolving fluid fraction and $`\boldsymbol u_f`$ intrinsic fluid velocity. Insert pressure-corrected velocity into this volume balance to obtain the porosity-weighted pressure projection; zero divergence of intrinsic velocity alone would omit displaced sphere volume.
 
-Let $`a`$ be a boundary quadrature sample of body $`b`$, with reference local
-coordinate $`\widehat{\boldsymbol{x}}_a`$ and normalized area weight $`\omega_a`$.
-For body center $`\boldsymbol{c}_b`$, rotation $`\boldsymbol{R}_b`$, and scale
-$`s_b`$, its world position and reference surface measure are
+Approximate sphere occupancy with a compact kernel. Normalize its clipped support before depositing solid volume and recovering the complementary fluid fraction:
 
 ```math
-\boldsymbol{x}_a
-=\boldsymbol{c}_b
-+\boldsymbol{R}_b(s_b\widehat{\boldsymbol{x}}_a),
-\qquad
-A_a=s_b^2A_b^0\omega_a.
+W_h(\boldsymbol r)=\pi^{-3/2}h^{-3}\exp(-\|\boldsymbol r\|^2/h^2)\quad(\|\boldsymbol r\|\leq ch) \tag{MD-14}
 ```
 
-When a template surface measure is unavailable, the spherical equivalent
-$`A_b^0=4\pi(R_b^{eq})^2`$ supplies the reference area. A soft surface-node
-contact mass is
+Here $`h`$ is smoothing width, $`c`$ support multiplier and $`\boldsymbol r`$ cell-center offset from the sphere. The kernel is zero beyond this truncated support.
 
 ```math
-m_a=\frac{M_b}{N_{\Gamma,b}},
+Z_p=\sum_IW_{pI}\Delta V_I \tag{MD-15}
 ```
 
-where $`M_b`$ and $`N_{\Gamma,b}`$ are the body mass and number of boundary
-samples. The usual two-body effective mass is
+Here $`I`$ labels fluid cells, $`W_{pI}`$ sampled compact kernel and $`\Delta V_I`$ cell volume. $`Z_p`$ renormalizes truncated/domain-clipped support.
 
 ```math
-m^*=\left(\frac{1}{m_a}+\frac{1}{m_s}\right)^{-1},
+\phi_{s,I}=\operatorname{clip}\left(\sum_pV_pW_{pI}/Z_p,0,1\right) \tag{MD-16}
 ```
 
-with the same surface-node definition used for $`m_s`$ when the slave is also
-soft.
+Here $`V_p`$ sphere volume and $`\phi_{s,I}`$ cell solid fraction; fluid porosity $`\epsilon_I`$ is its complement. Clipping prevents invalid fractions but can alter represented total volume in overlapping dense supports.
 
-For a slave level-set body $`s`$, transform the master sample into its local
-frame and evaluate
-
-```math
-\boldsymbol{X}_a
-=\boldsymbol{R}_s^T(\boldsymbol{x}_a-\boldsymbol{c}_s),
-\qquad
-g_a=\phi_s(\boldsymbol{X}_a),
-```
+Sample undisturbed velocity and porosity on the expanded support. Their slip and porosity define the drag Reynolds number:
 
 ```math
-\boldsymbol{g}_{\phi,a}
-=\boldsymbol{R}_s\nabla_X\phi_s(\boldsymbol{X}_a),
-\qquad
-\boldsymbol{n}_a
-=\frac{\boldsymbol{g}_{\phi,a}}
-{\|\boldsymbol{g}_{\phi,a}\|}.
+\overline{\boldsymbol u}_{f,p}=\frac{\sum_I\widetilde W_{pI}\boldsymbol u_{f,I}}{\sum_I\widetilde W_{pI}} \tag{MD-17}
 ```
 
-The common evaluation point is
+Here $`\widetilde W`$ is the expanded sampling kernel and $`\overline{\boldsymbol u}_{f,p}`$ estimated undisturbed fluid velocity. The corresponding porosity average is clipped to the implemented supported range $`[0.05,1]`$.
 
 ```math
-\boldsymbol{x}_{c,a}
-=\boldsymbol{x}_a-\frac{g_a}{2}\boldsymbol{n}_a.
+\overline\epsilon_p=\operatorname{clip}\left(\frac{\sum_I\widetilde W_{pI}\epsilon_I}{\sum_I\widetilde W_{pI}},0.05,1\right) \tag{MDF-1}
 ```
 
-Soft--rigid contact is integrated only by querying the soft trace against the
-rigid SDF. Soft--soft contact retains both directed queries, each with half
-the surface measure:
+Here $`\widetilde W`$ expanded sampling kernel and $`\epsilon_I`$ cell fluid fraction. This is the porosity paired with the undisturbed velocity in the drag Reynolds number.
 
 ```math
-\widetilde A_a
-=\begin{cases}
-A_a, & \text{soft--rigid or soft--wall},\\[0pt]
-\frac12A_a, & \text{each directed soft--soft query}.
-\end{cases}
+\boldsymbol u_r=\overline{\boldsymbol u}_{f,p}-\boldsymbol v_p \tag{MD-18}
 ```
-
-This removes duplicate soft--rigid work while keeping a symmetric
-soft--soft surface quadrature.
 
-The velocity of a soft master sample is its current surface-trace velocity
-$`\boldsymbol{v}_a`$. A soft slave velocity is reconstructed from its moving
-trace rather than from a rigid-body approximation. Let $`W_{aJ}`$ be the
-trilinear weight from slave surface sample $`a`$ to slave SDF node $`J`$. Define
+Here $`\boldsymbol v_p`$ sphere translational velocity and $`\boldsymbol u_r`$ sampled fluid–sphere slip.
 
 ```math
-q_J=\sum_r A_rW_{rJ},
-\qquad
-\overline{\boldsymbol{v}}_J
-=\frac{\sum_rA_rW_{rJ}\boldsymbol{v}_r}{q_J}.
+\mathrm{Re}_p=2\overline\epsilon_p\rho_fR_p\|\boldsymbol u_r\|/\mu_f \tag{MD-19}
 ```
 
-At the projected slave point $`\boldsymbol{X}_{c}`$,
+Here $`\overline\epsilon_p`$ sampled porosity, $`\rho_f`$ intrinsic fluid density, $`\mu_f`$ dynamic viscosity and $`R_p`$ sphere radius. The Reynolds number is dimensionless; zero slip uses the finite Stokes-force limit.
 
-```math
-D(\boldsymbol{X}_{c})
-=\sum_JW_J(\boldsymbol{X}_{c})q_J,
-```
+The selected dilute drag correlation supplies a piecewise coefficient. The alternatives below are individual closures, not additive forces; zero slip is evaluated through the finite Stokes-force limit:
 
 ```math
-\boldsymbol{v}_s(\boldsymbol{X}_{c})
-=\frac{
-\sum_JW_J(\boldsymbol{X}_{c})q_J
-\overline{\boldsymbol{v}}_J
-}{D(\boldsymbol{X}_{c})}.
+C_D=\begin{cases}24/\mathrm{Re}_p,&0<\mathrm{Re}_p\leq1,\\C_{mid},&1<\mathrm{Re}_p<1000,\\0.44,&\mathrm{Re}_p\geq1000,\end{cases} \tag{MD-20}
 ```
 
-The contact relative velocity and gap rate are therefore
+Here $`C_D`$ is the drag coefficient and $`C_{mid}`$ one selected correlation below, rather than a sum of correlations.
 
 ```math
-\boldsymbol{v}_{rel,a}
-=\boldsymbol{v}_a-\boldsymbol{v}_s(\boldsymbol{X}_{c}),
-\qquad
-\dot g_a
-=\boldsymbol{v}_{rel,a}\cdot\boldsymbol{g}_{\phi,a}.
+C_{SN}=24(1+0.15\mathrm{Re}_p^{0.687})/\mathrm{Re}_p \tag{MD-21}
 ```
-
-For a scalar conservative normal potential $`\widehat U(g)`$, the
-area-integrated contribution and master force are
 
-```math
-U_a=\widetilde A_a\widehat U(g_a),
-```
+Here $`C_{SN}`$ is the Schiller–Naumann intermediate coefficient.
 
 ```math
-\boldsymbol{F}_a^n
-=-\widetilde A_a
-\frac{\partial\widehat U}{\partial g}(g_a)
-\boldsymbol{g}_{\phi,a}.
+C_{BL}=24(1+0.15\mathrm{Re}_p^{0.681})/\mathrm{Re}_p+0.407/(1+8710/\mathrm{Re}_p) \tag{MD-22}
 ```
 
-Consequently,
+Here $`C_{BL}`$ is the Brown–Lawler intermediate coefficient with the implemented exponents/constants.
 
 ```math
-\boldsymbol{F}_a^n\cdot\boldsymbol{v}_{rel,a}
-=-\frac{\mathrm dU_a}{\mathrm dt}.
+C_E=(0.63+4.8/\sqrt{\mathrm{Re}_p})^2 \tag{MD-23}
 ```
 
-The raw SDF gradient, rather than only its normalized direction, is required
-for this work identity. Normal damping, tangential friction, Hertz--Mindlin,
-Linear, and the energy-conserving explicit laws use the scalar definitions in
-the
-[shared contact-model theory](../physics_model/contact_model/README.md#discrete-contact-kinematics-and-dem-laws).
+Here $`C_E`$ is the selected E-type intermediate correlation.
 
-For the work-conjugate soft--soft normal history, let $`\delta_a^n\geq0`$ be
-the stored penetration. Its explicit update is
-
 ```math
-\delta_a^{n+1}
-=\max\left(
-\delta_a^n-\Delta t\,\dot g_a,
-0
-\right).
+C_A=\frac{24}{9.06^2}(1+9.06/\sqrt{\mathrm{Re}_p})^2 \tag{MD-24}
 ```
-
-A newly activated contact starts with $`\delta_a^n=0`$; a negative transported
-SDF value is allowed to detect closure but is not inserted as pre-existing
-spring energy. An opening, newly inactive trace therefore cannot inject
-normal contact energy.
 
-For a rigid slave, the exact reaction is
+Here $`C_A`$ is the selected A-type intermediate correlation.
 
-```math
-\boldsymbol{F}_s=-\boldsymbol{F}_a,
-\qquad
-\boldsymbol{\tau}_s
-=(\boldsymbol{x}_{c,a}-\boldsymbol{c}_s)
-\times(-\boldsymbol{F}_a).
-```
+The Gidaspow alternative uses a dense momentum-exchange coefficient and a dilute continuation. Convert exchange density to one-sphere force in the dense branch:
 
-For a soft slave, distribute the reaction first to its SDF trace nodes,
-
 ```math
-\boldsymbol{Q}_J
-=-\frac{W_J(\boldsymbol{X}_{c})}
-{D(\boldsymbol{X}_{c})}\boldsymbol{F}_a,
+\beta_d=\frac{150(1-\overline\epsilon_p)^2\mu_f}{\overline\epsilon_p(2R_p)^2}+\frac{1.75(1-\overline\epsilon_p)\rho_f\|\boldsymbol u_r\|}{2R_p} \tag{MD-25}
 ```
 
-then gather it to slave surface samples,
+Here $`\beta_d`$ is the dense Gidaspow momentum-exchange coefficient, with mass/(volume time) units, used for porosity at most 0.8.
 
 ```math
-\boldsymbol{f}_r^{reaction}
-=A_r\sum_JW_{rJ}\boldsymbol{Q}_J.
+\boldsymbol F_d=\frac{V_p\beta_d}{1-\overline\epsilon_p}\boldsymbol u_r\quad(\overline\epsilon_p\leq0.8) \tag{MD-26}
 ```
 
-Because $`q_J=\sum_rA_rW_{rJ}`$,
+Here $`\boldsymbol F_d`$ is drag on the sphere and $`V_p`$ sphere volume. This converts exchange density to one-particle force.
 
 ```math
-\sum_r\boldsymbol{f}_r^{reaction}
-=\sum_Jq_J\boldsymbol{Q}_J
-=-\boldsymbol{F}_a.
+\boldsymbol F_d=\frac{0.75V_pC_{SN}\rho_f\|\boldsymbol u_r\|}{2R_p}\overline\epsilon_p^{-1.65}\boldsymbol u_r\quad(\overline\epsilon_p>0.8) \tag{MD-27}
 ```
 
-Thus the soft-trace transfer preserves the complete reaction even though the
-slave contact velocity was reconstructed through its SDF grid.
+Here the dilute Gidaspow continuation uses the Schiller–Naumann coefficient. The zero-slip evaluation avoids dividing by a zero Reynolds number.
 
-Each surface force is finally transferred to the mass-carrying mechanical
-grid support. If
+The alternative porosity-corrected quadratic model instead uses a Reynolds-dependent exponent with the selected coefficient:
 
 ```math
-S_a=\sum_{j:m_j>0}N_{aj},
+\kappa_d=3.7-0.65\exp[-(1.5-\log_{10}\mathrm{Re}_p)^2/2] \tag{MD-28}
 ```
 
-then
+Here $`\kappa_d`$ is a dimensionless porosity exponent for the alternative quadratic drag model, defined for positive Reynolds number.
 
 ```math
-\boldsymbol{f}_i^c
-\mathrel{+}=\frac{N_{ai}}{S_a}\boldsymbol{f}_a,
-\qquad m_i>0,
+\boldsymbol F_d=\tfrac12\pi C_D\rho_fR_p^2\overline\epsilon_p^{2-\kappa_d}\|\boldsymbol u_r\|\boldsymbol u_r \tag{MD-29}
 ```
+
+Here this alternative force uses the selected drag correlation and porosity exponent. It is selected instead of the Gidaspow linear-coefficient branch.
 
-and hence
+Distribute the opposite drag to fluid cells with normalized kernel weights. The pressure projection follows by substituting pressure-corrected fluid velocity into the volume balance above; pressure also returns a separate particle load:
 
 ```math
-\sum_i\boldsymbol{f}_i^c=\boldsymbol{f}_a.
+\boldsymbol f_I^{drag}=-\sum_p\frac{W_{pI}}{\sum_JW_{pJ}}\boldsymbol F_{d,p} \tag{MD-30}
 ```
 
-After contact assembly, the explicit grid, particle, and deformation updates
-are
+Here $`\boldsymbol f_I^{drag}`$ is cell force, not force density. Summing over cells proves its total is the opposite particle drag. Divide by the correct cell volume/mass when constructing an acceleration source.
 
 ```math
-\boldsymbol{v}_i^{n+1}
-=\boldsymbol{v}_i^n
-+\Delta t\frac{\boldsymbol{f}_i^n}{m_i},
+\boldsymbol F_p^{pressure}=-V_p\overline{\nabla p}_p \tag{MD-32}
 ```
 
-```math
-\boldsymbol{v}_p^{n+1}
-=\alpha_s\sum_iN_{pi}\boldsymbol{v}_i^{n+1}
-+(1-\alpha_s)
-\left(
-\boldsymbol{v}_p^n
-+\Delta t\sum_iN_{pi}\frac{\boldsymbol{f}_i^n}{m_i}
-\right),
-```
+Here $`\overline{\nabla p}_p`$ is sampled fluid pressure gradient. This pressure load is distinct from the drag reaction and includes hydrostatic buoyancy through pressure.
 
-```math
-\boldsymbol{x}_p^{n+1}
-=\boldsymbol{x}_p^n
-+\Delta t\sum_iN_{pi}\boldsymbol{v}_i^{n+1},
-```
+Optional lubrication corrects unresolved near-wall normal motion. Optional added mass modifies the hydrodynamic acceleration; rearranging that equation gives an equivalent external load while retaining the true particle mass in contact dynamics:
 
 ```math
-\boldsymbol{F}_p^{n+1}
-=\boldsymbol{F}_p^n
-+\Delta t\sum_i
-\boldsymbol{v}_i^{n+1}
-\left(\nabla_0N_{pi}\right)^T.
+\boldsymbol F_{lub}=-6\pi\mu_fR_p^2\left(\frac{1}{\max(h_g,h_{min})}-\frac{1}{h_a}\right)(\boldsymbol v_p\cdot\boldsymbol n)\boldsymbol n\quad(h_g<h_a) \tag{MD-34}
 ```
 
-The deformed boundary trace updates the contact surface. The default explicit
-soft-level-set update is `ReferenceMap`: current material-point positions,
-initial positions, and $`F`$ reconstruct a total inverse map, which samples the
-immutable initial SDF and applies a local inverse-normal-stretch distance
-correction. `SemiLagrangian` aliases this route; `MacCormack` explicitly selects
-the former incremental update. `WENO5` supplies the finite-difference alternative.
-The incremental alternatives transport the level set by
+Here $`h_g`$ wall gap, $`h_{min}>0`$ regularization gap, $`h_a`$ activation gap and $`\boldsymbol n`$ wall normal. This optional unresolved lubrication correction vanishes outside its activation range.
 
 ```math
-\frac{\partial\phi}{\partial t}
-+\boldsymbol{u}\cdot\nabla\phi=0.
+\boldsymbol a_p=(\boldsymbol F_h+m_p\boldsymbol g)/(m_p+C_A^{mass}\rho_fV_p) \tag{MD-33}
 ```
 
-Reference-map reconstruction, MacCormack/WENO transport, optional
-signed-distance reinitialization, and volume correction are summarized in the
-[MPM soft-particle theory](../mpm/README.md#15-soft-particle-lsmpm-and-level-set-transport).
-Reference-map redistance is disabled by default; explicit maintenance options
-can enable it. The local metric correction is a near-interface approximation
-for curved/nonuniform deformation and does not guarantee an exact global SDF.
+Here $`\boldsymbol F_h`$ is assembled non-gravity hydrodynamic load and $`C_A^{mass}`$ optional added-mass coefficient. Stored true particle mass remains $`m_p`$; the equivalent external load must reproduce this acceleration without changing contact mass properties.
 
-The explicit step must satisfy both bulk and contact limits. With
-$`k_{max}^{\Gamma}`$ the largest area-scaled contact tangent,
-
 ```math
-\Delta t
-\leq C_{CFL}
-\min\left(
-\Delta t_{soft},
-\Delta t_{rigid},
-\sqrt{\frac{m_{min}^{\Gamma}}{k_{max}^{\Gamma}}}
-\right).
+\boldsymbol F_h^{eff}=\frac{m_p}{m_p+m_a}(\boldsymbol F_h+m_p\boldsymbol g)-m_p\boldsymbol g \tag{MDF-2}
 ```
 
-The maintained soft--wall case is
-`examples/mpdem/LevelSet/SoftRigid/soft_sphere_rolling.py`; the mixed
-rigid--soft, soft--soft, and wall case is
-`examples/mpdem/LevelSet/SoftRigid/rigid_soft_sphere_drop_box.py`.
+Here $`m_a=C_A^{mass}\rho_fV_p`$ added mass and $`\boldsymbol F_h`$ non-gravity hydrodynamic load. Insert this effective external load into the rigid equation with true mass $`m_p`$ to recover (MD-33) without changing contact inertia.
 
-### 9. Semi-resolved incompressible sphere coupling
+<a id="10-fully-resolved-lsdem-and-affinebody-volume-fraction-ibm"></a>
 
-Let a DEM sphere have volume
+### 5. Resolved volume-fraction immersed boundary
 
-```math
-V_p=\frac{4}{3}\pi R_p^3.
-```
+Resolved LSDEM/affine bodies supply geometry and material-point velocity over
+the fluid grid. The method blends momentum by solid mass fraction and includes
+a stress/IBM compensation in the returned solid force; it is not merely the
+negative of the velocity overwrite.
 
-The compact Gaussian used to distribute it to cell centers is
+First reconstruct cut-cell occupancy from body SDF samples. Rigid velocity follows the translational/rotational map; affine velocity follows the current material-coordinate interpolation:
 
 ```math
-W_h(\boldsymbol{r})
-=\frac{1}{\pi^{3/2}h^3}
-\exp\left(-\frac{\|\boldsymbol{r}\|^2}{h^2}\right)
+\phi_s=\operatorname{clip}\left(\frac{\sum_a\max(-\phi_a,0)}{\sum_a|\phi_a|},0,1\right) \tag{MD-35}
 ```
 
-for $`\|\boldsymbol{r}\|/h\leq c`$, and zero outside the selected support.
-For sphere $`p`$, the truncated-kernel normalization is
+Here $`\phi_a`$ are negative-inside corner SDF samples and $`\phi_s`$ estimated solid volume fraction in a cut cell. Uniform-sign and degenerate cases need their classified limits. Overlapping bodies accumulate contributions before the final cap.
 
 ```math
-Z_p=\sum_IW_{pI}\Delta V_I.
+\boldsymbol u_s^b(\boldsymbol x)=\boldsymbol v_b+\boldsymbol\omega_b\times(\boldsymbol x-\boldsymbol c_b) \tag{MDIBM-2}
 ```
 
-The cell solid fraction and porosity are
+Here $`\boldsymbol v_b,\boldsymbol\omega_b,\boldsymbol c_b`$ rigid velocity/spin/center. Evaluate at the cell’s physical force location.
 
 ```math
-\phi_{s,I}
-=\mathrm{clamp}
-\left(
-\sum_p\frac{V_pW_{pI}}{Z_p},
-0,
-1
-\right),
-\qquad
-\epsilon_{f,I}=1-\phi_{s,I}.
+\boldsymbol\xi=A^{-1}(\boldsymbol x-\boldsymbol y_0) \tag{MDIBM-4}
 ```
 
-An expanded Gaussian support reconstructs the undisturbed fluid state at a
-sphere:
+Here $`A=[\boldsymbol y_1-\boldsymbol y_0,\boldsymbol y_2-\boldsymbol y_0,\boldsymbol y_3-\boldsymbol y_0]`$ current affine frame. Its inverse gives material coordinates for affine interpolation; singular frames are inadmissible.
 
 ```math
-\overline{\boldsymbol{u}}_{f,p}
-=\frac{\sum_I\widetilde W_{pI}\boldsymbol{u}_{f,I}}
-{\sum_I\widetilde W_{pI}},
+\boldsymbol u_s(\boldsymbol x)=\sum_{a=0}^3w_a(\boldsymbol\xi)\dot{\boldsymbol y}_a \tag{MDIBM-5}
 ```
 
-```math
-\overline\epsilon_{f,p}
-=\mathrm{clamp}
-\left(
-\frac{\sum_I\widetilde W_{pI}\epsilon_{f,I}}
-{\sum_I\widetilde W_{pI}},
-0.05,
-1
-\right).
-```
+Here $`w_0=1-\xi_1-\xi_2-\xi_3`$ and the remaining weights are the three coordinates. Their sum is one, so uniform control translation gives uniform solid velocity.
 
-With slip velocity
+Average body densities and velocities with their occupancy contributions, then distinguish mixture density, solid volume fraction and solid mass fraction:
 
 ```math
-\boldsymbol{u}_r
-=\overline{\boldsymbol{u}}_{f,p}-\boldsymbol{v}_p,
+\rho_s=\frac{\sum_b\phi_s^b\rho_s^b}{\sum_b\phi_s^b} \tag{MDIBM-1}
 ```
 
-the particle Reynolds number is
+Here $`\phi_s^b`$ unclamped body contribution and $`\rho_s^b`$ intrinsic body density. Supported-cell solid velocity uses the same contribution-weighted average of body velocities; empty cells use their classified zero-solid branch.
 
 ```math
-Re_p
-=\frac{
-2\overline\epsilon_{f,p}\rho_fR_p\|\boldsymbol{u}_r\|
-}{\mu_f}.
+\rho_m=(1-\phi_s)\rho_f+\phi_s\rho_s \tag{MD-36}
 ```
 
-The Stokes branch uses
+Here $`\rho_s`$ contribution-weighted solid density and $`\rho_m`$ mixture density; both are intrinsic densities before weighting.
 
 ```math
-C_D=\frac{24}{Re_p}
-\qquad\text{for}\qquad Re_p\leq1,
+\varphi_s=\operatorname{clip}(\phi_s\rho_s/\rho_m,0,1) \tag{MD-37}
 ```
 
-and the high-Reynolds branch uses
+Here $`\varphi_s`$ is solid mass fraction, distinct from volume fraction $`\phi_s`$. The distinction matters at large density contrast.
 
-```math
-C_D=0.44
-\qquad\text{for}\qquad Re_p\geq1000.
-```
+Mass-fraction forcing moves the fluid predictor toward solid velocity. After the mixture-density pressure projection, combine pressure/viscous traction and the complementary IBM reaction to obtain the returned solid force density:
 
-Between these limits, the selectable correlations are
+The MAC source uses cell velocities reconstructed from face components. First define its pressure acceleration from the same density and free-surface distances used by projection:
 
 ```math
-C_D^{SN}
-=\frac{24}{Re_p}
-\left(1+0.15Re_p^{0.687}\right),
+a^p_{I,k}(p)=-\frac12\sum_{\sigma\in\{-1,1\}}\frac{\sigma\,[p_{I+\sigma\boldsymbol e_k}-p_I]}{\rho^m_{I,\sigma,k}\,h_k\,\theta_{I,\sigma,k}} \tag{MDIBM-D2}
 ```
 
-```math
-C_D^{BL}
-=\frac{24}{Re_p}
-\left(1+0.15Re_p^{0.681}\right)
-+\frac{0.407}{1+8710/Re_p},
-```
+Here $`I`$ is an active fluid cell, $`k`$ a direction, $`\boldsymbol e_k`$ its index unit vector, $`h_k`$ grid spacing and $`\sigma`$ the neighboring side. For a fluid neighbor, $`\rho^m_{I,\sigma,k}`$ is the arithmetic mean of the two mixture densities and $`\theta=1`$; for an air neighbor, use the local mixture density, known atmospheric/capillary pressure and selected free-surface fraction. Solid or out-of-domain neighbor contributions are zero.
 
 ```math
-C_D^{E}
-=\left(0.63+\frac{4.8}{\sqrt{Re_p}}\right)^2,
+u^*_{f,I,k}=\tfrac12(u^{pre}_{k,I}+u^{pre}_{k,I+\boldsymbol e_k})+\Delta t\,a^p_{I,k}(p^n) \tag{MDIBM-D3}
 ```
 
-```math
-C_D^{A}
-=\frac{24}{9.06^2}
-\left(1+\frac{9.06}{\sqrt{Re_p}}\right)^2.
-```
+Here $`u^{pre}_{k,f}`$ is the face velocity after gravity, viscosity and external predictor sources but before IBM; $`p^n`$ is stored accepted pressure. The half-sum samples the two faces of cell $`I`$. This pressure-balanced cell predictor is the $`\boldsymbol u_f^*`$ used only in (MD-38), distinct from the final pre-projection face predictor in the MPM pressure equation. The temporary old-pressure addition is not applied to the grid.
 
-The dense Gidaspow coefficient for
-$`\overline\epsilon_{f,p}\leq0.8`$ is
+The selected mass-fraction blend requires the pre-projection endpoint below. Express its change as a mixture-density impulse and solve for the source in (MD-38):
 
 ```math
-\beta
-=\frac{
-150(1-\overline\epsilon_{f,p})^2\mu_f
-}{
-\overline\epsilon_{f,p}(2R_p)^2
-}
-+\frac{
-1.75(1-\overline\epsilon_{f,p})\rho_f
-}{2R_p}
-\|\boldsymbol{u}_r\|.
+\widehat{\boldsymbol u}_f=\boldsymbol u_f^*+\Delta t\boldsymbol f_{IBM}/\rho_m=(1-\varphi_s)\boldsymbol u_f^*+\varphi_s\boldsymbol u_s \tag{MDIBM-D1}
 ```
 
-The corresponding linear-form drag is
+Here $`\widehat{\boldsymbol u}_f`$ is the local target of the source model, $`\boldsymbol u_f^*`$ the pressure-balanced cell predictor (MDIBM-D3), $`\rho_m`$ the mixture density and $`\varphi_s`$ the solid mass fraction. This algebraic target defines the source; the actual face update is (MDIBM-D4).
 
 ```math
-\boldsymbol{F}_d
-=\frac{V_p\beta}{1-\overline\epsilon_{f,p}}
-\boldsymbol{u}_r.
+\boldsymbol f_{IBM}=\rho_m\varphi_s(\boldsymbol u_s-\boldsymbol u_f^*)/\Delta t \tag{MD-38}
 ```
 
-For $`\overline\epsilon_{f,p}>0.8`$, its dilute continuation is
-
-```math
-\boldsymbol{F}_d
-=V_p
-\frac{0.75C_D^{SN}\rho_f\|\boldsymbol{u}_r\|}{2R_p}
-\overline\epsilon_{f,p}^{-1.65}
-\boldsymbol{u}_r.
-```
+Here $`\boldsymbol f_{IBM}`$ is force density, $`\boldsymbol u_s`$ rigid/affine solid velocity and $`\boldsymbol u_f^*`$ fluid predictor. Its density-scaled velocity increment is applied before projection with mixture-density face coefficients.
 
-The alternative quadratic law defines
+Convert each stored cell force density to a velocity increment, then return it to adjacent fluid faces using their fluid-volume weights:
 
 ```math
-\kappa
-=3.7-0.65
-\exp\left[
--\frac{1}{2}
-\left(1.5-\log_{10}Re_p\right)^2
-\right]
+\Delta u^{IBM}_{k,f}=\frac{\sum_{I\in\mathcal C(f)}(1-\phi_{s,I})\,\Delta t\,f_{IBM,I,k}/\rho_{m,I}}{\sum_{I\in\mathcal C(f)}(1-\phi_{s,I})} \tag{MDIBM-D4}
 ```
 
-and
+Here $`\mathcal C(f)`$ contains the in-domain active fluid cells adjacent to face $`f`$ in direction $`k`$. Add this increment to $`u^{pre}_{k,f}`$. When all adjacent fluid-volume weights vanish, use the arithmetic mean of their cell increments; when no active cell exists, add zero. Then impose predictor boundaries and solve for the new absolute pressure once.
 
-```math
-\boldsymbol{F}_d
-=\frac{1}{2}\pi C_D\rho_fR_p^2
-\overline\epsilon_{f,p}^{2-\kappa}
-\|\boldsymbol{u}_r\|\boldsymbol{u}_r.
-```
+The returned-load closure partitions pressure/viscous stress by $`\varphi_s`$ and the opposite IBM source by $`1-\varphi_s`$. These weights are part of the selected immersed-boundary model; the velocity blend alone does not determine this load partition:
 
-The equal and opposite fluid reaction is normalized over its influence
-support:
-
 ```math
-w_{pI}
-=\frac{W_{pI}}{\sum_JW_{pJ}},
-\qquad
-\boldsymbol{f}_{I}^{drag}
-=-\sum_pw_{pI}\boldsymbol{F}_{d,p}.
+\boldsymbol f_s=\varphi_s(-\nabla p+\mu_f\nabla^2\boldsymbol u_f)-(1-\varphi_s)\boldsymbol f_{IBM} \tag{MD-39}
 ```
-
-Therefore
 
-```math
-\sum_I\boldsymbol{f}_{I}^{drag}
-=-\sum_p\boldsymbol{F}_{d,p}.
-```
+Here $`\boldsymbol f_s`$ is returned solid force density after pressure projection. It combines physical pressure/viscous stress with the complementary IBM reaction; omitting either term changes the coupling model.
 
-The pressure projection enforces the porosity continuity equation
+For the finite MAC grid, the returned load uses the actual face-pressure acceleration and the saved pre-projection viscous increments, rather than a separately reconstructed cell Laplacian:
 
 ```math
-\frac{\partial\epsilon_f}{\partial t}
-+\nabla\cdot(\epsilon_f\boldsymbol{u}_f)=0.
+a^{pv}_{I,k}=a^p_{I,k}(p^{n+1})+\frac{\Delta u^v_{k,I}+\Delta u^v_{k,I+\boldsymbol e_k}}{2\Delta t} \tag{MDIBM-D5}
 ```
 
-The pressure force returned to a sphere is
+Here $`\Delta u^v_{k,f}`$ is the saved explicit viscous velocity increment at face $`f`$, evaluated from the common pre-viscous stage. Pressure uses the newly solved $`p^{n+1}`$ and the same density/interface coefficients as (MDIBM-D2).
 
 ```math
-\boldsymbol{F}_{p}^{pressure}
-=-V_p\overline{\nabla p}_p.
+\boldsymbol f^{disc}_{s,I}=\varphi_{s,I}\rho_{m,I}\boldsymbol a^{pv}_I-(1-\varphi_{s,I})\boldsymbol f_{IBM,I} \tag{MDIBM-D6}
 ```
 
-An optional added mass
-
-```math
-m_a=C_A\rho_fV_p
-```
+Here $`\boldsymbol f^{disc}_{s,I}`$ is the actual cell force density inserted as $`\boldsymbol f_{s,I}`$ in the body sums below. It discretizes the stress/IBM partition (MD-39); at nonuniform mixture density the face mobilities remain inside $`\boldsymbol a^{pv}`$, rather than being replaced by a local density times a centered pressure gradient.
 
-changes the translational acceleration to
+Integrate that density with the same body overlap shares to obtain rigid force and torque. For affine controls, transpose the velocity interpolation; this preserves virtual work and recovers the same resultant when controls are summed:
 
 ```math
-\boldsymbol{a}_p
-=\frac{\boldsymbol{F}_h+m_p\boldsymbol{g}}{m_p+m_a}.
+\boldsymbol F_b=\sum_I\alpha_{bI}\boldsymbol f_{s,I}\Delta V_I \tag{MD-40}
 ```
 
-Without changing the stored true particle mass, the equivalent non-gravity
-load is
+Here $`\alpha_{bI}=\phi_{s,I}^b/\sum_k\phi_{s,I}^k`$ assigns overlapping-cell force to a rigid LSDEM body $`b`$. Rigid torque uses each cell-center arm. The affine resultant uses the density-weighted share (MDIBM-D7), and its full generalized load also includes (MDIBM-D9).
 
 ```math
-\boldsymbol{F}_h^{eff}
-=\frac{m_p}{m_p+m_a}
-\left(\boldsymbol{F}_h+m_p\boldsymbol{g}\right)
--m_p\boldsymbol{g}.
+\boldsymbol\tau_b=\sum_I(\boldsymbol x_I-\boldsymbol c_b)\times[\alpha_{bI}\boldsymbol f_{s,I}\Delta V_I] \tag{MDIBM-3}
 ```
 
-For a sphere approaching a plane wall, the unresolved lubrication correction
-is
+Here $`\alpha_{bI}`$ overlap share, $`\boldsymbol f_{s,I}`$ compensated solid force density and $`\boldsymbol x_I`$ cell center. This moment uses the same force samples as the body resultant.
 
-```math
-\boldsymbol{F}_{lub}
-=-6\pi\mu_fR_p^2
-\left(
-\frac{1}{h_{eff}}-\frac{1}{h_a}
-\right)
-(\boldsymbol{v}_p\cdot\boldsymbol{n})\boldsymbol{n},
-```
+For equal body densities the mass and volume shares coincide. Transposing the velocity interpolation then gives the following resultant-scatter part of the affine load; the general load is (MDIBM-D9):
 
-where
-
 ```math
-h_{eff}=\max(h,h_{min})
+\boldsymbol Q_a=\sum_Iw_a(\boldsymbol\xi_I)\alpha_{bI}\boldsymbol f_{s,I}\Delta V_I \tag{MDIBM-6}
 ```
-
-and the correction is active only for $`h<h_a`$.
 
-### 10. Fully resolved LSDEM and AffineBody volume-fraction IBM
+Here $`\boldsymbol Q_a`$ is the resultant-scatter part of the affine-control load. Transposing the velocity map preserves its virtual work; summing over controls recovers the body resultant. The full deformational load is (MDIBM-D9).
 
-For a fluid cell with eight corner SDF samples $`\phi_a`$, the solid fraction
-estimate is
+For affine bodies of different densities, partition the resultant by occupied mass. Partition the resolved stress moment by occupied volume:
 
 ```math
-\phi_s
-=\mathrm{clamp}
-\left(
-\frac{\sum_{a=1}^{8}\langle-\phi_a\rangle_+}
-{\sum_{a=1}^{8}|\phi_a|},
-0,
-1
-\right).
+\eta_{bI}=\frac{\phi_{s,I}^b\rho_s^b}{\sum_j\phi_{s,I}^j\rho_s^j} \tag{MDIBM-D7}
 ```
 
-If several bodies overlap the same cell, let $`\phi_s^b`$ be the unclamped
-contribution of body $`b`$. The stored mixture fields are
+Here $`\eta_{bI}`$ is the affine resultant share, $`\rho_s^b`$ the current body density and $`\phi_{s,I}^b`$ its uncapped occupancy contribution. Use it only on supported cells. Equal body densities reduce it to the rigid volume share $`\alpha_{bI}`$.
 
-```math
-\phi_s=\min\left(1,\sum_b\phi_s^b\right),
-```
+An affine variation has a spatial gradient as well as a translated value. Differentiate its material-coordinate interpolation at fixed current frame:
 
 ```math
-\rho_s
-=\frac{\sum_b\phi_s^b\rho_s^b}{\sum_b\phi_s^b},
-\qquad
-\boldsymbol{u}_s
-=\frac{\sum_b\phi_s^b\boldsymbol{u}_s^b}{\sum_b\phi_s^b}.
+\nabla_x\delta\boldsymbol x=\sum_{a=0}^3\delta\boldsymbol y_a\left(A_b^{-T}\nabla_\xi w_a\right)^T \tag{MDIBM-D8}
 ```
 
-For LSDEM rigid body $`b`$,
-
-```math
-\boldsymbol{u}_s^b(\boldsymbol{x})
-=\boldsymbol{v}_b
-+\boldsymbol{\omega}_b\times(\boldsymbol{x}-\boldsymbol{c}_b).
-```
+Here $`A_b`$ is the current invertible affine frame, $`\delta\boldsymbol y_a`$ a virtual control displacement and $`\nabla_\xi w_a`$ the fixed material-coordinate gradient: minus the all-ones vector for control zero and coordinate unit vector for each other control.
 
-The mixture density and solid mass fraction are
+Insert this gradient into cell stress work $`\phi_{s,I}\alpha_{bI}\Delta V_I\boldsymbol\sigma_I:\nabla_x\delta\boldsymbol x`$. Reading its control coefficients and adding the resultant-scatter work gives the load actually assembled:
 
 ```math
-\rho_m
-=(1-\phi_s)\rho_f+\phi_s\rho_s,
+\boldsymbol Q_{b,a}=\sum_I\left[w_a(\boldsymbol\xi_{bI})\eta_{bI}\boldsymbol f^{disc}_{s,I}+\phi_{s,I}\alpha_{bI}\boldsymbol\sigma_I A_b^{-T}\nabla_\xi w_a\right]\Delta V_I \tag{MDIBM-D9}
 ```
 
-```math
-\varphi_s
-=\mathrm{clamp}
-\left(
-\frac{\phi_s\rho_s}{\rho_m},
-0,
-1
-\right).
-```
+Here $`\boldsymbol Q_{b,a}`$ is the full IBM generalized force on affine control $`a`$ of body $`b`$, $`\phi_{s,I}`$ the clipped total occupancy, and $`\boldsymbol\sigma_I=\boldsymbol\tau_I^v-p_I^{n+1}\boldsymbol I`$ the fluid stress using captured pre-viscous stress $`\boldsymbol\tau_I^v`$. The second term has zero resultant because the material weight gradients sum to zero; it supplies the resolved affine stress moment and cannot be dropped for deformational work.
 
-The direct-forcing immersed-boundary source is
+### 6. Two-phase hybrid interface
 
-```math
-\boldsymbol{f}_{IBM}
-=\rho_m\varphi_s
-\frac{\boldsymbol{u}_s-\boldsymbol{u}_f^*}{\Delta t}.
-```
+A two-phase/two-point hybrid uses the two-phase fluid velocity and porosity
+from the MPM mixture instead of inventing another fluid continuum. Sample
+support, exclusion of the contacted solid and phase-specific reactions must
+follow that formulation. Darcy/Ergun/Beetstra porous drag is derived in the
+[MPM mixture closure](../mpm/README.md#5-saturated-solidfluid-mixture-and-drag-closures).
+It must not be added again as unresolved sphere drag for the same interaction.
 
-The pressure projection uses $`\rho_m`$ in its variable-density face
-coefficient. With
+The skeleton’s mechanical contact uses the body SDF gap. Rigid occupancy separately defines a face blend for the two-phase fluid predictor, with a corresponding opposing force:
 
 ```math
-\boldsymbol{b}_{\sigma}
-=-\nabla p+\mu_f\nabla^2\boldsymbol{u}_f,
+g_p=\phi_b(\boldsymbol x_p)-r_p \tag{MDHYB-1}
 ```
 
-the force density returned to the solid phase is
+Here $`r_p`$ solid-phase contact-sample radius and $`\phi_b`$ contacted rigid body SDF. Mechanical solid contact in the two-point hybrid uses this gap rather than a force on the fluid phase.
 
 ```math
-\boldsymbol{f}_s
-=\varphi_s\boldsymbol{b}_{\sigma}
--(1-\varphi_s)\boldsymbol{f}_{IBM}.
+\alpha_f=\operatorname{clip}[(\alpha_L+\alpha_R)/2,0,1] \tag{MDHYB-2}
 ```
 
-The share belonging to body $`b`$ is
+Here $`\alpha_L,\alpha_R`$ neighboring rigid occupancy samples and $`\alpha_f`$ face blend fraction, distinct from fluid porosity in the mixture.
 
 ```math
-\alpha_b
-=\frac{\phi_s^b}{\sum_k\phi_s^k}.
+u_f^{IBM}=u_f^*+\alpha_f(u_{b,f}-u_f^*) \tag{MDHYB-3}
 ```
 
-The rigid resultant and torque are
+Here $`u_f^*`$ two-phase fluid predictor and $`u_{b,f}`$ rigid boundary velocity on that face. The source modifies fluid velocity, leaving skeleton constitutive state to its mechanical update.
 
 ```math
-\boldsymbol{F}_b
-=\sum_I\alpha_{bI}\boldsymbol{f}_{s,I}\Delta V_I,
+R_f=-m_f(u_f^{IBM}-u_f^*)/\Delta t \tag{MDHYB-4}
 ```
 
-```math
-\boldsymbol{\tau}_b
-=\sum_I
-(\boldsymbol{x}_I-\boldsymbol{c}_b)
-\times
-\left(
-\alpha_{bI}\boldsymbol{f}_{s,I}\Delta V_I
-\right).
-```
+Here $`m_f`$ face fluid mass and $`R_f`$ opposing face force. Convert face reactions to the same cell sampling before combining them with stress load.
 
-For an AffineBody, define its current frame
+Compute the solid mass fraction before combining cell stress load and gathered face reaction. Assign the compensated cell force to each body using its overlap share:
 
 ```math
-\boldsymbol{A}
-=\left[
-\boldsymbol{y}_1-\boldsymbol{y}_0,
-\boldsymbol{y}_2-\boldsymbol{y}_0,
-\boldsymbol{y}_3-\boldsymbol{y}_0
-\right]
+\omega_c=\frac{\alpha_c\rho_s}{(1-\alpha_c)\rho_f+\alpha_c\rho_s} \tag{MDHYB-6}
 ```
 
-and material coordinate
+Here $`\alpha_c`$ total rigid volume fraction and $`\rho_s,\rho_f`$ intrinsic solid/fluid density. Body torque is the moment of each body-resolved cell force in (MDHYB-5).
 
 ```math
-\boldsymbol{\xi}
-=\boldsymbol{A}^{-1}(\boldsymbol{x}-\boldsymbol{y}_0).
+\boldsymbol F_b=\sum_c\frac{\alpha_{b,c}}{\sum_k\alpha_{k,c}}[\omega_c(-\nabla p+\mu_f\nabla^2\boldsymbol u)V_c+(1-\omega_c)\boldsymbol R_c] \tag{MDHYB-5}
 ```
 
-Its affine weights and solid velocity are
+Here $`\alpha_{b,c}`$ body occupancy contribution, $`\boldsymbol R_c`$ gathered IBM reaction and $`\omega_c`$ solid mass fraction. This is the hybrid stress/reaction compensation, not direct reaction alone.
 
-```math
-w_0=1-\xi_1-\xi_2-\xi_3,
-\qquad
-w_a=\xi_a,
-```
+<a id="15-solid-mpm--affinebody-ipc-and-plasticity"></a>
 
-```math
-\boldsymbol{u}_s(\boldsymbol{x})
-=\sum_{a=0}^{3}w_a\dot{\boldsymbol{y}}_a.
-```
+### 7. Monolithic solid MPM–affine IPC
 
-The cell force is pulled back to the four controls by virtual work:
+Fixed interpolation weights map the coupled displacement to contact sites. Compose consistently scaled child and interface potentials when they exist, or assemble their physical residuals directly:
 
 ```math
-\boldsymbol{Q}_a
-=\sum_Iw_a(\boldsymbol{x}_I)
-\alpha_{bI}\boldsymbol{f}_{s,I}\Delta V_I.
+\boldsymbol z=\boldsymbol z_n+B\boldsymbol q \tag{MD-41}
 ```
 
-Since $`\sum_aw_a=1`$, the generalized forces recover the physical resultant,
+Here $`\boldsymbol q`$ collects MPM grid and affine-control increments, $`B`$ contains frozen MPM weights and fixed affine weights, and $`\boldsymbol z`$ contact sites. The shared barrier gradient and Hessian pull back as the transpose and quadratic product of this map, exactly as in [FEM–MPM IPC](../fempm/README.md#implicit-contact-geometry-and-spatial-pullback).
 
 ```math
-\sum_{a=0}^{3}\boldsymbol{Q}_a=\boldsymbol{F}_b.
+\Pi=\Pi_A+\Pi_M+E_{AA}^c+E_{MM}^c+E_{AM}^c+D_f \tag{MDIPC-1}
 ```
 
-#### 10.4 Two-phase two-point MPM--LSDEM hybrid
+Here $`\Pi_A,\Pi_M`$ child incremental potentials, $`E_{AA}^c,E_{MM}^c`$ their self-contact, $`E_{AM}^c`$ mixed contact and $`D_f`$ lagged friction. All terms use one physical-force scaling.
 
-For 3D `TwoPhaseDoubleLayer` with `solver_type="SemiImplicit"`, LSDEM acts on
-the two point sets through different operators.  A solid material point uses
-the ordinary point--level-set gap from Section 2,
-
-```math
-g_p=\phi_b(\boldsymbol{x}_p)-r_p,
-```
+Implicit solid coupling assembles one physical-force Newton system including
+mixed barrier blocks and the selected lagged friction response. Material and
+contact CCD constrain the same trial increment. Nonassociated plasticity uses
+its true stress residual/tangent and accepted-state trial history; no fictitious
+elastic minimization replaces force balance.
 
-and its contact resultant is transferred to the solid MPM grid.  A fluid
-point never enters that contact list.  Instead, the LSDEM signed distance is
-sampled at the eight cell vertices to obtain a cell solid fraction
-$`\alpha_c`$ and rigid velocity $`\boldsymbol{u}_{b,c}`$.  At a MAC face,
+Linearizing that common residual gives both child blocks and both mixed blocks. Material and contact bounds restrict the same trial displacement:
 
 ```math
-\alpha_f=\mathrm{clamp}\!\left(
-\frac{\alpha_L+\alpha_R}{2},0,1\right),
-\qquad
-u_f^{IBM}=u_f^*+\alpha_f(u_{b,f}-u_f^*).
+\begin{bmatrix}K_{AA}^{tot}&K_{AM}^c\\K_{MA}^c&K_{MM}^{tot}\end{bmatrix}\begin{bmatrix}\Delta\boldsymbol y\\\Delta\boldsymbol u^M\end{bmatrix}=-\begin{bmatrix}r_A^{tot}\\r_M^{tot}\end{bmatrix} \tag{MDIPC-2}
 ```
 
-The direct-forcing reaction stored on the adjacent cells is
+Here $`\boldsymbol y`$ affine controls and $`\boldsymbol u^M`$ grid displacement. The mixed blocks follow the common site map (MD-41); omitting them yields a staggered exchange rather than this simultaneous solve.
 
 ```math
-R_f=-\frac{m_f(u_f^{IBM}-u_f^*)}{\Delta t}.
+\eta_{max}=\min(1,\eta_A,\eta_M,\eta_{AM}) \tag{MDIPC-3}
 ```
 
-The constraint is applied once to the predicted velocity before the pressure
-solve and again after pressure correction.  Thus the projection cannot leave
-a residual velocity through the immersed body.  The load returned to rigid
-body $`b`$ is partitioned by its local fraction $`\alpha_{b,c}`$:
+Here child material/self-contact bounds $`\eta_A,\eta_M`$ and mixed-contact CCD bound $`\eta_{AM}`$ apply to the same proposed displacement. Physical force, represented motion and refreshed friction must all satisfy their acceptance criteria.
 
-```math
-\boldsymbol{F}_b=
-\sum_c\frac{\alpha_{b,c}}{\sum_k\alpha_{k,c}}
-\left[
-\omega_c(-\nabla p+\mu\nabla^2\boldsymbol{u})V_c
-+(1-\omega_c)\boldsymbol{R}_c
-\right],
-```
+### 8. Common physical time, explicit stability and work diagnostics
 
+Explicit contact stiffness contributes its own stability scale. Combine it with child bounds; when DEM subcycles, divide the continuum outer step into an integer number of stable rigid steps:
+
 ```math
-\omega_c=
-\frac{\alpha_c\rho_s}
-{(1-\alpha_c)\rho_f+\alpha_c\rho_s},
-\qquad
-\boldsymbol{\tau}_b=
-\sum_c(\boldsymbol{x}_c-\boldsymbol{x}_b)\times\boldsymbol{F}_{b,c}.
+k_n=(\pi/2)R_{max}E^* \tag{MDG-7}
 ```
-
-Because the cross-contact neighbor list stores a leading MPM prefix, solid
-body templates must be inserted before fluid body templates.  Configuration
-validation rejects a mixed prefix rather than silently applying contact to
-fluid points.  This route is 3D, uses `scheme="LSDEM"`, and currently requires
-`DEMTimestep == Timestep`.
 
-### 15. Solid MPM--AffineBody IPC and plasticity
+Here $`R_{max}`$ contact radius bound and $`E^*`$ effective modulus for the explicit coupling stiffness estimate. The selected stiffness ratio $`\gamma_k`$ sets tangential stiffness to $`k_n/\gamma_k`$.
 
-The continuum-solid MPM formulation uses active grid displacements and AffineBody controls
-in one generalized vector,
-
 ```math
-\boldsymbol{q}
-=\left(
-\boldsymbol{y},
-\boldsymbol{u}^{M}
-\right).
+\Delta t_c=\frac{\pi R_{min}\sqrt{\rho_{min}/E_{max}}}{0.1631\nu_{max}+0.8766} \tag{MDG-8}
 ```
 
-Its coupled incremental potential for elastic or incremental-potential
-materials is
+Here $`R_{min},\rho_{min},E_{max},\nu_{max}`$ the radius/density/modulus/Poisson bounds used by the contact stability estimate. This alternative Hertz-type scale combines with both child stability limits.
 
 ```math
-\Pi_{DA}
-=\Pi_A(\boldsymbol{y})
-+\Pi_M(\boldsymbol{u}^{M};\boldsymbol{h}_n)
-+E_{AA}^{c}
-+E_{MM}^{c}
-+E_{AM}^{c}
-+D_f.
+\Delta t\leq C_{CFL}\min(\Delta t_M,\Delta t_D,\Delta t_c) \tag{MDG-9}
 ```
 
-The mixed point--triangle sites use the two linear maps
+Here $`\Delta t_M,\Delta t_D`$ continuum/rigid stable steps and $`C_{CFL}`$ chosen safety factor. The contact scale may also be estimated from square root of effective mass over tangent stiffness.
 
 ```math
-\boldsymbol{x}_p
-=\boldsymbol{x}_{p,n}
-+\sum_iN_{pi}\boldsymbol{u}_i^M,
+\delta t_D=\Delta t/\lceil\Delta t/\Delta t_D^{stable}\rceil \tag{MD-42}
 ```
 
-```math
-\boldsymbol{x}_v^A
-=\sum_{a=0}^{3}W_{va}\boldsymbol{y}_a.
-```
+Here $`\Delta t`$ is the common outer step and $`\Delta t_D^{stable}`$ rigid-contact stable step. DEM subcycles with refreshed contact/wall force while the coupling owner holds the hydrodynamic load sampled for that outer step. Child clocks must end at the same physical endpoint.
 
-Therefore the mixed residual and Hessian use the exact pullback from Section
-12. In block form,
+All child clocks coincide at accepted outer endpoints. Sum recoverable contact energy separately from friction and damping work using the recorder’s local sign conventions:
 
 ```math
-\boldsymbol{K}_{AA}^{tot}\Delta\boldsymbol{y}
-+\boldsymbol{K}_{AM}^{c}\Delta\boldsymbol{u}^{M}
-=-\boldsymbol{r}_A^{tot},
+t_M^n=t_D^n=t_C^n \tag{SYNC-1}
 ```
+
+Here $`M,D,C`$ continuum, rigid and coupling clocks. A common accepted step ends at this time plus the outer step, even when DEM subcycles.
 
 ```math
-\boldsymbol{K}_{MA}^{c}\Delta\boldsymbol{y}
-+\boldsymbol{K}_{MM}^{tot}\Delta\boldsymbol{u}^{M}
-=-\boldsymbol{r}_M^{tot}.
+E_{elastic}^{C}=\sum_cE_{elastic,c} \tag{SYNC-2}
 ```
 
-For finite-strain plasticity,
+Here $`c`$ active contact and $`E_{elastic,c}`$ its stored potential. Frictional and damping work diagnostics separately sum their per-contact histories with the same sign/work convention; they are not extra stored elastic energy.
 
 ```math
-\boldsymbol{F}_{p}^{tr}
-=\left[
-\boldsymbol{I}
-+\sum_i\boldsymbol{u}_i^M\otimes\nabla N_{pi}
-\right]\boldsymbol{F}_{p,n}.
+E_{friction}^{C}=\sum_cE_{friction,c} \tag{MD-A1}
 ```
 
-The accepted history $`\boldsymbol{h}_n`$ is frozen throughout Newton and line
-search trials. The return mapping supplies
+Here $`c`$ physical contact and $`E_{friction,c}`$ its accumulated friction-work diagnostic. Keep the recorder’s dissipation sign convention consistent between local and summed values.
 
 ```math
-\boldsymbol{P}_p
-=\boldsymbol{P}
-(\boldsymbol{F}_{p}^{tr},\boldsymbol{h}_n),
-\qquad
-\mathbb{C}_p^{alg}
-=\frac{\partial\boldsymbol{P}_p}
-{\partial\boldsymbol{F}_{p}^{tr}}.
+E_{damping}^{C}=\sum_cE_{damping,c} \tag{MD-A2}
 ```
 
-History is committed only after the entire MPM--AffineBody equilibrium and
-friction fixed point converge. The Drucker--Prager and von Mises updates are defined in the
-[shared constitutive theory](../physics_model/constitutive_model/README.md#finite-strain-multiplicative-plasticity).
+Here $`E_{damping,c}`$ accumulated viscous/local contact damping work. This sum is separate from recoverable elastic contact energy (SYNC-2).
 
-Direct MPM--AffineBody uses physical residual Newton and the full consistent
-Jacobian with Taichi BiCGSTAB for both associated and nonassociated DP,
-von Mises, and MCC. The return map is recomputed at every Newton trial with
-accepted history frozen; these paths have no plastic-volume or material-consistency
-outer loop. DP's trial plastic volume and its derivatives enter the stress
-and tangent directly. Von Mises is isochoric, so its plastic volume remains
-constant during a return. Residual Armijo and the common contact/material CCD
-bound govern each update. ABD, MPM,
-and mixed-contact lagged friction caches are still refreshed in a separate
-fixed-point loop before accepted-state history is committed.
-Use `friction_iterations=-1` to iterate to convergence; positive counts
-execute exactly that many outer iterations and report whether the final
-iterate reached the convergence criterion.
+### 9. Computational sequence and equation correspondence
 
-Direct 3D MPM--ABD IPC additionally accepts `StateDependentDruckerPrager`.
-Its SDMC state law evolves friction/dilation from total volume and previous
-Cauchy pressure using the same physical residual/BiCGSTAB route. The step
-freezes pressure before the independent lagged-friction iteration and commits
-void ratio only on acceptance. All 14 history entries participate in rollback.
-See [parameters](../mpm/README.md#state-dependent-dp-in-coupled-implicit-ulmpm)
-and [theory](../physics_model/constitutive_model/README.md#state-dependent-finite-strain-drucker--prager).
-This is a continuum Direct-MPM material; LSMPM soft bodies and its
-parameter/history adjoints are unsupported.
-
-For these plastic paths, `MPDEM.set_solver({"inexact_newton": True, ...})`
-optionally adapts the Krylov relative tolerance from 0.01 toward 1e-7,
-restarting its forcing history at every friction outer iteration. Its true
-linear error bound is `max(MPM_linear_atol, eta * R)`, referenced to physical
-free forces before prescribed-displacement elimination. Its nonlinear free
-force stopping criterion is `absolute_tolerance + residual_tolerance *
-max(initial_force_norm, 1)` (defaults 1e-10 and 1e-8). Inexact solves preserve
-this criterion, physical correction velocity, Dirichlet feasibility, and
-lagged-friction convergence. The first free-force reference persists throughout
-the attempted step's friction loops and resets on retry; Krylov forcing history
-still restarts each outer iteration. Terminal inexact corrections are checked at
-strict linear accuracy. The MPM norm is particle motion and `h` times the gradient;
-the ABD norm is physical surface motion.
-Plastic Newton stopping and its terminal strict solve use the same per-child
-velocity conversion as the friction probe: `gamma / (2 * alpha * beta * dt)`
-for MPM and the ABD integration's own factor for the surface. Dividing a
-combined displacement norm by `dt` is insufficient for Newmark integration;
-it can stop the inner solve while the identical friction probe still fails.
-In convergence mode, a friction refresh that already fails the physical force
-or prescribed-motion criterion proceeds to the next nonlinear solve without
-an unnecessary strict velocity probe. The probe is required once those
-criteria pass; explicitly requested fixed friction counts retain their probes.
-The public Direct MPM--ABD route defaults to `inexact_newton=False`, keeping
-the configured linear thresholds fixed. Set `inexact_newton=True` explicitly
-to select the adaptive forcing method. Four warm replays of a
-small nonassociated-DP coupled CUDA case reduced median wall time from 6.40 s to 3.22 s with
-the same force criterion and friction convergence. Linear iterations ranged
-from 390--463 with strict solves and 129--157 with inexact solves; timing
-remains model dependent.
-The [solid-bed example](../../examples/mpdem/AffineBody/ABDImpactDP/direct_mpm_abd_impact.py)
-uses nonassociated DP with a zero dilation angle by default and accepts
-`--no-inexact-newton` and `--dilation-angle`.
-
-The common feasible line-search limit is
-
-```math
-\alpha_{max}
-=\min\left(
-1,
-\alpha_A,
-\alpha_M,
-\alpha_{AM}
-\right).
-```
+Use one fluid–solid closure per represented interaction; unresolved drag and resolved IBM cannot count the same exchange twice.
 
-The state is committed transactionally: AffineBody controls, MPM grid
-displacements, particles, deformation gradients, and plastic history either
-all advance or all return to the beginning of the step.
+| Branch / owning stage | Read and evaluate | Write and next consumer |
+| --- | --- | --- |
+| Explicit solid 1: search | Reset transient child/contact accumulators, rebuild valid conservative candidates, classify sphere/SDF/plane/terrain geometry (MD-1)–(MD-2), (MDG-1)–(MDG-6). Initialization filtering (MDG-11)–(MDG-13) is not a time update. | Candidate stencils plus persistent history. The skin test is (MDG-10). |
+| Explicit solid 2: `system_resolve` | Shared law evaluates (MD-3) at current geometry; scatter MPM force and opposite DEM wrench (MD-4)–(MD-5). A soft target first reconstructs trace velocity (MD-6)–(MD-9), then updates gap history (MD-11)–(MD-12) and returns adjoint load (MDS-5), (MD-10), (MD-13). | Both children have interface forces before advancement. Area weighting (MDS-1), (MDS-3)–(MDS-4) is applied once per directed quadrature. |
+| Explicit solid 3: `integration` / `lsintegration` | Advance the chosen MPM engine, accumulate any pressure contribution, then call DEM integration. Soft mechanics uses (MDS-6)–(MDS-7) and the owning surface-evolution update. | Child endpoint geometry/motion. Preserve the sampled coupling load during DEM force refresh. |
+| Semi-resolved fluid 1: fluid predictor callback | Deposit sphere volume (MD-14)–(MD-16), sample undisturbed velocity and porosity (MD-17), (MDF-1), form slip/Re (MD-18)–(MD-19), select one drag closure (MD-20)–(MD-29). | Force on the sphere and normalized opposing cell force (MD-30), converted to acceleration with fluid cell mass/volume before pressure projection. |
+| Semi-resolved fluid 2: projection and returned pressure | The fluid engine inserts the source into its predictor, solves the porosity flux constraint (MD-31) and corrects fluid velocity. `accumulate_pressure_force` samples (MD-32), with selected (MD-34), (MD-33), (MDF-2). | Once-sampled hydrodynamic load for the continuum outer step; it is retained through subsequent rigid contact substeps. |
+| Resolved IBM 1: `update_solid_cells` | Reconstruct occupancy (MD-35), rigid/affine velocity (MDIBM-2), (MDIBM-4)–(MDIBM-5), density/mass fraction (MDIBM-1), (MD-36)–(MD-37). | Grid source geometry and solid velocity before the fluid predictor. Build the pressure-balanced cell predictor (MDIBM-D2)–(MDIBM-D3), store (MD-38) and return its increment to faces by (MDIBM-D4) once before projection. |
+| Resolved IBM 2: `accumulate_pressure_force` | After projection evaluate the actual face-based stress acceleration and IBM compensation (MDIBM-D5)–(MDIBM-D6), implementing (MD-39), then integrate overlap-resolved force/torque or generalized affine load (MD-40), (MDIBM-3), or full affine load (MDIBM-D7)–(MDIBM-D9). | Physical body loads for rigid/affine advancement. The two-phase hybrid uses its separate skeleton contact and fluid-face source/reaction sequence (MDHYB-1)–(MDHYB-6). |
+| Fluid–rigid endpoint: `_incompressible_dem_integration` | Advance continuum once. If the rigid stable step is smaller, `_subcycle_incompressible_dem_contact` caches hydrodynamic load, resets/restores that load at each substep, refreshes DEM/cross-contact and integrates DEM with (MD-42). | Synchronized endpoint (SYNC-1). Contact history advances per contact substep; fluid prediction/projection is not repeated inside that loop. |
+| Solid IPC 1: prepare / assemble | Save accepted MPM and affine state, build child inertial references, map common contact sites (MD-41), evaluate bulk/material/self-/mixed-contact derivatives in (MDIPC-1)–(MDIPC-2). | Physical residual and complete mixed matrix, with accepted plastic history frozen during each trial. |
+| Solid IPC 2: solve / refresh / accept | Solve both child corrections, apply one feasible fraction (MDIPC-3), reassemble force and refresh lagged friction to equilibrium. Recover endpoint motion and commit all child/material/contact state together. | Accepted synchronized state, or restored step-start state on failure. Record stored elastic and dissipated work separately via (SYNC-2), (MD-A1), (MD-A2). |
 
-#### Continuum MPM--ABD trajectory adjoints
+## Continuum MPM--ABD trajectory adjoints
 
 After configuring the two children and mixed BarrierIPC contact, use the
 coupling-owned tape instead of advancing either child independently:
@@ -1501,7 +866,7 @@ DP/VM retain their existing four-slot results. MCC returns these named values
 instead of DP/VM yield aliases or a Young-modulus VJP. See the
 [MCC local equations and parameter maps](../physics_model/constitutive_model/README.md#finite-strain-mcc-in-direct-mpm--abd).
 
-Supported trajectories use dynamic 3D Cartesian Direct ULMPM with DP (including
+Supported trajectories use dynamic 3D Cartesian ULMPM with particle-coordinate input with DP (including
 independent constant dilation), von Mises or Modified Cam--Clay, linear or quadratic B-spline
 transfer, `velocity_projection=False`, mesh BarrierIPC and fixed timesteps
 without retries. MPM retains its configured Newmark integration; ABD adjoints
@@ -1517,78 +882,6 @@ iteration counts across probes. Backward work grows with the executed outer
 iterations and trajectory length. The current loss seed is on terminal state;
 all earlier recorded states and plastic history participate in its chain rule.
 
-The maintained derivative checks for this path are:
-
-| Check | Coverage |
-| --- | --- |
-| `test_direct_affine_nonassociated.py` | Physical Newton without a material outer loop for associated DP/VM; nonsymmetric Jacobian and transpose solve; two-step state/history FD; full-forward mixed-friction FD with one, two and converged outer iterations; failed replay/commit restoration. |
-| `test_direct_affine_trajectory_gradients.py` | Three-step full-forward FD for each initial MPM/ABD state family and runtime parameters, with terminal position, velocity, acceleration and plastic-history seeds; repeated backward; shared-grid two-particle transfers; mixed sliding, regularized small-slip DP, ground and ABD self-friction. |
-| `test_direct_affine_material_trajectory.py` | Rebuilt-forward directional FD through all material parameter slots and shared gravity: four for VM and both DP flow rules, five for MCC. Rebuilds avoid stale compile-time constants. |
-| `test_direct_affine_quadratic_gradients.py` | Quadratic B-spline transfer, nonzero prescribed displacement, and MPM backward-Euler integration with mixed friction. |
-| `test_direct_affine_mcc.py` | Coupled MCC without a material outer loop; three-step pressure/plastic-history VJPs, mixed friction and failed replay restoration. |
-| `test_mcc_consistent_vjp.py` | Physical MCC stress/tangent and commit VJPs against an independent coupled-hardening oracle; elastic, compressive plastic, hydrostatic, dry-side softening and clipped local equations. |
-| `test_ipc_friction_cache_vjp.py` | Independent closest-point oracle for PT face/edge/vertex and EE interior/endpoint branches; zero, small and large slip; inactive contact. |
-| `test_coupled_ground_friction_cache_vjp.py` | Ground cache geometry and interpolation derivatives, including the zero-coefficient right derivative. |
-| `test_ipc_affine_friction_assembly.py` | ABD mesh-cache VJP against an actual cache refresh, including both PT and EE records. |
-| `test_fem_affine_matrix_capacity.py` | Raw capacity and mixed assembly contracts; coupled nonsymmetric Dirichlet elimination evaluated at both accepted and trial displacement. |
-
-Zero-coefficient checks retain the allocated friction path. Disabling friction
-at scene construction removes that parameterized path and is a different model.
-These boundary checks use second-order right differences and tighter primal
-and linear solves, keeping numerical solve error below the derivative signal.
-Trajectory probes restore the same accepted input, refresh friction normally,
-and use two perturbation sizes. Their assertions are conditional on matching
-contact branches and outer-iteration counts; a discrete contact switch is not a
-smooth derivative. CPU/f64 checks do not establish CUDA race freedom or replace
-long-horizon task-specific validation. Rest shape, density, contact thickness,
-barrier stiffness and friction regularization are not returned parameter VJPs
-of this trajectory interface. Loss seeds currently act on terminal state.
-
-Direct MPM–AffineBody IPC allocates a global point–triangle candidate buffer
-with `max(1, ceil(affine_triangles * contact_coordination_number))` slots.
-Set the coordination number in coupling `memory_allocate`, where it defaults
-to 64. The same buffer budget applies to current and swept queries.
-
-Each mixed barrier or friction term reserves at most
-`(n + 12)**2 - n - 36` raw non-diagonal blocks, where `n` is the maximum MPM
-support size. The three triangle vertices each scatter to the same four ABD
-controls; the `n` grid diagonal terms and `4 * 3**2` equal-control terms
-bypass raw storage. The other repeated contributions still occupy raw slots
-until reduction. With friction the configured bound is twice the PT candidate
-capacity times this per-term bound.
-
-### 16. Synchronized state and recorded balances
-
-All explicit child clocks satisfy
-
-```math
-t_M^n=t_D^n=t_C^n,
-\qquad
-t^{n+1}=t^n+\Delta t.
-```
-
-For a compact contact list, the recorded number of contacts is
-
-```math
-N_c=P_{N_{source}},
-```
-
-and each stored endpoint pair carries its inherited tangential history. When
-energy tracking is active, the reported coupling totals are
-
-```math
-E_{elastic}^{C}=\sum_cE_{elastic,c},
-```
-
-```math
-E_{friction}^{C}=\sum_cE_{friction,c},
-\qquad
-E_{damping}^{C}=\sum_cE_{damping,c}.
-```
-
-These are coupling contributions only; complete-system balance additionally
-includes MPM strain/kinetic energy, DEM kinetic energy, gravity, prescribed
-loads, and child contact energies.
 
 ## Lifecycle
 
@@ -1650,6 +943,46 @@ coupling.run()
 Exact child-solver memory dictionaries and body definitions depend on the
 chosen DEM/MPM schemes. Reuse the corresponding child-module README and the
 integration tests rather than duplicating those definitions here.
+
+## Candidate capacities and compact indexing
+
+```math
+P_{i+1}=P_i+c_i\quad(P_0=0) \tag{CAP-1}
+```
+
+Here $`c_i`$ candidate count for source $`i`$ and $`P_i`$ exclusive prefix. Source entries occupy its prefix interval; total compact contact count is the final prefix.
+
+```math
+q_V=\left[\frac{R_M^{max}+R_D^{max}+s_M+s_D}{R_M^{max}+R_D^{max}}\right]^3 \tag{CAP-2}
+```
+
+Here $`R_M^{max},R_D^{max}`$ radius bounds and $`s_M,s_D`$ skins. This volume-expansion heuristic estimates potential neighbor growth; it is not proof that a capacity cannot overflow.
+
+```math
+N_{pair}^{pot}=N_M^{max}\lfloor C_0q_V\rfloor \tag{CAP-3}
+```
+
+Here $`N_M^{max}`$ source capacity and $`C_0`$ baseline coordination estimate. Explicit overflow checks remain necessary.
+
+```math
+N_{pair}^{hist}=\lceil c_{pp}N_{pair}^{pot}\rceil \tag{CAP-4}
+```
+
+Here $`c_{pp}`$ history-capacity multiplier. Candidate compaction must preserve logical pair/history identity.
+
+```math
+n_a=\lceil2R_s/h\rceil+2 \tag{CAP-5}
+```
+
+Here $`R_s`$ surface/body search bound and $`h`$ search-cell spacing. The finite-wall hash footprint estimate is twice the square of this per-axis span.
+
+### Finite-wall hash footprint estimate
+
+```math
+C_h=2n_a^2 \tag{MD-A3}
+```
+
+Here $`n_a`$ per-axis search-cell span from (CAP-5) and $`C_h`$ finite-wall candidate hash footprint estimate. This capacity heuristic does not replace overflow detection.
 
 ## Runtime and ownership
 

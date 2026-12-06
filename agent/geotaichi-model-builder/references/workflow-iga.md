@@ -1,5 +1,9 @@
 # IGA and IGAMPM Workflow Profile
 
+For ordinary examples, define the complete model directly in one Python script;
+keep evaluation separate and do not create JSON configuration or README sidecars.
+Contract-driven assets below are for explicitly requested SolverJob integration.
+
 ## Contents
 
 1. Pure IGA
@@ -16,13 +20,11 @@ materials, boundary conditions, integration, and run through the current
 facade. Trace the selected implicit or explicit backend rather than importing
 an older standalone IGA-MPM implementation.
 
-Start from `assets/iga_model_template.py`. Because NURBS primitives and
-Dirichlet/Neumann objects cannot be represented in JSON, set
-`api.problem_factory.module` and optionally `api.problem_factory.function` in
-the contract. The factory receives the full contract and returns
-`primitives`, `degree`, `material`, and an optional `boundary` mapping. Build
-those objects using the nearest maintained IGA example for the selected
-dimension and solver family.
+For an ordinary example, construct NURBS primitives, material and boundary
+objects directly in the model Python file, following the nearest maintained
+IGA example. An explicitly requested SolverJob integration may instead use
+`assets/iga_model_template.py` and its `api.problem_factory` exchange contract;
+that external factory is not the layout for an ordinary example.
 
 For moving Dirichlet boundaries, explicit values are total displacements from
 the initial control points; implicit values are increments from the last

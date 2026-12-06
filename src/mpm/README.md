@@ -26,7 +26,7 @@ Taichi default during module import.
 - Sparse and adaptive grids: [sparse flume](../../examples/mpm/FlumeTest/flume_test.py) and [adaptive slope](../../examples/mpm/random_field/flat_slope.py).
 - Soft-particle MPM/LSDEM contact: [mixed rigid–soft drop](../../examples/mpdem/LevelSet/SoftRigid/rigid_soft_sphere_drop_box.py).
 
-Implicit FEM--MPM and IGA--MPM may prepare a Direct ULMPM trial response once
+Implicit FEM--MPM and IGA--MPM may prepare a finite-strain ULMPM trial response once
 and reuse its deformation and finite-strain plastic spectral response for the
 force and tangent. Reuse is limited to the same displacement and frozen material
 history/lagged flow state; each new trial or outer iteration prepares it again.
@@ -271,1985 +271,1923 @@ The public `MPM` builder sets it before constructing those operators.
 
 ## MPM theory log
 
-The equations below describe the numerical models independently of the data
-layout. Subscripts $`p`$ and $`i`$ denote material points and grid nodes,
-respectively; $`d`$ is the spatial dimension; $`N_{pi}=N_i(\boldsymbol{x}_p)`$;
-and $`\boldsymbol{G}_{pi}=\nabla N_i(\boldsymbol{x}_p)`$. Quantities carrying a
-subscript $`0`$ are measured in the reference configuration.
+### 1. Model, configurations and balance laws
 
-### 1. Material-point quadrature and balance laws
+The solid problem is a continuum represented by moving material quadrature
+points on a background grid. Mass belongs to particles; grid fields are
+reconstructed during transfers. Cauchy stress is tension-positive. A prescribed
+traction acts on the current boundary with its outward normal. Reference and
+current volumes must not be interchanged. Constitutive history is part of the
+accepted material state.
 
-Material points carry the quadrature state
+```math
+\frac{D\rho}{Dt}+\rho\nabla\cdot\boldsymbol v=0 \tag{MPM-1}
+```
+
+Here $`\rho`$ is current mass density, $`\boldsymbol v`$ material velocity, $`t`$ physical time and $`D/Dt=\partial_t+\boldsymbol v\cdot\nabla`$ the material derivative.
+
+```math
+\rho\frac{D\boldsymbol v}{Dt}=\nabla\cdot\boldsymbol\sigma+\rho\boldsymbol b \tag{MPM-2}
+```
+
+Here $`\boldsymbol\sigma`$ is Cauchy stress (force/area) and $`\boldsymbol b`$ body acceleration. Equation (MPM-2) is the current-configuration momentum balance.
+
+```math
+\dot{\boldsymbol F}=\boldsymbol L\boldsymbol F \tag{MPM-3}
+```
+
+Here $`\boldsymbol F=\partial\boldsymbol x/\partial\boldsymbol X`$ is the deformation gradient from reference coordinate $`\boldsymbol X`$ to current position $`\boldsymbol x`$, and $`\boldsymbol L=\nabla\boldsymbol v`$ is the velocity gradient (inverse time).
+
+```math
+\boldsymbol P=J\boldsymbol\sigma\boldsymbol F^{-T}\quad(J>0) \tag{MPM-4}
+```
+
+Here $`\boldsymbol P`$ is first Piola stress (force/reference area), $`J`$ the local volume ratio and $`\boldsymbol F^{-T}`$ the inverse transpose. Positive determinant is the admissibility condition for the material map.
+
+```math
+\boldsymbol\sigma\boldsymbol n=\overline{\boldsymbol t}\quad\text{on }\Gamma_t \tag{MPM-5}
+```
+
+Here $`\boldsymbol n`$ is the outward normal, $`\overline{\boldsymbol t}`$ prescribed traction and $`\Gamma_t`$ the traction boundary. Velocity/displacement is instead prescribed on the complementary essential boundary. Initial position, velocity and material history complete the evolution problem.
+
+A hyperelastic closure obtains stress from stored energy; an incremental
+plastic closure also solves its yield, flow and hardening relations. The
+[shared constitutive theory](../physics_model/constitutive_model/README.md)
+defines these measures and updates. The same material response must be used
+in force, tangent and accepted history; changing a solver does not change the
+constitutive law.
+
+Multiplying (MPM-2) by an admissible test velocity and integrating the stress
+divergence by parts yields (MPM-6). The surface term becomes prescribed
+traction through (MPM-5); the test velocity vanishes on essential boundaries.
+
+```math
+\int_{\Omega_t}\rho\boldsymbol w\cdot\boldsymbol a\,\mathrm dV=\int_{\Omega_t}\rho\boldsymbol w\cdot\boldsymbol b\,\mathrm dV+\int_{\Gamma_t}\boldsymbol w\cdot\overline{\boldsymbol t}\,\mathrm dA-\int_{\Omega_t}\nabla\boldsymbol w:\boldsymbol\sigma\,\mathrm dV \tag{MPM-6}
+```
+
+Here $`\Omega_t`$ is the current body, $`\boldsymbol w`$ test velocity, $`\boldsymbol a=D\boldsymbol v/Dt`$ acceleration, and $`\mathrm dV,\mathrm dA`$ current volume/area measures. The negative internal-force sign follows from integration by parts.
+
+### 2. Spatial discretization and transfer
+
+#### 2.1 Particle quadrature and background basis
+
+Replace the integrals in (MPM-6) by material-point quadrature, then insert the
+grid expansion of test velocity. This gives the mass and force equations below.
+A particle label is $`p`$; a grid-node label is $`i`$. Time levels use superscripts
+$`n,n+1`$, so they are distinct from particle and phase indices.
+
+```math
+\int_{\Omega_t}q\,\mathrm dV\approx\sum_pV_pq_p \tag{MPM-7}
+```
+
+Here $`q`$ is an integrand, $`V_p`$ current particle quadrature volume and $`q_p`$ its particle value. Particle mass $`m_p=\rho_pV_p`$ is conserved unless an explicitly modeled source changes it.
+
+```math
+N_{pi}=N_i(\boldsymbol x_p) \tag{MPM-8}
+```
+
+Here $`N_i`$ is a grid basis function and $`\boldsymbol x_p`$ the current particle position. $`N_{pi}`$ is a dimensionless particle-to-node interpolation weight.
+
+```math
+\boldsymbol G_{pi}=\nabla N_i(\boldsymbol x_p) \tag{MPM-9}
+```
+
+Here $`\boldsymbol G_{pi}`$ is the current-configuration basis gradient (inverse length). TL interpolation instead evaluates the corresponding reference gradient at the particle reference position.
+
+```math
+N_i(\boldsymbol x)=\prod_{k=1}^{d}S\!\left(\frac{x_k-x_{i,k}}{h_k}\right) \tag{MPM-10}
+```
+
+Here $`d`$ is dimension, $`h_k`$ grid spacing, $`x_{i,k}`$ node coordinate and $`S`$ a one-dimensional shape. This tensor product is differentiated to obtain (MPM-9).
+
+```math
+G_{pi,k}=h_k^{-1}S^{\prime}(q_k)\prod_{j\ne k}S(q_j) \tag{BAS-1}
+```
+
+Here $`q_k=(x_{p,k}-x_{i,k})/h_k`$, $`k,j`$ coordinate directions and $`S`$ the selected one-dimensional basis. Differentiate the tensor product (MPM-10) by the spatial chain rule to obtain this component gradient.
+
+Choose the one-dimensional shape before building its tensor-product gradient. Linear and spline choices evaluate points; GIMP instead averages over a finite particle domain. Smoothed linear interpolation averages only its gradient, so it is a distinct discrete choice.
+
+```math
+S_{\mathrm{linear}}(q)=\max(1-|q|,0) \tag{MPM-11}
+```
+
+Here $`q`$ is dimensionless signed distance to a node. The support extends one grid spacing in each direction.
+
+```math
+S_2(q)=\begin{cases}\tfrac34-q^2,&|q|<\tfrac12,\\\tfrac12(\tfrac32-|q|)^2,&\tfrac12\leq|q|<\tfrac32,\\0,&\text{otherwise},\end{cases} \tag{MPM-13}
+```
+
+Here $`S_2`$ is the interior quadratic B-spline shape and $`q`$ is as in (MPM-11). Boundary-corrected spline branches must be used where this interior support is truncated.
+
+```math
+S_3(q)=\begin{cases}\tfrac12|q|^3-q^2+\tfrac23,&|q|<1,\\\tfrac16(2-|q|)^3,&1\leq|q|<2,\\0,&\text{otherwise},\end{cases} \tag{MPM-14}
+```
+
+Here $`S_3`$ is the interior cubic B-spline shape; $`q`$ has the same dimensionless meaning. The smoothness and support differ from the linear and GIMP choices.
+
+```math
+\overline N_{pi}=V_p^{-1}\int_{\Omega_p}N_i\,dV \tag{BAS-2}
+```
+
+Here $`\Omega_p`$ is the finite particle domain, $`V_p`$ its volume and $`\overline N_{pi}`$ domain-averaged GIMP value. Tensor-product intervals reduce this to (MPM-12).
+
+```math
+\overline N_i(x_p)=\frac{1}{2\ell_p}\int_{x_p-\ell_p}^{x_p+\ell_p}N_i(x)\,\mathrm dx,\qquad\ell_p>0 \tag{MPM-12}
+```
+
+Here $`\ell_p`$ is particle-domain half length and $`\overline N_i`$ the one-dimensional GIMP average of the linear basis. The spatial derivative follows by differentiating the integral endpoints; tensor products give the multidimensional shape.
+
+```math
+\overline{\boldsymbol G}_{pi}=V_p^{-1}\int_{\Omega_p}\nabla N_i\,dV \tag{BAS-3}
+```
+
+Here $`\overline{\boldsymbol G}_{pi}`$ is the matching averaged gradient. The smoothed-linear option retains point-evaluated $`N_i(\boldsymbol x_p)`$ but uses this averaged gradient; it is not identical to GIMP averaging of both.
+
+A reproducing/MLS basis solves a local weighted polynomial fit. Form its moment matrix, evaluate the fit at the particle, and differentiate that same reconstruction for force gradients. Partition of unity and linear completeness are the transfer invariants to retain on any selected support.
+
+```math
+\mathcal M_p=\sum_iw_{pi}\boldsymbol p(\boldsymbol x_i)\boldsymbol p(\boldsymbol x_i)^T \tag{BAS-4}
+```
+
+Here $`\boldsymbol p`$ is a polynomial basis vector, $`w_{pi}`$ compact reconstruction weights and $`\mathcal M_p`$ their moment matrix. The symbol is distinct from physical mass.
+
+```math
+\Phi_{pi}=\boldsymbol p(\boldsymbol x_p)^T\mathcal M_p^{-1}w_{pi}\boldsymbol p(\boldsymbol x_i) \tag{BAS-5}
+```
+
+Here $`\Phi_{pi}`$ is the reproducing/MLS shape on a full-rank support. Solving the weighted polynomial normal equations and evaluating the fit at the particle gives this basis; its derivative must include moment-matrix dependence.
+
+```math
+\sum_iN_{pi}=1 \tag{MPM-15}
+```
 
+Here the sum covers the complete active interpolation support of particle $`p`$. This partition-of-unity identity is needed to reproduce constant fields.
+
+```math
+\sum_iN_{pi}\boldsymbol x_i=\boldsymbol x_p \tag{MPM-16}
+```
+
+Here $`\boldsymbol x_i`$ are grid positions. Linear completeness, together with consistent gradients, is required for affine-field reproduction. A cutoff that removes interpolation support can destroy these identities.
+
+```math
+\sum_i\boldsymbol G_{pi}=\boldsymbol0 \tag{BAS-6}
+```
+
+Here $`\boldsymbol G_{pi}`$ are gradients over the complete particle support. Differentiate partition of unity to derive this identity; it makes a constant stress produce no spurious interior resultant.
+
+#### 2.2 Weak-form force assembly and particle–grid transfer
+
+Insert the selected basis into the test field of (MPM-6) and replace continuum integrals by (MPM-7). The acceleration term gives lumped mass; integration-by-parts signs fix the internal and external force terms.
+
+```math
+m_i=\sum_pN_{pi}m_p \tag{MPM-17}
+```
+
+Here $`m_i`$ is lumped grid mass and $`m_p`$ particle mass. Summing this equation over nodes and using (MPM-15) proves mass conservation of transfer.
+
 ```math
-\mathcal{S}_p
-=\left\{
-\boldsymbol{x}_p,\boldsymbol{v}_p,m_p,V_p,
-\boldsymbol{\sigma}_p,\boldsymbol{F}_p,\boldsymbol{\alpha}_p
-\right\},
-\qquad
-m_p=\rho_pV_p,
+\boldsymbol f_i^{\mathrm{int}}=-\sum_pV_p\boldsymbol\sigma_p\boldsymbol G_{pi} \tag{MPM-18}
 ```
 
-where $`\boldsymbol{\alpha}_p`$ denotes any constitutive history. A material
-integral is approximated by
+Here $`\boldsymbol f_i^\mathrm{int}`$ is the grid internal force; $`V_p,\boldsymbol\sigma_p,\boldsymbol G_{pi}`$ are current particle volume, Cauchy stress and basis gradient. This is the discrete stress term of (MPM-6).
 
 ```math
-\int_{\Omega_t}q(\boldsymbol{x})\,\mathrm{d}v
-\approx
-\sum_p V_pq_p.
+\boldsymbol f_i^{\mathrm{ext}}=\sum_pN_{pi}m_p\boldsymbol b_p+\sum_aN_i(\boldsymbol x_a)A_a\overline{\boldsymbol t}_a \tag{MPM-19}
 ```
 
-The current-configuration mass and momentum balances are
+Here $`a`$ indexes traction quadrature samples, $`A_a`$ their current area weights and $`\boldsymbol x_a`$ their positions. Both terms have force units; a nodal force is not a pressure without an area measure.
 
+Affine transfer enriches a particle's translational velocity by a local linear
+field. Setting that affine matrix to zero recovers ordinary momentum transfer.
+
 ```math
-\dot{\rho}+\rho\nabla\cdot\boldsymbol{v}=0,
+m_i\boldsymbol v_i^0=\sum_pN_{pi}m_p\left[\boldsymbol v_p+\boldsymbol C_p(\boldsymbol x_i-\boldsymbol x_p)\right] \tag{MPM-20}
 ```
+
+Here $`\boldsymbol v_i^0`$ is the normalized grid velocity before the force update, $`\boldsymbol v_p`$ particle velocity and $`\boldsymbol C_p`$ its affine velocity matrix (inverse time). A positive-mass interpolation node must be normalized consistently even when excluded from force acceleration.
+
+After a grid force/constraint update, interpolation gives PIC velocity while the saved normalized grid increment gives FLIP. Their blend updates particle velocity; the position update uses the stated advective stage in the time-discrete equations below.
 
 ```math
-\rho\dot{\boldsymbol{v}}
-=\nabla\cdot\boldsymbol{\sigma}+\rho\boldsymbol{b}.
+\boldsymbol v_p^{PIC}=\sum_iN_{pi}\boldsymbol v_i^{n+1} \tag{TR-1}
 ```
 
-Their particle-quadrature weak form gives the lumped nodal quantities
+Here $`\boldsymbol v_p^{PIC}`$ is interpolated updated grid velocity, with $`N_{pi}`$ the same transfer weights as mass deposition.
 
 ```math
-m_i=\sum_pN_{pi}m_p,
-\qquad
-\boldsymbol{f}_i^{ext}
-=\sum_pN_{pi}m_p\boldsymbol{b}_p+\boldsymbol{t}_i,
+\boldsymbol v_p^{FLIP}=\boldsymbol v_p^n+\Delta t\sum_iN_{pi}\boldsymbol a_i \tag{TR-2}
 ```
 
+Here $`\boldsymbol a_i`$ is the force-stage grid acceleration. For a more general constrained update, use the actual normalized grid velocity difference in (MPM-24), so boundary impulses are retained.
+
 ```math
-\boldsymbol{f}_i^{int}
-=-\sum_pV_p\boldsymbol{\sigma}_p\boldsymbol{G}_{pi},
-\qquad
-m_i\boldsymbol{a}_i
-=\boldsymbol{f}_i^{ext}+\boldsymbol{f}_i^{int}.
+\boldsymbol v_p^{n+1}=(1-\alpha_{\mathrm{PIC}})\left[\boldsymbol v_p^n+\sum_iN_{pi}(\boldsymbol v_i^{n+1}-\boldsymbol v_i^0)\right]+\alpha_{\mathrm{PIC}}\sum_iN_{pi}\boldsymbol v_i^{n+1} \tag{MPM-24}
 ```
 
-Partition of unity and linear completeness are the transfer invariants
+Here $`\alpha_\mathrm{PIC}\in[0,1]`$ blends incremental FLIP with PIC. $`\boldsymbol v_i^0`$ is the saved normalized velocity from (MPM-20), not momentum or an already overwritten increment.
 
+For affine reconstruction, compute support moment and velocity–position moment using the same geometry. Solving the moment fit gives the affine matrix. The centered form is equivalent only when the weighted offset vanishes; the strain gradient is its own basis-gradient interpolation.
+
 ```math
-\sum_iN_{pi}=1,
-\qquad
-\sum_iN_{pi}\boldsymbol{x}_i=\boldsymbol{x}_p,
-\qquad
-\sum_i\boldsymbol{G}_{pi}=\boldsymbol{0}.
+\boldsymbol D_p=\sum_iN_{pi}\boldsymbol r_{pi}\boldsymbol r_{pi}^T \tag{MPM-21}
 ```
 
-They are what make particle-grid transfer preserve constant fields and total
-linear momentum.
+Here $`\boldsymbol r_{pi}=\boldsymbol x_i-\boldsymbol x_p`$ is the node offset and $`\boldsymbol D_p`$ the particle support second moment (length squared) and $`\boldsymbol r_{pi}`$ a node offset evaluated at the transfer position. TL affine transfer uses its reference reconstruction rather than an inconsistent current offset.
 
-### 2. Grid basis functions
+```math
+\boldsymbol B_p=\sum_iN_{pi}\boldsymbol v_i^{n+1}\boldsymbol r_{pi}^T \tag{MPM-22}
+```
 
-For grid spacing $`h`$ and normalized distance
-$`r=(x_p-x_i)/h`$, the one-dimensional linear basis is
+Here $`\boldsymbol B_p`$ is the velocity-position moment and $`\boldsymbol v_i^{n+1}`$ the final grid velocity. Its offsets and weights must be those of (MPM-21).
 
 ```math
-B_1(r)=1-|r| \quad \text{for } |r|<1,
+\boldsymbol B_p^c=\sum_iN_{pi}(\boldsymbol v_i^{n+1}-\boldsymbol v_p^{PIC})\boldsymbol r_{pi}^T \tag{TR-3}
 ```
 
-and $`B_1(r)=0`$ outside its support. The multidimensional basis is a tensor
-product,
+Here $`\boldsymbol B_p^c`$ is the centered affine moment. Linear completeness gives zero weighted offset, so it equals the uncentered (MPM-22) on complete support; cutoff/truncated supports need their actual reconstruction policy.
 
 ```math
-N_{pi}=\prod_{a=1}^{d}B(r_a),
+\boldsymbol C_p=\boldsymbol B_p\boldsymbol D_p^{-1} \tag{MPM-23}
 ```
+
+Here $`\boldsymbol C_p`$ reconstructs the affine field from (MPM-21)–(MPM-22), on a support where the inverse is well defined. The implemented regularization/pseudoinverse policy controls a degenerate support.
 
 ```math
-G_{pi,a}
-=\frac{1}{h_a}B'(r_a)
-\prod_{b\ne a}B(r_b).
+\boldsymbol L_p=\sum_i\boldsymbol v_i\boldsymbol G_{pi}^T \tag{MPM-25}
 ```
 
-GIMP averages the grid basis over the particle domain $`\Omega_p`$:
+Here $`\boldsymbol L_p`$ is the interpolated velocity gradient, with the grid time/stage chosen by USL, USF, MUSL or Affine integration. It is distinct from the moment-fit matrix (MPM-23) on general supports.
 
+#### 2.3 Reference and axisymmetric spaces
+
+TL quadrature applies the same weak-form argument in reference coordinates.
+It freezes the reference basis and uses Piola stress from (MPM-4):
+
 ```math
-N_{pi}^{GIMP}
-=\frac{1}{V_p}\int_{\Omega_p}N_i(\boldsymbol{x})\,\mathrm{d}v,
+\boldsymbol f_{i,0}^{\mathrm{int}}=-\sum_pV_{p0}\boldsymbol P_p\nabla_0N_{pi} \tag{MPM-26}
 ```
+
+Here $`V_{p0}`$ is reference particle volume and $`\nabla_0N_{pi}`$ its reference basis gradient. Reference mass is assembled once; current Cauchy stress/current volume cannot be substituted into this expression without the pullback (MPM-4).
 
+In no-swirl axisymmetry the volume measure is per radian. Insert the meridional/hoop velocity gradient into weak internal work to obtain radial and axial forces; a radial displacement also changes hoop stretch.
+
 ```math
-\boldsymbol{G}_{pi}^{GIMP}
-=\frac{1}{V_p}\int_{\Omega_p}\nabla N_i(\boldsymbol{x})\,\mathrm{d}v.
+\mathrm dV=r\,\mathrm dr\,\mathrm dz \tag{MPM-27}
 ```
+
+Here $`r>0`$ is distance from the symmetry axis, $`z`$ the axial coordinate and $`\mathrm dV`$ volume per radian in no-swirl axisymmetry. Multiply integrated mass, energy and force by $`2\pi`$ for full-revolution totals, not stress or velocity.
 
-This convolution enlarges the support by the particle half-length and makes
-the transfer continuous while a particle crosses a cell boundary.
+```math
+\boldsymbol L=\begin{bmatrix}\partial_rv_r&\partial_zv_r&0\\\partial_rv_z&\partial_zv_z&0\\0&0&v_r/r\end{bmatrix} \tag{MPM-28}
+```
 
-The smoothed-linear variant retains the linear weight at the particle center
-but averages its gradient over the particle domain:
+Here the matrix order is radial, axial, circumferential. $`v_r,v_z`$ are meridional velocities and $`v_r/r`$ is the hoop strain rate, retained in the three-dimensional constitutive update.
 
 ```math
-N_{pi}^{SL}=N_i(\boldsymbol{x}_p),
-\qquad
-\boldsymbol{G}_{pi}^{SL}
-=\frac{1}{V_p}\int_{\Omega_p}\nabla N_i(\boldsymbol{x})\,\mathrm{d}v.
+f_{i,r}^{\mathrm{int}}=-\sum_pV_p\left(\sigma_{rr,p}N_{i,r,p}+\sigma_{rz,p}N_{i,z,p}+\sigma_{\theta\theta,p}N_{pi}/r_p\right) \tag{MPM-29}
 ```
 
-The interior quadratic B-spline is
+Here $`f_{i,r}^\mathrm{int}`$ is radial force per radian, $`N_{i,r,p},N_{i,z,p}`$ basis derivatives, and $`\sigma_{\theta\theta}`$ hoop stress. This follows by inserting (MPM-28) into internal virtual work with measure (MPM-27); the axial force uses its radial/axial stress-gradient terms without a hoop test-velocity term.
 
 ```math
-B_2(r)=\frac{3}{4}-r^2
-\quad \text{for } |r|<\frac12,
+f_{i,z}^{int}=-\sum_pV_p(\sigma_{zr,p}N_{i,r,p}+\sigma_{zz,p}N_{i,z,p}) \tag{AXI-1}
 ```
+
+Here $`V_p`$ is per-radian particle volume and $`\sigma_{zr},\sigma_{zz}`$ meridional Cauchy components. Insert an axial test velocity into (MPM-6) with axisymmetric measure to obtain this counterpart of (MPM-29).
 
 ```math
-B_2(r)=\frac12\left(\frac32-|r|\right)^2
-\quad \text{for } \frac12\le |r|<\frac32,
+f_{\theta\theta}=1+u_r/r_n \tag{AXI-2}
 ```
 
-and is zero otherwise. The interior cubic B-spline is
+Here $`f_{\theta\theta}`$ incremental hoop stretch, $`u_r`$ trial radial displacement and $`r_n>0`$ accepted radius. It is the current/accepted radius ratio, multiplying the accepted total hoop stretch in (MPM-40).
 
+#### 2.4 Sparse supports and hanging-node constraints
+
+Identify the represented support before eliminating dependent nodes. Substitute the slave relation into field interpolation, then into virtual work; differentiating the reduced residual gives the constrained tangent. The same map must act in transfer, forces and matrix-free products.
+
 ```math
-B_3(r)=\frac23-r^2+\frac12|r|^3
-\quad \text{for } |r|<1,
+\mathcal A=\bigcup_p\{i:N_{pi}\ne0\} \tag{ADAPT-4}
 ```
 
+Here $`\mathcal A`$ is the sparse active-support node set. Allocation must cover full represented support; sparse indexing does not change physical interpolation.
+
 ```math
-B_3(r)=\frac16(2-|r|)^3
-\quad \text{for } 1\le |r|<2,
+\boldsymbol u_s=\sum_mC_{sm}\boldsymbol u_m \tag{MPM-30}
 ```
 
-and is zero otherwise. Particle-coordinate MPM `QuadBSpline` uses the existing modified
-polynomials at the first two and last two grid nodes, retaining partition of
-unity and first-order consistency on the finite grid. Its three-node stencil
-is shifted inside the grid near a boundary; it is not truncated or renormalized.
-Each grid axis needs at least four nodes. Particles outside the physical grid
-remain an error. Shape values, gradients, and the Hessians used by IPC share
-the same boundary polynomial, including its one-sided endpoint derivative.
-For axisymmetric MPM, linear radial displacement is therefore reproduced near
-the axis as well: `u_r = a r` gives radial and hoop stretches `1 + a`.
-The per-radian reference-volume and pressure-area factors are `R`;
-they do not multiply the interpolation basis.
+Here $`s`$ labels a hanging/slave node, $`m`$ an independent/master node, $`C_{sm}`$ a hanging-node constraint coefficient and $`\boldsymbol u`$ a nodal field. These node labels are unrelated to the solid/fluid phase labels used later.
 
-Grid-conforming planar internal walls use the same boundary polynomials as the grid edges.
-The shared `elements/BSplineBoundary.py` selects the wall and first interior
-control points and removes exterior support, for quadratic and cubic splines
-in 2D/3D. Near a lower quadratic wall, this is the affine coefficient extension
-$`u_{b-1}=2u_b-u_{b+1}`$: the retained basis is
-$`\Phi_b=N_b+2N_{b-1}`$, $`\Phi_{b+1}=N_{b+1}-N_{b-1}`$.
-Thus $`\Phi_b(y_b)=1`$ and every free basis vanishes on the wall. Prescribing
-the wall coefficient then prescribes its physical trace, while partition of
-unity and affine reproduction remain intact. Zero-valued basis entries with
-nonzero gradients are retained at exact endpoints.
+```math
+N_m^{\mathrm{eff}}=N_m+\sum_sN_sC_{sm} \tag{MPM-31}
+```
 
-Native Normal/Lightweight, explicit/implicit, and single/double-layer paths
-consume the corrected shared basis. Adaptive grids select wall types using
-physical coordinates and the current level spacing; THB uses its coordinates
-and `Ntype`, not structured or compact node IDs. Particle-coordinate MPM uses the same wall
-selection in values, gradients and IPC Hessians. `StaticTwoPhaseOperator` calls
-the existing `ParticleScene.compute_shapefn()` for B-spline point values/gradients;
-its subsequent average step integrates that same boundary polynomial over
-the particle domain. Its cache includes the full averaged support, which can
-need four nodes per axis even when point interpolation needs only three.
-Particle domains exceeding that allocated support fail explicitly.
+Here $`N_m^\mathrm{eff}`$ is the constrained basis on independent nodes. Substituting (MPM-30) into the interpolated field gives this expression; its derivative must also be used in forces and tangents.
 
-`SolidCell`/`SolidPlaneCell` identify physical wall planes. Kinematic padding
-strips are interpreted as walls only when their excluded side contains no
-material; a one-sided flat interior plane is oriented using the particles.
-Fixed material regions remain nodal constraints, rather than being removed
-from interpolation. Physical spline walls must be axis aligned and grid
-aligned, with at least three cells between opposing walls. Oblique/cut walls
-need a weak or cut-wall constraint; a wall cutting THB truncation support needs
-a wall-conforming hierarchy. THB wall geometry must be shared by all body grids.
-These unsupported configurations fail explicitly
-instead of rounding the wall or claiming an exact trace. MAC pressure/velocity
-ghost extensions remain separate from this solid-grid basis correction.
+```math
+\boldsymbol u=P\widehat{\boldsymbol u} \tag{ADAPT-1}
+```
 
-Moving-least-squares transfer uses a polynomial vector
-$`\boldsymbol{p}(\boldsymbol{x})`$, normally
-$`\boldsymbol{p}=(1,x_1,\ldots,x_d)^T`$, and the moment matrix
+Here $`\widehat{\boldsymbol u}`$ contains independent adaptive-grid unknowns and $`P`$ the full constraint/prolongation map, including hanging nodes.
 
 ```math
-\boldsymbol{M}_p
-=\sum_iw_{pi}\boldsymbol{p}(\boldsymbol{x}_i)
-\boldsymbol{p}(\boldsymbol{x}_i)^T.
+\widehat{\boldsymbol R}=P^T\boldsymbol R \tag{ADAPT-2}
 ```
 
-The corrected particle-to-node basis is
+Here $`\widehat{\boldsymbol R}`$ is residual on independent unknowns. Substitution of the constrained test displacement into virtual work gives this transpose reduction.
 
 ```math
-\Phi_{pi}
-=\boldsymbol{p}(\boldsymbol{x}_p)^T
-\boldsymbol{M}_p^{-1}
-w_{pi}\boldsymbol{p}(\boldsymbol{x}_i).
+\widehat K=P^TKP \tag{ADAPT-3}
 ```
+
+Here $`K`$ full tangent and $`\widehat K`$ its constrained operator. Differentiate the reduced residual with fixed constraints to obtain this product; use it for assembled and matrix-free actions alike.
+
+Adaptive refinement changes the support geometry, not the balance law.
+Particle splitting must preserve summed child mass, volume-weighted state and
+applied resultant load. Compact/sparse node IDs are storage indices; they do
+not change the physical coordinates in (MPM-10), (MPM-16) or (MPM-21).
+
+### 3. Solid time integration and nonlinear equilibrium
+
+#### 3.1 Explicit UL and TL steps
 
-### 3. Particle-grid transfer
+Evaluate the weak-form forces at the selected stress stage and add any selected local damping. Dividing by supported mass gives acceleration; the explicit velocity update then determines particle advection and deformation.
 
-The standard particle-to-grid transfer is
+```math
+f_{i,k}^{damp}=-\zeta|f_{i,k}|\operatorname{sgn}(v_{i,k})\quad(v_{i,k}f_{i,k}>0) \tag{DAMP-1}
+```
 
+Here $`i,k`$ label node/component, $`f_{i,k}`$ current force, $`v_{i,k}`$ its velocity and $`\zeta`$ selected local damping coefficient. This additional component force is zero outside the branch; it modifies the numerical force update, not the constitutive stress.
+
 ```math
-m_i=\sum_pN_{pi}m_p,
-\qquad
-\boldsymbol{p}_i=\sum_pN_{pi}m_p\boldsymbol{v}_p,
-\qquad
-\boldsymbol{v}_i=\frac{\boldsymbol{p}_i}{m_i}.
+\boldsymbol a_i=\frac{\boldsymbol f_i^{\mathrm{ext}}+\boldsymbol f_i^{\mathrm{int}}}{m_i},\qquad m_i>m_{\mathrm{cut}} \tag{MPM-32}
 ```
 
-APIC augments each particle with an affine velocity tensor
-$`\boldsymbol{C}_p`$:
+Here $`\boldsymbol a_i`$ is grid acceleration and $`m_\mathrm{cut}`$ the force-solve mass threshold. Resetting all positive deposits and retaining valid interpolation support are separate from selecting this force-solve set.
+
+```math
+\boldsymbol v_i^{n+1}=\boldsymbol v_i^0+\Delta t\,\boldsymbol a_i \tag{MPM-33}
+```
 
-Selecting `velocity_projection="Affine"` uses the engine's `affine_updating`
-path and preserves `alphaPIC`. Velocity reconstruction accepts `None`,
-`Affine`, or `Taylor`; the PIC/FLIP blend is controlled only by `alphaPIC`
-(default `0.0`), independently of the reconstruction.
-The `mapping` setting (`USF`, `USL`, or `MUSL`) does not select the update
-order in this mode. Native explicit engines
-update stress and save the affine matrix from the final constrained grid
-velocity before moving particles. Implicit solid engines save it from the
-converged Newmark velocity; pressure-based engines use the corrected velocity.
-TL transfers use the reference interpolation position. Existing restrictions
-on dimension, material type, and stabilization still apply.
+Here $`\Delta t`$ is the physical timestep and $`\boldsymbol v_i^0`$ the pre-force velocity from (MPM-20). Apply prescribed kinematic boundaries at the algorithm's stated stages.
 
-On the staggered MAC grid, `Affine` reconstructs each row of the affine
-matrix from velocity and position moments on that component's face stencil.
-`Taylor` instead uses the gradient of the interpolated grid velocity and
-retains the requested `alphaPIC` blend. Both use an affine P2G transfer and
-store their reconstructed matrix in the particle's `velocity_gradient` field.
-Singular moment support follows the shared affine solver's zero-matrix policy.
+```math
+\boldsymbol x_p^{n+1}=\boldsymbol x_p^n+\Delta t\sum_iN_{pi}\boldsymbol v_i^{n+1} \tag{MPM-34}
+```
 
-For implicit incompressible FDM fluids, `velocity_projection="Affine"` with
-`alphaPIC=0` uses pure FLIP: particle velocities retain their previous value
-plus the interpolated grid velocity increment. `alphaPIC=1` uses pure affine
-PIC, and values between zero and one blend these velocity updates.
-The affine matrix is rebuilt from the current grid velocity moments each step;
-it is not advanced by a FLIP increment. Particle positions still use midpoint
-grid advection. The blend does not scale the reconstructed affine matrix.
-The stationary transfer's momentum properties do not establish exact angular
-momentum conservation for a full MAC step: midpoint trajectory sampling uses
-a distinct basis, and density projection and shifting also relocate particles.
+Here $`\boldsymbol x_p^{n+1}`$ is the advanced particle position. Particle velocity is separately updated by (MPM-24); PIC position advection and a FLIP velocity are not the same update.
 
 ```math
-\boldsymbol{p}_i
-=\sum_pN_{pi}m_p
-\left[
-\boldsymbol{v}_p
-+\boldsymbol{C}_p(\boldsymbol{x}_i-\boldsymbol{x}_p)
-\right].
+\boldsymbol F_p^{n+1}\approx(\boldsymbol I+\Delta t\boldsymbol L_p)\boldsymbol F_p^n \tag{MPM-35}
 ```
 
-Define
+Here $`\boldsymbol I`$ is the identity and $`\boldsymbol L_p`$ the selected stage gradient from (MPM-25). This is forward integration of (MPM-3); the material update determines its associated volume and internal-history update.
 
 ```math
-\boldsymbol{D}_p
-=\sum_iN_{pi}
-(\boldsymbol{x}_i-\boldsymbol{x}_p)
-(\boldsymbol{x}_i-\boldsymbol{x}_p)^T,
+V_p^{n+1}=V_p^n\det(\boldsymbol I+\Delta t\boldsymbol L_p) \tag{TR-4}
 ```
 
+Here $`V_p`$ current particle volume and $`\boldsymbol L_p`$ selected explicit velocity gradient. Taking determinants of the finite-strain map update and conserving particle mass gives this volume relation. Rate/infinitesimal material branches retain their own stated volume approximation.
+
 ```math
-\boldsymbol{B}_p
-=\sum_iN_{pi}
-(\boldsymbol{v}_i-\boldsymbol{v}_p^{PIC})
-(\boldsymbol{x}_i-\boldsymbol{x}_p)^T.
+(\boldsymbol\sigma_p^{n+1},\boldsymbol\alpha_p^{n+1})=\mathcal C(\boldsymbol\sigma_p^n,\boldsymbol L_p,\boldsymbol\alpha_p^n,\Delta t) \tag{MPM-36}
 ```
+
+Here $`\mathcal C`$ is the chosen objective constitutive integration and $`\boldsymbol\alpha_p`$ its internal history. For finite-strain models it also uses the deformation map (MPM-35); an infinitesimal update must not be relabeled as a finite-strain energy law.
 
-Then the recovered affine field is
+USF evaluates the velocity gradient (MPM-25) and material update (MPM-36)
+from the initial constrained grid velocity before force assembly. USL first advances the grid/particles and then updates stress.
+MUSL additionally remaps the new particle velocity before evaluating its stress
+gradient. Affine integration updates stress from final grid velocities before
+particle motion so that the fitted transfer matrix uses the same geometry.
+These are different temporal orderings of the same discrete balance.
 
+#### 3.2 Implicit displacement problem
+
+The displacement unknown induces either the multiplicative UL trial map or the additive TL trial map. Hold its interpolation and accepted constitutive history fixed during each attempted step.
+
 ```math
-\boldsymbol{C}_p=\boldsymbol{B}_p\boldsymbol{D}_p^{-1}.
+\boldsymbol F_p(\boldsymbol u)=\left(\boldsymbol I+\sum_i\boldsymbol u_i\boldsymbol G_{pi}^T\right)\boldsymbol F_p^n \tag{MPM-40}
 ```
 
-The grid-to-particle velocity options are
+Here $`\boldsymbol u_i`$ are trial grid increments and $`\boldsymbol F_p^n`$ the accepted deformation gradient. UL support and gradients are frozen during the trial solve; axisymmetry adds the radial-increment-over-radius hoop component.
 
 ```math
-\boldsymbol{v}_p^{PIC}
-=\sum_iN_{pi}\boldsymbol{v}_i^{n+1},
+\boldsymbol F_p(\boldsymbol u)=\boldsymbol F_p^n+\sum_i\boldsymbol u_i(\nabla_0N_{pi})^T \tag{MPM-41}
 ```
 
+Here reference gradients are fixed and $`\boldsymbol F_p^n`$ already contains the accepted total deformation. This is the TL trial map, distinct from the multiplicative UL increment (MPM-40).
+
+The finite-strain Newmark family below includes an additional coefficient
+$`\alpha_N`$. Setting it to one half recovers the ordinary two-parameter
+Newmark relations. The predictor and acceleration are written in displacement
+increments measured from the accepted grid configuration.
+
 ```math
-\boldsymbol{v}_p^{FLIP}
-=\boldsymbol{v}_p^n
-+\Delta t\sum_iN_{pi}\boldsymbol{a}_i,
+\widetilde{\boldsymbol u}=\Delta t\boldsymbol v^n+\alpha_N(1-2\beta_N)\Delta t^2\boldsymbol a^n \tag{MPM-37}
 ```
+
+Here $`\widetilde{\boldsymbol u}`$ is the displacement predictor and $`\alpha_N,\beta_N>0`$ Newmark-family parameters. Superscript $`n`$ denotes accepted velocity/acceleration.
 
 ```math
-\boldsymbol{v}_p^{n+1}
-=\alpha_{PIC}\boldsymbol{v}_p^{PIC}
-+(1-\alpha_{PIC})\boldsymbol{v}_p^{FLIP}.
+\boldsymbol a^{n+1}=\frac{\boldsymbol u-\widetilde{\boldsymbol u}}{2\alpha_N\beta_N\Delta t^2} \tag{MPM-38}
 ```
 
-Particle positions use the PIC transport field,
+Here $`\boldsymbol u`$ is the trial displacement increment. For $`\alpha_N=1/2`$, the denominator becomes $`\beta_N\Delta t^2`$.
 
 ```math
-\boldsymbol{x}_p^{n+1}
-=\boldsymbol{x}_p^n+\Delta t\boldsymbol{v}_p^{PIC},
+\boldsymbol v^{n+1}=\boldsymbol v^n+\Delta t\left[(1-\gamma_N)\boldsymbol a^n+\gamma_N\boldsymbol a^{n+1}\right] \tag{MPM-39}
 ```
 
-and the grid velocity gradient is
+Here $`\gamma_N`$ is the velocity-update coefficient and $`\boldsymbol a^{n+1}`$ comes from (MPM-38). A displacement solve therefore fixes both velocity and acceleration once it converges.
 
+For a conservative material response, substitute (MPM-38) and the appropriate
+trial map into inertia plus stored energy minus external work. Differentiating
+that incremental potential gives the equilibrium residual and tangent.
+
 ```math
-\boldsymbol{L}_p
-=\sum_i\boldsymbol{v}_i^{n+1}\boldsymbol{G}_{pi}^T.
+\Pi(\boldsymbol u)=\frac12\sum_i\frac{m_i}{2\alpha_N\beta_N\Delta t^2}\|\boldsymbol u_i-\widetilde{\boldsymbol u}_i\|^2+\sum_pV_{p0}\Psi_p(\boldsymbol F_p(\boldsymbol u))-\boldsymbol f_{\mathrm{ext}}^T\boldsymbol u \tag{MPM-42}
 ```
 
-The updated volume and deformation gradient are
+Here $`\Psi_p`$ is stored/incremental material energy per reference volume and $`\boldsymbol f_\mathrm{ext}`$ a dead external load vector. A lagged plastic incremental potential holds its designated history fixed during an inner solve. Extra damping/contact terms must use their own consistent residuals.
 
 ```math
-\boldsymbol{F}_p^{n+1}
-=\left(\boldsymbol{I}+\Delta t\boldsymbol{L}_p\right)
-\boldsymbol{F}_p^n,
+\boldsymbol R=\boldsymbol f_{\mathrm{ext}}+\boldsymbol f_{\mathrm{int}}-\boldsymbol M\boldsymbol a^{n+1} \tag{MPM-43}
 ```
+
+Here $`\boldsymbol R`$ is force imbalance and $`\boldsymbol M`$ lumped mass. In the conservative case it is $`-\nabla\Pi`$; quasi-static equilibrium omits inertia.
+
+Linearize this physical force imbalance in displacement. The ordinary material tangent below shows the strain–displacement contraction and inertia; finite-strain geometry follows the selected trial/stress map. Solve the correction and restrict its update by material/contact feasibility.
 
 ```math
-V_p^{n+1}
-=V_p^n\det\left(\boldsymbol{I}+\Delta t\boldsymbol{L}_p\right).
+K_{ij}=\sum_pV_pB_{pi}^T\mathbb C_p^{alg}B_{pj}+\frac{m_i}{\beta_N\Delta t^2}\delta_{ij}\boldsymbol I \tag{IMP-1}
 ```
 
-### 4. Updated-Lagrangian explicit integration
+Here $`B_{pi}`$ is the strain–displacement operator, $`\mathbb C_p^{alg}`$ its algorithmic stress tangent and $`\delta_{ij}`$ Kronecker identity. This is the ordinary small-strain/material part with conventional Newmark inertia; finite-strain stress linearization additionally includes its required geometric terms.
+
+```math
+\boldsymbol K^{(k)}\Delta\boldsymbol u^{(k)}=\boldsymbol R^{(k)} \tag{MPM-44}
+```
 
-With forces evaluated in the current configuration, the nodal update is
+Here $`\boldsymbol K=-\partial\boldsymbol R/\partial\boldsymbol u`$ is the force-imbalance tangent, $`k`$ a Newton iteration and $`\Delta\boldsymbol u^{(k)}`$ its correction. The tangent includes the constitutive/geometric terms implied by the chosen stress measure and the inertial coefficient from (MPM-38). Matrix-free, COO and HashTriplet must represent their stated tangent, not different balance laws.
 
 ```math
-\boldsymbol{a}_i^n
-=\frac{\boldsymbol{f}_i^{ext,n}+\boldsymbol{f}_i^{int,n}}
-{m_i},
+\boldsymbol u^{(k+1)}=\boldsymbol u^{(k)}+\eta\Delta\boldsymbol u^{(k)},\qquad0<\eta\leq1 \tag{MPM-45}
 ```
 
+Here $`\eta`$ is a line-search length. Material CCD restricts it to keep every determinant in (MPM-40) or (MPM-41) positive. Accepted plastic history is committed only after the physical convergence and feasibility checks.
+
+For a conservative inner potential, a selected local spectral projection changes the search matrix and Armijo tests the actual potential. Neither operation changes the physical residual.
+
 ```math
-\boldsymbol{v}_i^{n+1}
-=\boldsymbol{v}_i^n+\Delta t\boldsymbol{a}_i^n.
+H_p^+=Q_p\operatorname{diag}(\max(\lambda_{p,a},0))Q_p^T \tag{IMP-2}
 ```
 
-Component-wise background damping modifies an unbalanced force only when it
-does positive work:
+Here $`H_p=Q_p\operatorname{diag}(\lambda_{p,a})Q_p^T`$ is a symmetric local Hessian eigendecomposition. Clamping eigenvalues defines the PSD search operator, leaving the physical gradient unchanged.
 
 ```math
-f_{i,a}^{damp}
-=-\zeta|f_{i,a}|\mathrm{sign}(v_{i,a})
-\quad \text{if } v_{i,a}f_{i,a}>0.
+\Pi(\boldsymbol u+\eta\Delta\boldsymbol u)\leq\Pi(\boldsymbol u)+c\eta\nabla\Pi(\boldsymbol u)^T\Delta\boldsymbol u \tag{IMP-3}
 ```
+
+Here $`0<c<1`$ is Armijo factor, $`\eta`$ feasible step length and $`\Pi`$ the actual conservative/frozen inner potential. This energy test is not the merit function for a non-potential physical residual.
+
+A PSD-projected local Hessian is a search matrix, not the exact constitutive
+Hessian. For nonassociated plasticity or fully implicit velocity-dependent
+friction, use the physical residual and its generally nonsymmetric Jacobian;
+a scalar potential is not implied by (MPM-43). Those residuals use residual-merit
+acceptance rather than an unjustified energy-decrease claim.
+
+#### 3.3 Volumetric projection and state regularization
 
-USL evaluates stress after the particle update, USF evaluates stress before
-the force assembly, and MUSL remaps the updated particle velocity to the grid
-before evaluating $`\boldsymbol{L}_p`$. These orderings use the same balance and
-transfer equations but sample the stress at different points in the time
-step.
+B-bar replaces the volumetric part of strain evaluation. Average the basis gradient over the projection cell, interpolate its volume rate, and insert that rate in the modified gradient. Apply the same split to virtual work to obtain the compatible strain–displacement operator.
 
-The constitutive closure is
+```math
+\overline{\boldsymbol G}_{pi}=V_c^{-1}\int_{\Omega_c}\nabla N_i\,dV \tag{VOL-1}
+```
+
+Here $`\Omega_c,V_c`$ are the projection cell/domain and its volume. This cell-averaged gradient defines the volumetric part used by B-bar.
 
 ```math
-\boldsymbol{\sigma}_p^{n+1},\boldsymbol{\alpha}_p^{n+1}
-=\mathcal{C}
-\left(
-\boldsymbol{\sigma}_p^n,
-\boldsymbol{L}_p,
-\boldsymbol{\alpha}_p^n,
-\Delta t
-\right).
+\overline\ell_p=\sum_i\boldsymbol v_i\cdot\overline{\boldsymbol G}_{pi} \tag{VOL-2}
 ```
 
-The definitions of $`\mathcal{C}`$ are kept in the
-[constitutive-model theory](../physics_model/constitutive_model/README.md).
+Here $`\overline\ell_p`$ is the projected volume rate used in (MPM-46); $`\boldsymbol v_i`$ is the selected grid velocity stage.
 
-### 5. Total-Lagrangian explicit integration
+```math
+\boldsymbol L_p^{B}=\boldsymbol L_p+\frac{\overline\ell_p-\operatorname{tr}\boldsymbol L_p}{d}\boldsymbol I \tag{MPM-46}
+```
 
-Total-Lagrangian MPM freezes basis gradients in the reference configuration.
-The deformation map and first Piola stress are
+Here $`\overline\ell_p`$ is the cell-projected volumetric velocity rate, $`d`$ spatial dimension and $`\boldsymbol L_p`$ the unmodified gradient. Its deviatoric part is unchanged.
 
 ```math
-\boldsymbol{F}_p
-=\boldsymbol{I}+\sum_i\boldsymbol{u}_i
-\left(\nabla_0N_{pi}\right)^T,
+B_{pi}^{B}=\operatorname{dev}B_{pi}+d^{-1}\boldsymbol m\overline{\boldsymbol G}_{pi}^{T} \tag{VOL-3}
 ```
+
+Here $`B_{pi}`$ is the Voigt strain–displacement operator, $`\boldsymbol m`$ the selector of normal strain components and $`d`$ dimension. Substitute the deviatoric/volumetric split into virtual work to obtain this compatible B-bar operator.
 
+F-bar starts from the determinant of the explicit incremental map. Project that volume ratio to nodes, interpolate/blend it back, and rescale the original map without changing its isochoric part. Equating the rescaled map with identity plus timestep times a modified gradient gives its velocity-gradient form.
+
 ```math
-\boldsymbol{P}_p
-=J_p\boldsymbol{\sigma}_p\boldsymbol{F}_p^{-T},
-\qquad
-J_p=\det\boldsymbol{F}_p.
+\overline J_i=\frac{\sum_pN_{pi}m_pJ_p^\Delta}{\sum_pN_{pi}m_p} \tag{MPM-47}
 ```
 
-The reference internal force is
+Here $`J_p^\Delta=\det(\boldsymbol I+\Delta t\boldsymbol L_p)`$ is the particle incremental volume ratio and $`\overline J_i`$ its mass-weighted nodal projection. Nodes need positive denominator.
 
 ```math
-\boldsymbol{f}_{i,0}^{int}
-=-\sum_pV_{p0}\boldsymbol{P}_p\nabla_0N_{pi}.
+\widehat J_p=\eta_F\sum_iN_{pi}\overline J_i+(1-\eta_F)J_p^\Delta \tag{MPM-48}
 ```
 
-Mass is assembled once from the reference support,
+Here $`\eta_F\in[0,1]`$ blends the nodal volumetric projection with the original particle increment. It is an F-bar stabilization parameter, not a physical porosity.
 
 ```math
-m_i=\sum_pN_{pi}^0m_p,
+\Delta\boldsymbol F_p^{F}=\left(\widehat J_p/J_p^\Delta\right)^{1/d}(\boldsymbol I+\Delta t\boldsymbol L_p) \tag{MPM-49}
 ```
+
+Here $`\Delta\boldsymbol F_p^F`$ is the F-bar increment with positive determinant. Substituting its scalar prefactor into the determinant proves that its volume ratio is $`\widehat J_p`$; the isochoric part is retained.
 
-while momentum, force, and the explicit grid update retain the same form as
-the updated-Lagrangian equations.
+```math
+\boldsymbol L_p^{F}=\lambda_p\boldsymbol L_p+(\lambda_p-1)\boldsymbol I/\Delta t \tag{VOL-4}
+```
 
-### 6. Volumetric-locking control and smoothing
+Here $`\lambda_p=(\widehat J_p/J_p^\Delta)^{1/d}`$ is the F-bar scale. Set the scaled incremental map (MPM-49) equal to identity plus timestep times a modified gradient to obtain this expression.
 
-For B-bar, split a velocity gradient into deviatoric and volumetric parts,
+Stress smoothing is a separate projection. Extract spherical stress, mass-average it at nodes, interpolate it back and replace only the spherical part. A full tensor smoother uses its own volume-weighted operator.
 
 ```math
-\boldsymbol{L}_p
-=\mathrm{dev}\boldsymbol{L}_p
-+\frac{1}{d}\mathrm{tr}(\boldsymbol{L}_p)\boldsymbol{I}.
+p_p^\sigma=\operatorname{tr}\boldsymbol\sigma_p/d \tag{VOL-5}
 ```
 
-Replace its local volumetric rate by a cell-projected rate
-$`\overline{\ell}_p`$:
+Here $`p_p^\sigma`$ is tension-positive spherical stress, distinct from compression-positive pore pressure.
 
 ```math
-\overline{\boldsymbol{G}}_{pi}
-=\frac{1}{V_c}\int_{\Omega_c}\nabla N_i\,\mathrm{d}v,
-\qquad
-\overline{\ell}_p
-=\sum_i\boldsymbol{v}_i\cdot\overline{\boldsymbol{G}}_{pi},
+p_i^\sigma=\frac{\sum_pN_{pi}m_pp_p^\sigma}{\sum_pN_{pi}m_p} \tag{VOL-6}
 ```
+
+Here $`p_i^\sigma`$ is mass-weighted spherical-stress projection on positive-mass nodes.
 
 ```math
-\boldsymbol{L}_p^{Bbar}
-=\boldsymbol{L}_p
-+\frac{1}{d}
-\left(
-\overline{\ell}_p-\mathrm{tr}\boldsymbol{L}_p
-\right)\boldsymbol{I}.
+\boldsymbol\sigma_p^{sm}=\operatorname{dev}\boldsymbol\sigma_p+\left(\sum_iN_{pi}p_i^\sigma\right)\boldsymbol I \tag{VOL-7}
 ```
 
-The corresponding B-bar strain-displacement operator keeps the original
-deviatoric rows and replaces only its volumetric row:
+Here $`\boldsymbol\sigma_p^{sm}`$ replaces only the spherical stress by its grid-projected interpolation, retaining the original deviator.
 
 ```math
-\boldsymbol{B}_{pi}^{Bbar}
-=\mathrm{dev}\boldsymbol{B}_{pi}
-+\frac{1}{d}\boldsymbol{m}\,
-\overline{\boldsymbol{G}}_{pi}^{T},
+\overline{\boldsymbol\sigma}_g=\frac{\sum_pW_{gp}V_p\boldsymbol\sigma_p}{\sum_pW_{gp}V_p} \tag{VOL-8}
 ```
+
+Here $`W_{gp}`$ are volume-smoothing weights and $`g`$ a smoothing location. This full-tensor smoother is different from spherical-only projection and requires positive supported volume.
+
+Pressure smoothing changes only spherical stress after a mass/volume-weighted
+projection; it must not overwrite deviatoric stress or constitutive history.
+Displacement F-bar applies the same volume replacement to the trial displacement
+map instead of to an explicit velocity gradient. These regularizations change
+the discrete strain evaluation and must be carried into its force/tangent.
+
+<a id="12-incompressible-mac-projection"></a>
+
+### 4. Single-fluid incompressible MAC projection
+
+#### 4.1 Governing problem and boundary conditions
+
+Consider a Newtonian fluid of constant intrinsic density. Particles carry
+advection and material samples; face-centered velocities and cell-centered
+pressure enforce incompressibility. Pressure is a constraint multiplier, not
+an equation-of-state update. The viscosity stage below is explicit.
 
-where $`\boldsymbol{m}`$ selects the normal-strain components and
-$`\overline{\boldsymbol{G}}_{pi}`$ is the cell-projected basis gradient. The
-same operator is used in both the strain update and internal virtual work.
+```math
+\nabla\cdot\boldsymbol u=0 \tag{MPM-50}
+```
 
-F-bar first computes
+Here $`\boldsymbol u`$ is fluid velocity. The equation constrains current volume change, with no acoustic bulk modulus.
 
 ```math
-J_p^{\Delta}=\det(\boldsymbol{I}+\Delta t\boldsymbol{L}_p)
+\rho_f D_t\boldsymbol u=-\nabla p+\mu_f\nabla^2\boldsymbol u+\rho_f\boldsymbol g+\boldsymbol f_c \tag{MPM-51}
 ```
 
-and a mass-weighted nodal projection
+Here $`\rho_f`$ is constant fluid density, $`p`$ compression-positive pressure, $`\mu_f`$ dynamic viscosity, $`\boldsymbol g`$ gravity and $`\boldsymbol f_c`$ coupling force per fluid volume. $`D_t`$ is the fluid material derivative.
 
 ```math
-\overline{J}_i
-=\frac{\sum_pN_{pi}m_pJ_p^{\Delta}}
-{\sum_pN_{pi}m_p},
-\qquad
-\overline{J}_p=\sum_iN_{pi}\overline{J}_i.
+p_f-p_a=\gamma\kappa \tag{MPM-52}
 ```
 
-For blend fraction $`\eta_F`$,
+Here $`p_f,p_a`$ are fluid/ambient pressures at a free surface, $`\gamma`$ surface tension and $`\kappa`$ curvature with the normal directed from negative fluid level set to air. Solid boundaries prescribe normal wall velocity; tangential velocity obeys the selected wall condition.
 
+#### 4.2 Interface geometry and staggered operators
+
+Integrating incompressibility over each cell gives the flux divergence below.
+For a cut face, open fluid flux and moving-wall flux must both be included.
+The same oriented face flux is shared by its adjacent cells.
+
 ```math
-\widehat{J}_p
-=\eta_F\overline{J}_p+(1-\eta_F)J_p^{\Delta},
-\qquad
-\lambda_p
-=\left(\frac{\widehat{J}_p}{J_p^{\Delta}}\right)^{1/d}.
+(D_h\boldsymbol u)_c=\frac{1}{V_c}\sum_{f\in\partial c}A_f\left[\alpha_f u_f+(1-\alpha_f)u_{w,f}\right]s_{cf} \tag{MPM-53}
 ```
 
-The corrected increment and equivalent velocity gradient are
+Here $`c`$ labels a cell, $`f`$ a face, $`V_c`$ cell volume, $`A_f`$ face area, $`\alpha_f`$ open fraction, $`u_f,u_{w,f}`$ fluid/wall normal component in the global face direction and $`s_{cf}=\pm1`$ its outward orientation. Fixed-wall closed flux is zero.
 
 ```math
-\Delta\boldsymbol{F}_p^{Fbar}
-=\lambda_p
-\left(\boldsymbol{I}+\Delta t\boldsymbol{L}_p\right),
+(G_hp)_f=(p_R-p_L)/h_f \tag{MPM-54}
 ```
+
+Here $`L,R`$ are the cells on either side of a regular fluid face and $`h_f`$ their center distance. The pressure difference has units of pressure, so this gradient has units of force/volume.
 
 ```math
-\boldsymbol{L}_p^{Fbar}
-=\lambda_p\boldsymbol{L}_p
-+\frac{\lambda_p-1}{\Delta t}\boldsymbol{I}.
+\theta_f=\operatorname{clip}\left(\frac{\phi_F}{\phi_F-\phi_A},0.01,1\right) \tag{MPM-55}
 ```
 
-Displacement F-bar applies the same volumetric replacement to
-$`\boldsymbol{I}+\nabla\boldsymbol{u}`$ inside an implicit displacement solve.
+Here $`\phi_F<0,\phi_A\geq0`$ are fluid/air level-set values. At a free surface, the prescribed interface pressure replaces the air pressure and the gradient distance becomes $`\theta_f h_f`$. This is the ghost-fluid shortening, not a physical negative-pressure load on solid matter.
 
-Pressure smoothing projects the particle mean stress to nodes and back:
+When an immersed solid is represented by a volume fraction, integrate its occupancy first and approximate that integral with the dimension-specific geometry sampling. Density and solid mass fraction then define the IBM predictor source; the [MPDEM force exchange](../mpdem/README.md) specifies the returned solid reaction.
 
 ```math
-p_p=\frac{1}{d}\mathrm{tr}\boldsymbol{\sigma}_p,
-\qquad
-p_i
-=\frac{\sum_pN_{pi}m_pp_p}{\sum_pN_{pi}m_p},
-\qquad
-\overline{p}_p=\sum_iN_{pi}p_i.
+\phi_{s,c}=V_c^{-1}\int_{C_c}\boldsymbol1_{\{\psi<0\}}\,dV \tag{IBM-1}
 ```
 
-Only the spherical stress changes,
+Here $`C_c`$ fluid cell, $`V_c`$ its volume and $`\psi`$ solid negative-inside field. This exact volume fraction is approximated by geometric sampling, not by changing fluid density alone.
 
 ```math
-\boldsymbol{\sigma}_p^{sm}
-=\mathrm{dev}\boldsymbol{\sigma}_p
-+\overline{p}_p\boldsymbol{I}.
+\phi_{s,c}^{b}=\operatorname{clip}\left(\frac{\sum_{a=1}^8\max[-\psi_b(\boldsymbol x_{c,a}),0]}{\sum_{a=1}^8|\psi_b(\boldsymbol x_{c,a})|},0,1\right) \tag{IBM-2}
 ```
 
-For cell Gauss smoothing, the volume-weighted stress at a quadrature point is
+Here $`a`$ labels eight 3D cell corners and $`b`$ a solid body. Uniform/zero-field cases need classified limits. Body contributions are summed and capped at one.
 
 ```math
-\overline{\boldsymbol{\sigma}}_g
-=\frac{\sum_pW_{gp}V_p\boldsymbol{\sigma}_p}
-{\sum_pW_{gp}V_p},
+\phi_{s,c}=\operatorname{clip}\left(\tfrac12-\psi(\boldsymbol x_c)/(2\delta),0,1\right) \tag{IBM-3}
 ```
+
+Here this is the 2D center-band estimate, $`\boldsymbol x_c`$ cell center and $`\delta=0.75\min(h_x,h_y)`$ half-band. It is distinct from the 3D corner formula.
+
+```math
+\boldsymbol f_{IBM}=\rho_m\varphi_s(\boldsymbol u_s-\boldsymbol u_f^*)/\Delta t \tag{IBM-4}
+```
+
+Here $`\rho_m=(1-\phi_s)\rho_f+\phi_s\rho_s`$ mixture density, $`\varphi_s=\phi_s\rho_s/\rho_m`$ solid mass fraction and $`\boldsymbol u_s`$ solid velocity. The force-density source uses mass fraction; the [MPDEM reaction derivation](../mpdem/README.md) supplies its stress compensation.
 
-and the cell-mean pressure replaces only the pressure of each Gauss stress.
+For (IBM-4), $`\boldsymbol u_f^*`$ denotes a pressure-balanced cell sample: average the two face velocities per component and add the temporary $`\Delta t\boldsymbol a^p(p^n)`$ from stored pressure. The source-to-face transfer and its returned load use (MDIBM-D2)–(MDIBM-D6) in the MPDEM derivation. The temporary old-pressure term affects source slip only; the projection below applies the new absolute pressure once.
 
-### 7. Axisymmetric no-swirl MPM
+#### 4.3 Predictor, pressure constraint and particle advection
 
-In meridian coordinates $`(r,z)`$, the no-swirl velocity gradient is defined by
+Particle transport carries convection. On the staggered grid, apply gravity, evaluate all explicit viscous increments from one stage, add the selected coupling/IBM source and impose boundary values to obtain the predictor.
 
 ```math
-L_{rr}=\frac{\partial v_r}{\partial r},
-\qquad
-L_{rz}=\frac{\partial v_r}{\partial z},
+\boldsymbol u^g=\boldsymbol u^0+\Delta t\boldsymbol g \tag{MPM-56}
 ```
 
+Here $`\boldsymbol u^0`$ is normalized particle-to-face velocity and $`\boldsymbol u^g`$ the gravity predictor. Advection is carried by particle motion rather than a second Eulerian convective update.
+
+```math
+\boldsymbol u^v=\boldsymbol u^g+\Delta t(\mu_f/\rho_f)\mathcal L_h\boldsymbol u^g \tag{MPM-57}
+```
+
+Here $`\mathcal L_h`$ is the selected discrete viscous operator and $`\boldsymbol u^v`$ the viscous predictor. Coupled viscosity evaluates all component increments from the same stage before applying them.
+
 ```math
-L_{zr}=\frac{\partial v_z}{\partial r},
-\qquad
-L_{zz}=\frac{\partial v_z}{\partial z},
-\qquad
-L_{\theta\theta}=\frac{v_r}{r}.
+\boldsymbol u^*=\boldsymbol u^v+\Delta t\boldsymbol a_c \tag{MPM-58}
 ```
 
-The volume measure per radian is
+Here $`\boldsymbol a_c`$ contains selected fluid-particle and immersed-boundary source accelerations. Boundary enforcement completes the predictor before pressure assembly.
 
+Introduce the pressure-gradient velocity correction and substitute it into the cell flux constraint (MPM-53). Collecting the unknown pressure terms gives the pressure system; its boundary coefficients and gauge are those of the same flux/gradient pair. Correct velocities before midpoint particle advection.
+
 ```math
-\mathrm{d}V=r\,\mathrm{d}r\,\mathrm{d}z.
+\boldsymbol u^{n+1}=\boldsymbol u^*-\Delta t R_\rho G_hp \tag{MPM-59}
 ```
 
-Native and Particle-coordinate MPM use this same per-radian convention. Particle volumes,
-masses, energies, nodal loads and contact forces are per radian. Multiply
-integrated quantities by `2*pi` to obtain full-revolution totals; density,
-stress, pressure, displacement and velocity need no conversion. Prescribed
-resultant forces must be supplied per radian. Direct boundary `surface_measure`
-is a meridional line weight; initialization multiplies it by reference radius
-once to obtain contact area per radian.
+Here $`R_\rho`$ is reciprocal density on active faces and $`p`$ the new cell pressure. The correction has velocity units and is applied with the same boundary/free-surface coefficients used by the pressure operator.
 
-Direct axisymmetric output previously used full-revolution measures. Start a
-new run when switching conventions; old saved masses, volumes and loads must
-not be mixed with newly initialized per-radian state. Native output is unchanged.
+Separate the linear unknown-dependent maps from prescribed boundary data before collecting pressure terms:
+
+```math
+D_h\boldsymbol u=D_h^0\boldsymbol u+\boldsymbol b_w \tag{MAC-D1}
+```
 
-Consequently, the radial and axial internal forces are
+Here $`D_h^0`$ is the open-face velocity part of (MPM-53), and $`\boldsymbol b_w`$ is its known moving-wall flux divided by cell volume. Boundary geometry and wall motion are fixed during this pressure solve.
 
 ```math
-f_{i,r}^{int}
-=-\int
-\left(
-\sigma_{rr}N_{i,r}
-+\sigma_{rz}N_{i,z}
-+\sigma_{\theta\theta}\frac{N_i}{r}
-\right)\mathrm{d}V,
+G_hp=G_h^0p+\boldsymbol g_\Gamma \tag{MAC-D2}
 ```
+
+Here $`p`$ contains unknown fluid-cell pressures, $`G_h^0`$ their linear gradient map, and $`\boldsymbol g_\Gamma`$ the known contribution of prescribed boundary/free-surface pressures. The interface distance factors in (MPM-55), (IBM-3) belong to these same maps.
+
+Insert (MPM-59) into zero flux, using these two decompositions. The wall term appears once in $`D_h\boldsymbol u^*`$; only $`D_h^0`$ acts on the velocity correction:
 
 ```math
-f_{i,z}^{int}
-=-\int
-\left(
-\sigma_{zr}N_{i,r}
-+\sigma_{zz}N_{i,z}
-\right)\mathrm{d}V.
+(-D_h^0R_\rho G_h^0)p=-D_h\boldsymbol u^*/\Delta t+D_h^0R_\rho\boldsymbol g_\Gamma \tag{MAC-D3}
 ```
 
-For an implicit updated-Lagrangian displacement increment, the hoop stretch
-is
+Here $`R_\rho`$ multiplies face gradients by reciprocal density. This is the assembled system including known pressure data. For zero known gradient contribution this reduces to (MPM-60); nonzero prescribed pressures retain the last term.
 
 ```math
-f_{\theta\theta}=1+\frac{u_r}{r_n},
+A_hp=-D_h\boldsymbol u^*/\Delta t \tag{MPM-60}
 ```
 
-and the three-dimensional no-swirl update is
+Here $`A_h=-D_h^0R_\rho G_h^0`$ is the positive pressure operator after boundary elimination; this compact form assumes zero $`\boldsymbol g_\Gamma`$. Nonzero known pressure gradients require the full right-hand side in (MAC-D3). Moving-wall flux is already included in (MPM-53). A closed pure-Neumann region additionally needs compatible total flux and a pressure gauge.
 
 ```math
-\boldsymbol{F}_{n+1}
-=\boldsymbol{f}_{n+1}\boldsymbol{F}_n.
+\boldsymbol x_p^{n+1}=\boldsymbol x_p^n+\Delta t\,\boldsymbol u_h\!\left(\boldsymbol x_p^n+\tfrac12\Delta t\,\boldsymbol u_h(\boldsymbol x_p^n)\right) \tag{MPM-61}
 ```
 
-The axis must satisfy $`r>0`$; an axis offset simply replaces $`r`$ by the
-distance from that axis.
+Here $`\boldsymbol u_h`$ is the final interpolated MAC velocity and $`\boldsymbol x_p`$ a fluid particle position. This midpoint advection follows projection; PIC/FLIP velocity transfer uses a consistently saved pre-force field.
 
-Set `mode="Lightweight"`, `dimension=2`, and `axisymmetric=True` for native
-explicit ULMPM on a regular grid. Use non-periodic boundaries,
-`axis_offset=0`, and finite positive particle radii. Lightweight evaluates
-hoop strain and hoop-stress forces on the fly and uses the three-dimensional
-constitutive update with per-radian particle volumes. Linear, axisymmetric
-GIMP, and quadratic or cubic B-splines are available with PIC/FLIP, Taylor,
-or Affine transfer. B-Bar requires Linear or GIMP. F-Bar is available for
-solids. Use Stable particle traction for surface loads and `MPMContact` for
-grid contact. For solids, `sparse_grid={"Backend": "BlockScan"}` enables the
-compact grid with the same shape functions, transfers, and stabilization options.
-`Lightweight` always uses USF. It updates particle stress from the initial grid
-velocity and uses that stress to assemble forces before advancing the grid and
-transferring back to the particles. You can omit `mapping` in this mode.
+#### 4.4 Density correction and particle sampling shifts
 
-In native explicit Lagrangian coupling, the contact solver adds forces to the
-owned MPM particles before Lightweight transfers them to the grid. Neighbor
-updates use the same Lightweight P2G as an uncoupled step, including with
-BlockScan.
+Density projection and shifting, when selected, are auxiliary sampling
+regularizations. They do not replace the physical incompressibility solve:
 
-#### Multi-GPU MPM
+Convert density error into an auxiliary Poisson source, then use its potential gradient to shift samples. This potential is distinct from physical pressure.
 
-Call `gt.init(arch="gpu", distributed=True)` before using CUDA in each process
-launched by `torchrun`, then call `mpm.run()`. Initialization binds the process
-to one CUDA GPU using `LOCAL_RANK` and starts an NCCL process group through
-PyTorch with CUDA/NCCL support. If set, `CUDA_VISIBLE_DEVICES` determines the
-GPU order. With `log=True`, rank 0 writes the daily log file. Call
-`torch.distributed.destroy_process_group()` after the final run on each rank.
-The explicit `run(distributed=True)` argument remains available for callers
-that initialize the CUDA/NCCL runtime themselves. Each solver validates its
-configuration at `run()`. Give each rank a disjoint, nonempty subset of the
-initial particles and a distinct `SavePath`. Replicate the grid, solver settings,
-materials, and grid boundary conditions. Use consistent body IDs and rigidity flags across shards. GIMP
-and SmoothLinear require a uniform particle size per body. Particle data,
-particle-local loads, and constitutive history stay on the owning rank.
+```math
+e_c=\rho_c/(\rho_0\chi_c)-1 \tag{MPM-62}
+```
+
+Here $`\rho_c`$ is sampled cell density, $`\rho_0`$ target intrinsic density and $`\chi_c`$ target fluid fraction. Only supported cells are used; the implementation applies configured clamping/deadband to this dimensionless error.
+
+```math
+-\nabla_h^2q_c=\rho_0\chi_c e_c/\Delta t^2 \tag{MPM-63}
+```
+
+Here $`q_c`$ is an auxiliary density-correction potential with pressure units. Its boundary constraints are those of the sampling correction, not automatically those of physical pressure.
+
+```math
+\delta\boldsymbol x_p=-\Delta t^2\nabla_hq_p/\rho_0 \tag{MPM-64}
+```
 
-| Path | Distributed options |
-| --- | --- |
-| `Normal` Cartesian UL | 2D and 3D. USL, USF, MUSL, Taylor and Affine. Standard integration, B-Bar, F-Bar, pressure smoothing, MLS, and Gauss quadrature. Displacement F-Bar uses a single-phase fluid material and a quadratic or cubic B-spline. |
-| `Normal` Cartesian TL | 2D and 3D. Reference-grid mass, USL, USF, MUSL, Taylor and Affine. MLS, Gauss quadrature, B-Bar and F-Bar are unavailable on this path. |
-| `Normal` axisymmetric UL | Standard integration, B-Bar, solid F-Bar and pressure smoothing. Axisymmetric Affine, MLS, Gauss quadrature and Displacement F-Bar are unavailable. |
-| `Lightweight` UL | 2D Cartesian, 2D axisymmetric and 3D solid MPM. Grid contact, MLS, Gauss quadrature and both F-Bar variants are unavailable in distributed Lightweight. |
+Here $`\delta\boldsymbol x_p`$ is the sampling-position correction obtained from the auxiliary potential. It must respect free surfaces and solid boundaries; it is not an additional physical momentum impulse.
 
-`Normal` supports MPMContact and GeoContact in 2D and 3D, and DEMContact in 2D.
-Replicate the contact parameters and the moving DEMContact polygon. The
-[MPDEM guide](../mpdem/README.md#runtime-and-ownership) covers 3D LSDEM coupling.
-The usual single-device restrictions on basis, materials, and scheme
-combinations still apply. MLS uses a quadratic or cubic B-spline.
+An alternative overfill shift begins with deposited volume and a squared capacity-error objective. Differentiate deposited weights with respect to particle position, choose a gradient step from the linearized objective and cap its displacement by local grid scale.
 
-Each rank stores the full dense grid. The ranks sum particle contributions
-before grid normalization and integrate identical grid states. For TL, the
-reference mass is assembled and summed once per run. Contact, MUSL remapping,
-and stabilization exchange their additive fields at the corresponding stages.
-The starting and adaptive time steps use the minimum across ranks. Grid output
-contains a replica of the grid. Axisymmetric runs check particle radii on every
-rank. Grid memory per rank and communication both grow with grid size.
+```math
+V_i=\sum_pN_{pi}V_p \tag{SHIFT-1}
+```
 
-Use `sparse_grid=False` on a regular grid. BlockScan, adaptive grids, THB,
-implicit and Particle-coordinate MPM, free-surface detection, virtual particle traction,
-dynamic insertion and interactive visualization are outside this mode.
+Here $`V_i`$ deposited particle volume; the target $`V_i^{ref}`$ is the integral of $`N_i`$ over the available sampling domain.
 
-Fixed-step solid ULMPM can resume with either `Normal` or `Lightweight`.
-Recreate the model on the original set of ranks, set the original effective
-step and a fresh per-rank `SavePath`, and call
-`mpm.read_restart(index, shard_dir)` before `mpm.run()`.
-Each rank reads its original shard at the same checkpoint index. Supply
-`current_step=` for old files without a saved step count. The configured
-`SimulationTime` is the absolute end time. Distributed restart currently
-excludes adaptive time stepping, TLMPM, fluids, Gauss quadrature and DEMContact.
+```math
+E_V=\sum_i[\max(0,V_i-V_i^{ref})]^2 \tag{SHIFT-2}
+```
 
-From the repository root, compare a sharded CUDA run with a single-card
-trajectory. Pass `--dimension 2` for 2D Cartesian and add `--axisymmetric`
-for axisymmetry. Omit `--standalone` to exercise 3D MPM–LSDEM.
+Here $`E_V`$ is an overfilled-support sampling objective, with volume-squared units. It is not mechanical strain energy.
 
-```bash
-export PYTHONPATH=.
-driver=tests/integration/mpm/run_lightweight_multigpu_cuda.py
-CUDA_VISIBLE_DEVICES=0 python "$driver" --mode Normal --standalone --output-dir /tmp/mpm-one
-CUDA_VISIBLE_DEVICES=0,1 torchrun --standalone --nproc-per-node=2 "$driver" \
-    --mode Normal --standalone --output-dir /tmp/mpm-two --compare-with /tmp/mpm-one/rank-00/state.npz
+```math
+\nabla_{x_p}E_V=2V_p\sum_i\max(0,V_i-V_i^{ref})\boldsymbol G_{pi} \tag{SHIFT-3}
 ```
 
-### 8. Implicit solid equilibrium
+Here particle volume is held fixed during this positional derivative. Differentiate deposited volume with respect to particle position and substitute it into the objective derivative.
 
-Finite-strain implicit MPM uses exactly three finite positive
-`newmark=[alpha, beta, gamma]` values, default `[0.5, 0.25, 0.5]`, matching
-IGA and FEM. With `s=2*alpha*beta`, its predictor is
-`u_pred=h*v_n+alpha*(1-2*beta)*h²*a_n`, acceleration is
-`(u-u_pred)/(s*h²)` and velocity is
-`v_n+h*((1-gamma)*a_n+gamma*a_next)`. Direct two-phase dynamics uses the same
-formula for displacement and pressure histories. The equations below describe
-the `alpha=0.5` case and the separate Native MPM
-`newmark_parameter=[gamma, beta]` interface.
+```math
+\Delta\boldsymbol x_p^*=-\frac{E_V}{\sum_q\|\nabla_{x_q}E_V\|^2}\nabla_{x_p}E_V \tag{SHIFT-4}
+```
 
-The Newmark family relates a nodal displacement increment
-$`\boldsymbol{u}_i`$ to acceleration and velocity through
+Here $`q`$ labels all shifted particles. Linearizing the objective along its gradient and targeting zero gives this step on nonzero gradient support; zero objective/gradient needs no shift.
 
 ```math
-\boldsymbol{a}_i^{n+1}
-=\frac{1}{\beta\Delta t^2}\boldsymbol{u}_i
--\frac{1}{\beta\Delta t}\boldsymbol{v}_i^n
--\left(\frac{1}{2\beta}-1\right)\boldsymbol{a}_i^n,
+\Delta\boldsymbol x_p=\min(1,\eta_sh_{min}/\|\Delta\boldsymbol x_p^*\|)\Delta\boldsymbol x_p^* \tag{SHIFT-5}
 ```
+
+Here $`\eta_s`$ shift cap and $`h_{min}`$ minimum grid spacing. Zero proposed shift is retained as zero without evaluating its quotient; boundary/interface restrictions can further limit it.
 
+#### 4.5 Particle free-surface reconstruction
+
+The optional particle surface detector uses support loss, rather than the MAC pressure equation, to identify candidate interface samples. A corrected kernel gradient supplies normals; differences of those normals supply curvature and its continuum-surface-force approximation. Retain the kernel’s stated sign and measure convention when choosing this representation.
+
 ```math
-\boldsymbol{v}_i^{n+1}
-=\frac{\gamma}{\beta\Delta t}\boldsymbol{u}_i
--\left(\frac{\gamma}{\beta}-1\right)\boldsymbol{v}_i^n
--\frac{\Delta t}{2}
-\left(\frac{\gamma}{\beta}-2\right)\boldsymbol{a}_i^n.
+\rho_p^{MPM}/\rho_0\leq0.76 \tag{SURF-1}
 ```
 
-The dynamic residual is
+Here $`\rho_p^{MPM}`$ reconstructed particle sampling density and $`\rho_0`$ reference density. This implemented low-support criterion flags potential free-surface samples; it is a geometric detection heuristic, not a fluid EOS.
 
 ```math
-\boldsymbol{R}_i
-=\boldsymbol{f}_i^{ext}
-+\boldsymbol{f}_i^{int}
--m_i\boldsymbol{a}_i^{n+1},
+M_p=\sum_qV_q\nabla W_{pq}(\boldsymbol x_q-\boldsymbol x_p)^T \tag{SURF-2}
 ```
 
-while the quasi-static residual omits the inertia term. Newton iteration
-solves
+Here $`W_{pq}`$ spatial kernel, $`q`$ neighboring particle and $`M_p`$ gradient-correction moment matrix. Invertibility requires adequate local support.
 
 ```math
-\boldsymbol{K}^{(k)}\Delta\boldsymbol{u}^{(k)}
-=\boldsymbol{R}^{(k)},
-\qquad
-\boldsymbol{u}^{(k+1)}
-=\boldsymbol{u}^{(k)}+\Delta\boldsymbol{u}^{(k)}.
+\boldsymbol b_p=\sum_qV_q\nabla W_{pq} \tag{SURF-3}
 ```
 
-The consistent tangent has the material and Newmark contributions
+Here $`\boldsymbol b_p`$ is the uncorrected support-gradient sum used for the particle surface normal.
 
 ```math
-\boldsymbol{K}_{ij}
-=\sum_pV_p
-\boldsymbol{B}_{pi}^T
-\mathbb{C}_p^{alg}
-\boldsymbol{B}_{pj}
-+\frac{m_i}{\beta\Delta t^2}
-\delta_{ij}\boldsymbol{I}.
+\boldsymbol n_p=-M_p^{-1}\boldsymbol b_p/\|M_p^{-1}\boldsymbol b_p\| \tag{SURF-4}
 ```
 
-Here $`\mathbb{C}_p^{alg}`$ is the elastic or algorithmic constitutive tangent
-defined in the shared constitutive document. Matrix-free, COO, and block
-triplet assembly represent this same linearized operator.
+Here $`\boldsymbol n_p`$ reconstructed outward particle normal. The nonzero corrected vector and nonsingular moment matrix are required; deficient support uses its explicit failure/regularization policy.
 
-### 9. Implicit updated- and total-Lagrangian mechanics
+```math
+\kappa_p=-\frac{\sum_qV_q(\boldsymbol n_q-\boldsymbol n_p)\cdot\nabla W_{pq}}{\sum_qV_qW_{pq}} \tag{SURF-5}
+```
 
-Implicit finite-strain mechanics solves for the active-grid displacement vector
-$`\boldsymbol{u}`$. Its updated-Lagrangian particle map is
+Here $`\kappa_p`$ particle curvature and the denominator kernel support normalization. It approximates negative normal divergence in this kernel-gradient convention; retain the same orientation in surface force.
 
 ```math
-\boldsymbol{F}_p(\boldsymbol{u})
-=\left[
-\boldsymbol{I}
-+\sum_i\boldsymbol{u}_i\boldsymbol{G}_{pi}^T
-\right]\boldsymbol{F}_{p,n},
+\boldsymbol f_{\gamma,p}=\gamma\kappa_p\boldsymbol n_p\delta_{\Gamma,p} \tag{SURF-6}
 ```
+
+Here $`\gamma`$ surface tension and $`\delta_{\Gamma,p}`$ smoothed interfacial inverse-thickness weight. The result is the corresponding interfacial force-density quantity before particle quadrature/transfer.
 
-whereas its total-Lagrangian map is
+### 5. Saturated solid–fluid mixture and drag closures
 
+#### 5.1 Phase mass and momentum balances
+
+The saturated extension has incompressible grains, porosity strictly between zero and one, intrinsic phase densities and a shared pressure. Effective skeleton stress is tension-positive; pore pressure is compression-positive. Incompressible projection neglects intrinsic fluid compressibility; explicit EOS and storage branches retain the compressibility identified below.
+
 ```math
-\boldsymbol{F}_p(\boldsymbol{u})
-=\boldsymbol{F}_{p,n}
-+\sum_i\boldsymbol{u}_i
-\left(\nabla_0N_{pi}\right)^T.
+m_{s,p}=(1-\epsilon_p)\rho_sV_p \tag{MPM-65}
 ```
 
-For a Newmark predictor
+Here $`\epsilon_p`$ is porosity, $`\rho_s`$ intrinsic solid density, $`V_p`$ representative mixture volume and $`m_{s,p}`$ skeleton mass.
 
 ```math
-\widetilde{\boldsymbol{u}}_i
-=\Delta t\boldsymbol{v}_i^n
-+\Delta t^2\left(\frac12-\beta\right)\boldsymbol{a}_i^n,
+m_{f,p}=\epsilon_p\rho_fV_p \tag{MPM-66}
 ```
 
-the incremental potential is
+Here $`m_{f,p}`$ is fluid mass and $`\rho_f`$ intrinsic fluid density. These are phase masses, not densities obtained by dividing each by its own phase volume.
 
 ```math
-\Pi(\boldsymbol{u})
-=\sum_pV_{p0}\Psi_p\left(\boldsymbol{F}_p(\boldsymbol{u})\right)
-+\frac12
-\sum_i\frac{m_i}{\beta\Delta t^2}
-\left\|\boldsymbol{u}_i-\widetilde{\boldsymbol{u}}_i\right\|^2
--\sum_i\boldsymbol{f}_i^{ext}\cdot\boldsymbol{u}_i.
+\partial_t[(1-\epsilon)\rho_s]+\nabla\cdot[(1-\epsilon)\rho_s\boldsymbol v_s]=0 \tag{MPM-66a}
 ```
 
-The equilibrium equations and Newton matrix are
+Here $`\epsilon`$ is porosity, $`\rho_s`$ intrinsic grain density and $`\boldsymbol v_s`$ skeleton velocity. No mass exchange between phases is assumed.
 
 ```math
-\boldsymbol{g}(\boldsymbol{u})
-=\nabla_{\boldsymbol{u}}\Pi=\boldsymbol{0},
-\qquad
-\boldsymbol{H}
-=\nabla_{\boldsymbol{u}}^2\Pi.
+\partial_t(\epsilon\rho_f)+\nabla\cdot(\epsilon\rho_f\boldsymbol v_f)=0 \tag{MPM-66b}
 ```
 
-Projected Newton replaces negative eigenvalues of a local symmetric Hessian
-by nonnegative values,
+Here $`\rho_f`$ is intrinsic fluid density and $`\boldsymbol v_f`$ fluid velocity. Adding this balance divided by intrinsic density to the solid counterpart gives the incompressible mixture constraint when both intrinsic densities are constant.
 
 ```math
-\boldsymbol{H}_p
-=\boldsymbol{Q}_p
-\mathrm{diag}(\lambda_{p,a})
-\boldsymbol{Q}_p^T,
+\boldsymbol\sigma=\boldsymbol\sigma^{\prime}-p\boldsymbol I \tag{MPM-67}
 ```
+
+Here $`\boldsymbol\sigma^{\prime}`$ is skeleton effective stress, $`\boldsymbol\sigma`$ total mixture stress and $`\boldsymbol I`$ the identity. Skeleton constitutive evolution uses its own velocity gradient.
 
+Specify partial phase stresses and pressure exchange before reducing the two momenta. Their equal/opposite exchange cancels in mixture balance; adding the incompressible phase mass balances gives the mixture-volume constraint.
+
 ```math
-\boldsymbol{H}_p^+
-=\boldsymbol{Q}_p
-\mathrm{diag}\left(\max(\lambda_{p,a},0)\right)
-\boldsymbol{Q}_p^T.
+(1-\epsilon)\rho_sD_s\boldsymbol v_s/Dt=\nabla\cdot\boldsymbol T_s+(1-\epsilon)\rho_s\boldsymbol g+\boldsymbol d+\boldsymbol i_p \tag{MPM-66c}
 ```
 
-Backtracking accepts a trial step
-$`\boldsymbol{u}+\alpha\Delta\boldsymbol{u}`$ when
+Here $`\boldsymbol T_s=\boldsymbol\sigma^{\prime}-(1-\epsilon)p\boldsymbol I`$ is solid partial stress, $`D_s/Dt`$ follows the skeleton, $`\boldsymbol d`$ drag and $`\boldsymbol i_p`$ interfacial pressure-exchange density. All terms have force/mixture-volume units.
 
 ```math
-\Pi(\boldsymbol{u}+\alpha\Delta\boldsymbol{u})
-\le
-\Pi(\boldsymbol{u})
-+c\alpha\nabla\Pi(\boldsymbol{u})^T\Delta\boldsymbol{u}.
+\epsilon\rho_fD_f\boldsymbol v_f/Dt=\nabla\cdot\boldsymbol T_f+\epsilon\rho_f\boldsymbol g-\boldsymbol d-\boldsymbol i_p \tag{MPM-66d}
 ```
 
-Material continuous collision detection also restricts $`\alpha`$ so that
+Here $`\boldsymbol T_f=-\epsilon p\boldsymbol I`$ is fluid partial stress and $`D_f/Dt`$ follows the fluid. Viscous phase stress, if selected, is additional. Equal/opposite exchange cancels when the two momentum balances are added.
 
 ```math
-\det\boldsymbol{F}_p
-\left(\boldsymbol{u}+\alpha\Delta\boldsymbol{u}\right)>0
+\nabla\cdot\left[(1-\epsilon)\boldsymbol v_s+\epsilon\boldsymbol v_f\right]=0 \tag{MPM-68}
 ```
+
+Here $`\boldsymbol v_s,\boldsymbol v_f`$ are solid/fluid velocities. Adding the two incompressible phase mass balances gives this mixture-volume constraint, including spatial variation of porosity.
 
-for every particle. Plastic trial states, return maps, tangents, and accepted
-history commits are defined in the
-[finite-strain plasticity section](../physics_model/constitutive_model/README.md#finite-strain-multiplicative-plasticity).
+A common resolved-pressure closure uses interfacial exchange opposite to
+pressure times the porosity gradient on the skeleton; substituting it into the
+partial-stress divergence produces phase-fraction times pressure-gradient
+acceleration. The classical collocated explicit stencil below instead directly
+assembles the partial-pressure weak terms without that separate resolved
+porosity-gradient exchange. These coincide for locally uniform porosity, but
+they are not identical at varying-porosity interfaces. Each branch’s pressure
+operator and force split below state the implemented discretization.
 
-### 10. Explicit single-layer solid-fluid mixture
+#### 5.2 Interphase drag and local time discretization
 
-A mixture material point carries porosity $`n_p`$, intrinsic densities
-$`\rho_s,\rho_f`$, skeleton velocity $`\boldsymbol{v}_s`$, pore-fluid velocity
-$`\boldsymbol{v}_f`$, effective skeleton stress $`\boldsymbol{\sigma}'`$, and pore
-pressure $`p`$. Its phase masses are
+Define drag force density on one phase and its opposite on the other. Select one conductivity/grain-scale closure in consistent units: Darcy, Ergun or Beetstra. The Reynolds and dimensionless correlation functions below are intermediates of the Beetstra coefficient, not additional forces.
 
 ```math
-m_p^s=(1-n_p)\rho_sV_p,
-\qquad
-m_p^f=n_p\rho_fV_p,
-\qquad
-m_p=m_p^s+m_p^f.
+\boldsymbol d=K_d(\boldsymbol v_f-\boldsymbol v_s) \tag{MPM-69}
 ```
 
-The single layer transfers total, solid, and fluid momenta to one collocated
-grid:
+Here $`\boldsymbol d`$ is drag force density on the skeleton and $`-\boldsymbol d`$ the fluid reaction. $`K_d\geq0`$ has units mass/(volume time), and slip $`\boldsymbol w=\boldsymbol v_f-\boldsymbol v_s`$ has velocity units.
 
 ```math
-m_i^a=\sum_pN_{pi}m_p^a,
-\qquad
-\boldsymbol{p}_i^a
-=\sum_pN_{pi}m_p^a\boldsymbol{v}_p^a,
+K_d^{D}=\epsilon^2\gamma_f/k \tag{MPM-70}
 ```
 
-where $`a`$ is $`s`$, $`f`$, or the total mixture. With compression-positive pore
-pressure, the total and fluid internal-force contributions are
+Here $`k`$ is hydraulic conductivity (length/time), $`\gamma_f`$ fluid unit weight (force/volume) and $`K_d^D`$ the Darcy drag coefficient. The classical single-layer explicit path fixes reference fluid unit weight at 9800 force/volume (water at density 1000 and gravity 9.8); its internal conductivity field is historically named permeability. Intrinsic permeability (length squared) cannot be substituted for $`k`$.
 
 ```math
-\boldsymbol{f}_{i}^{int}
-=-\sum_pV_p
-\left(\boldsymbol{\sigma}'_p-p_p\boldsymbol{I}\right)
-\boldsymbol{G}_{pi},
+K_d^{E}=150\mu_f(1-\epsilon)^2/(\epsilon d_g^2)+1.75\rho_f(1-\epsilon)\|\boldsymbol w\|/d_g \tag{MPM-71}
 ```
 
+Here $`K_d^E`$ is the Ergun closure and $`d_g>0`$ representative grain diameter. The first term is viscous and the second inertial; the closure assumes a locally averaged porous bed.
+
 ```math
-\boldsymbol{f}_{i}^{f,int}
-=\sum_pV_pn_pp_p\boldsymbol{G}_{pi}.
+\mathrm{Re}=\rho_fd_g\|\boldsymbol w\|/\mu_f \tag{MPM-72}
 ```
 
-Darcy drag on the fluid phase is
+Here $`\mathrm{Re}`$ is particle Reynolds number for the Beetstra closure, with dynamic viscosity $`\mu_f>0`$. Its zero-slip branch uses the finite viscous limit.
 
 ```math
-\boldsymbol{f}_p^d
-=-\frac{n_p^2\gamma_fV_p}{k_p}
-\left(\boldsymbol{v}_p^f-\boldsymbol{v}_p^s\right).
+f_0=10(1-\epsilon)/\epsilon^2+\epsilon^2\left(1+1.5\sqrt{1-\epsilon}\right) \tag{MPM-73}
 ```
 
-The fluid acceleration is obtained from its phase balance, and the skeleton
-acceleration follows from the total balance:
+Here $`f_0`$ is the dimensionless viscous part of the Beetstra correlation and $`0<\epsilon<1`$ is porosity.
 
 ```math
-\boldsymbol{a}_i^f
-=\frac{\boldsymbol{f}_i^f}{m_i^f},
-\qquad
-\boldsymbol{a}_i^s
-=\frac{\boldsymbol{f}_i^{tot}-m_i^f\boldsymbol{a}_i^f}{m_i^s}.
+f_R=\frac{0.413\mathrm{Re}}{24\epsilon^2}\frac{\epsilon^{-1}+3(1-\epsilon)\epsilon+8.4\mathrm{Re}^{-0.343}}{1+10^{3(1-\epsilon)}\mathrm{Re}^{-(5-4\epsilon)/2}} \tag{MPM-74}
 ```
 
-For incompressible grains, the porosity update is
+Here $`f_R`$ is the finite-Reynolds correction, evaluated for positive Reynolds number. It has no physical units.
 
 ```math
-n_p^{n+1}
-=1-\frac{1-n_p^n}{J_{s,p}^{\Delta}},
-\qquad
-J_{s,p}^{\Delta}
-=\det\left(\boldsymbol{I}+\Delta t\boldsymbol{L}_{s,p}\right).
+K_d^{B}=18\mu_f\epsilon(1-\epsilon)(f_0+f_R)/d_g^2 \tag{MPM-75}
 ```
 
-The pore pressure increment generated by finite fluid bulk modulus $`K_f`$ is
+Here $`K_d^B`$ is the Beetstra drag coefficient. Equations above define the correlation completely; the material/configuration selects the closure rather than summing the Darcy, Ergun and Beetstra coefficients.
 
+Freeze the chosen coefficient over the local predictor step, subtract the two phase velocity equations and solve the backward-Euler slip equation. The phase increments must also preserve barycentric momentum.
+
 ```math
-p_p^{n+1}
-=p_p^n
--\frac{K_f}{n_p}
-\left[
-(1-n_p)(J_{s,p}^{\Delta}-1)
-+n_p(J_{f,p}^{\Delta}-1)
-\right].
+\boldsymbol w^{n+1}=\frac{\boldsymbol w^*}{1+\Delta tK_d\left[(\rho_s(1-\epsilon))^{-1}+(\rho_f\epsilon)^{-1}\right]} \tag{MPM-76}
 ```
 
-The skeleton constitutive law acts only on
-$`\boldsymbol{L}_{s,p}`$ and is referenced from the shared constitutive theory.
+Here $`\boldsymbol w^*`$ is predictor slip and $`K_d`$ is frozen over this backward-Euler drag step. Subtracting the two phase momentum equations gives this scalar damping factor; the phase increments must also preserve their mass-weighted total momentum.
 
-### 11. Double-layer semi-implicit two-phase MPM
+#### 5.3 From a slip identity to phase accelerations
 
-The double-layer formulation represents skeleton and water with separate
-particle sets. The skeleton is transferred to a nodal MPM grid, while fluid
-velocity components live on the faces of a staggered MAC grid. The mapped
-solid fraction and porosity are
+Freeze porosity, intrinsic densities and the selected drag coefficient over
+one local predictor step. Let the old phase velocities be known and the two
+coupled accelerations be unknown. Their velocity updates are:
 
 ```math
-\phi_s
-=\frac{1}{V_c}
-\sum_{p\in s}N_{cp}V_p(1-n_p),
-\qquad
-\phi_f=n=1-\phi_s.
+\boldsymbol v_\alpha^*=\boldsymbol v_\alpha^0+\Delta t\,\boldsymbol A_\alpha\quad(\alpha\in\{s,f\}) \tag{DRSTEP-5}
 ```
 
-For solid nodal kinematics, every positive-mass P2G deposit is normalized to
-velocity, including deposits below the mass cutoff. Constitutive gradients and
-PIC/APIC transfers need that support to reproduce constant and affine velocity
-fields near the grid boundary. The cutoff still excludes small nodes from
-force/mass acceleration, drag and pressure updates; their acceleration is zero,
-not the unscaled deposited force. This policy applies to the 2D/3D double-layer
-solver, including its LSDEM coupling. It does not repair an already corrupted
-particle gradient or establish that position clipping at a domain boundary is
-physically appropriate. See the constant/affine and forced-slip checks in
-`tests/verification/mpdem/test_double_layer_forced_predictor.py`.
+Here $`\boldsymbol v_\alpha^*`$ is a pre-pressure phase velocity; it is not the final accepted velocity. The acceleration is also retained for FLIP transfer. Pressure corrections are applied later.
 
-Let the relative phase velocity be
+Insert the drag density (MPM-69) into the two phase momentum equations
+(MPM-66c)–(MPM-66d). Divide by each phase's mass per mixture volume and group
+all non-drag acceleration into its known input. Backward Euler evaluates drag
+at the end of this predictor, giving:
 
 ```math
-\boldsymbol{w}=\boldsymbol{v}_f-\boldsymbol{v}_s.
+\boldsymbol A_s=\boldsymbol c_s+a\boldsymbol z \tag{DRDER-1}
 ```
 
-The drag force per mixture volume is
+Here $`\boldsymbol A_s`$ is unknown skeleton acceleration, $`\boldsymbol c_s`$ its known non-drag input and $`a=K_d/[\rho_s(1-\epsilon)]`$ the frozen skeleton drag rate. $`\boldsymbol z=\boldsymbol v_f^*-\boldsymbol v_s^*`$ is the unknown end-of-predictor slip. The skeleton receives positive drag for fluid-minus-solid slip.
 
 ```math
-\boldsymbol{d}=K_d\boldsymbol{w},
+\boldsymbol A_f=\boldsymbol c_f-b\boldsymbol z \tag{DRDER-2}
 ```
+
+Here $`\boldsymbol A_f`$ is unknown fluid acceleration, $`\boldsymbol c_f`$ its known non-drag input and $`b=K_d/(\rho_f\epsilon)`$ its frozen drag rate. The minus sign is the opposite drag reaction. $`\rho_s,\rho_f>0`$ are intrinsic densities and $`0<\epsilon<1`$ is porosity.
 
-and gives equal-opposite phase accelerations
+Subtract the two velocity updates (DRSTEP-5) to express this unknown slip in terms of the two acceleration unknowns:
 
 ```math
-\boldsymbol{a}_s^d
-=\frac{K_d\boldsymbol{w}}{\rho_s(1-n)},
-\qquad
-\boldsymbol{a}_f^d
-=-\frac{K_d\boldsymbol{w}}{\rho_fn}.
+\boldsymbol z=\boldsymbol w^0+\Delta t(\boldsymbol A_f-\boldsymbol A_s) \tag{DRDER-3}
 ```
 
-For Ergun drag,
+Here $`\boldsymbol w^0=\boldsymbol v_f^0-\boldsymbol v_s^0`$ is known mapped old slip. It differs from $`\boldsymbol z`$ because forcing and drag change both velocities during the predictor.
 
+Substitute (DRDER-3) into each phase equation. Move all unknown accelerations to the left and leave old slip and known inputs on the right:
+
 ```math
-K_d
-=\frac{150\mu_f(1-n)^2}{nd_g^2}
-+\frac{1.75\rho_f(1-n)}{d_g}\|\boldsymbol{w}\|.
+(1+\Delta t\,a)\boldsymbol A_s-\Delta t\,a\boldsymbol A_f=\boldsymbol c_s+a\boldsymbol w^0 \tag{DRDER-4}
 ```
 
-For permeability-form Darcy drag,
+Here the diagonal $`1+\Delta t\,a`$ results from moving $`-\Delta t\,a\boldsymbol A_s`$ to the left of (DRDER-1); the off-diagonal retains the negative of its fluid-acceleration term.
 
 ```math
-K_d=\frac{n^2\gamma_f}{k}.
+-\Delta t\,b\boldsymbol A_s+(1+\Delta t\,b)\boldsymbol A_f=\boldsymbol c_f-b\boldsymbol w^0 \tag{DRDER-5}
 ```
+
+Here the fluid row follows from (DRDER-2) with the opposite drag sign. All coefficients multiply vector components independently; there is no matrix coupling between spatial directions in this frozen scalar-drag model.
 
-For Beetstra drag, define
+Stack these two rows to obtain (DRSTEP-1):
 
 ```math
-Re=\frac{\rho_fd_g\|\boldsymbol{w}\|}{\mu_f},
+\begin{bmatrix}1+\Delta t\,a&-\Delta t\,a\\-\Delta t\,b&1+\Delta t\,b\end{bmatrix}\begin{bmatrix}\boldsymbol A_s\\\boldsymbol A_f\end{bmatrix}=\begin{bmatrix}\boldsymbol c_s+a\boldsymbol w^0\\\boldsymbol c_f-b\boldsymbol w^0\end{bmatrix} \tag{DRSTEP-1}
 ```
 
+Here $`\boldsymbol w^0=\boldsymbol v_f^0-\boldsymbol v_s^0`$ is the old mapped slip, $`\boldsymbol c_s,\boldsymbol c_f`$ non-drag accelerations, $`\boldsymbol A_s,\boldsymbol A_f`$ the coupled accelerations and $`a=K_d/[\rho_s(1-\epsilon)]`$, $`b=K_d/(\rho_f\epsilon)`$ frozen drag rates. The block determinant is $`D=1+\Delta t(a+b)`$.
+
+Subtract (DRDER-1) from (DRDER-2) and substitute their acceleration difference into (DRDER-3). Collecting the slip terms gives:
+
 ```math
-f_0
-=\frac{10(1-n)}{n^2}
-+n^2\left(1+1.5\sqrt{1-n}\right),
+[1+\Delta t(a+b)]\boldsymbol z=\boldsymbol w^0+\Delta t(\boldsymbol c_f-\boldsymbol c_s) \tag{DRDER-6}
 ```
+
+Here the coefficient is $`D`$ defined after (DRSTEP-1). For nonnegative drag and a nonnegative step it is positive, so division is well-defined on supported two-phase states.
 
+Divide by that coefficient, then insert the slip into the two phase equations to obtain the form evaluated by the kernel:
+
 ```math
-f_{Re}
-=\frac{0.413Re}{24n^2}
-\frac{n^{-1}+3(1-n)n+8.4Re^{-0.343}}
-{1+10^{3(1-n)}Re^{-(5-4n)/2}},
+\boldsymbol z=\frac{\boldsymbol w^0+\Delta t(\boldsymbol c_f-\boldsymbol c_s)}{D} \tag{DRSTEP-2}
 ```
 
+Here $`\boldsymbol z`$ is slip after the frozen-coefficient predictor. The numerator is the pressure-free forced predictor slip $`\boldsymbol w^*`$ in (MPM-76), rather than necessarily the old slip $`\boldsymbol w^0`$.
+
 ```math
-K_d=\frac{18\mu_fn(1-n)}{d_g^2}(f_0+f_{Re}).
+\boldsymbol A_s=\boldsymbol c_s+a\boldsymbol z \tag{DRSTEP-3}
 ```
 
-Freezing $`K_d`$ over a time step and treating drag by backward Euler gives
+Here $`\boldsymbol A_s`$ is skeleton acceleration including drag. The non-drag input $`\boldsymbol c_s`$ must not already contain that drag force.
 
 ```math
-\boldsymbol{w}^{n+1}
-=\frac{\boldsymbol{w}^{*}}
-{1+\Delta tK_d
-\left[
-\rho_s^{-1}(1-n)^{-1}+\rho_f^{-1}n^{-1}
-\right]}.
+\boldsymbol A_f=\boldsymbol c_f-b\boldsymbol z \tag{DRSTEP-4}
 ```
+
+Here $`\boldsymbol A_f`$ is fluid acceleration including the opposite drag reaction. Both outputs use the same frozen local state and differential forcing.
+
+The double-layer helper `_implicit_phase_accelerations` evaluates
+(DRSTEP-2)–(DRSTEP-4). It is called at solid nodes and fluid faces with their
+own sampled inputs. The single-layer engine instead solves the equivalent
+nodal mass block directly, as described below. Equal gravity in both inputs
+cancels from differential forcing; different external loads do not. No local
+iteration updates a nonlinear drag coefficient within this predictor.
+
+### 6. Single-layer mixture discretizations
+
+#### 6.1 Explicit phase momentum
 
-Before pressure projection, the fluid predictor also contains gravity and
-viscous diffusion,
+Both phases share particle locations and a background support. Insert the
+split stress and drag into the weak phase/mixture balances:
 
 ```math
-\boldsymbol{v}_f^*
-=\boldsymbol{v}_f^n
-+\Delta t
-\left(
-\boldsymbol{g}+\boldsymbol{a}_f^d
-+\nu_f\nabla^2\boldsymbol{v}_f^n
-\right).
+\boldsymbol f_i^{tot}=-\sum_pV_p(\boldsymbol\sigma_p^{\prime}-p_p\boldsymbol I)\boldsymbol G_{pi}+\boldsymbol f_i^{ext} \tag{MPM-77}
 ```
 
-Mixture incompressibility requires
+Here $`\boldsymbol f_i^{tot}`$ is the total mixture force, excluding internal drag since its two reactions cancel. External force includes both phase weights and prescribed loads.
 
 ```math
-\nabla\cdot
-\left[
-(1-n)\boldsymbol{v}_s+n\boldsymbol{v}_f
-\right]=0.
+\boldsymbol f_{f,i}=\sum_pV_p\epsilon_pp_p\boldsymbol G_{pi}-\sum_pN_{pi}V_pK_{d,p}\boldsymbol w_p+\boldsymbol f_{f,i}^{ext} \tag{MPM-78}
 ```
 
-Expanding the constraint gives the continuum identity,
+Here $`\boldsymbol f_{f,i}`$ is the fluid force, with weak pressure term, opposing drag and fluid external load. This shared-support split must be paired with the mixture force above.
 
+Divide fluid force by fluid grid mass, then recover skeleton acceleration from total mixture force so that drag cancels in total momentum. After transferring phase motion, grain-volume conservation gives porosity and the selected explicit compressibility closure gives pressure.
+
 ```math
-(1-n)\nabla\cdot\boldsymbol{v}_s
-+n\nabla\cdot\boldsymbol{v}_f
-+\nabla n\cdot(\boldsymbol{v}_f-\boldsymbol{v}_s)=0.
+\boldsymbol a_{f,i}=\boldsymbol f_{f,i}/m_{f,i} \tag{MPM-79}
 ```
 
-The MAC residual uses the divergence of the shared face flux
-$`q_f=(1-n_f)v_{s,f}+n_fv_{f,f}`$. Adjacent cells use the same flux with
-opposite signs, so variable porosity cannot create a net source in a closed
-domain. Discretizing the expanded terms separately with a cell-averaged
-porosity does not preserve this cancellation. Solid MAC velocities obey the
-same zero normal velocity at domain edges as the fluid; prescribed moving-wall
-callbacks may override the default wall velocity.
+Here $`m_{f,i}`$ is deposited fluid mass on a supported node and $`\boldsymbol a_{f,i}`$ fluid acceleration.
 
-The nodal solid pressure correction includes particle interpolation, so the
-five/seven-point pressure matrix serves as a defect-correction preconditioner.
-Acceptance checks the mixture flux divergence of the corrected velocities,
-with the original tolerance, rather than only the inner MGPCG residual.
+```math
+\boldsymbol a_{s,i}=(\boldsymbol f_i^{tot}-m_{f,i}\boldsymbol a_{f,i})/m_{s,i} \tag{MPM-80}
+```
 
-Let $`a=K_d/[\rho_s(1-n)]`$, $`b=K_d/(\rho_fn)`$ and
-$`D=1+\Delta t(a+b)`$. The predictor freezes the two drag-inverse weights
-$`\omega_s=\Delta t a/D`$ and $`\omega_f=\Delta t b/D`$, including for
-velocity-dependent drag. First assemble each grid's pressure acceleration
-without drag:
+Here $`m_{s,i}`$ is nodal skeleton mass. Substituting the fluid acceleration proves that the phase momenta sum to the mixture momentum update.
 
 ```math
-\boldsymbol r_s=-\frac{1}{m_s}\sum_p N_{ip}V_p(1-n_p)
-\sum_j p_j\nabla N_{jp},\qquad
-\boldsymbol r_f=-G_fp/\rho_f.
+\epsilon_p^{n+1}=1-(1-\epsilon_p^n)/J_{s,p}^{\Delta} \tag{MPM-81}
 ```
 
-Here $`G_f`$ uses the MAC cut-interface distance and the nodal solid
-pressure retains physical zero atmospheric pressure in AIR cells.
-The pressure correction is
+Here $`J_{s,p}^{\Delta}>0`$ is the skeleton incremental volume ratio. Conservation of incompressible grain volume in the changing mixture volume gives this porosity relation.
 
 ```math
-\delta\boldsymbol v_s=\Delta t\left[
-\boldsymbol r_s+\omega_s(T_{f\to s}\boldsymbol r_f-\boldsymbol r_s)\right],
-\qquad
-\delta\boldsymbol v_f=\Delta t\left[
-\boldsymbol r_f+\omega_f(T_{s\to f}\boldsymbol r_s-\boldsymbol r_f)\right].
+p_p^{n+1}=p_p^n-\frac{K_f}{\epsilon_p^n}\left[(1-\epsilon_p^n)(J_{s,p}^{\Delta}-1)+\epsilon_p^n(J_{f,p}^{\Delta}-1)\right] \tag{MPM-82}
 ```
+
+Here $`K_f`$ is fluid bulk modulus and $`J_{f,p}^{\Delta}`$ the fluid incremental volume ratio. This explicit compressibility update linearizes the phase-volume closure; it is not used as the pressure constraint in an incompressible projection.
+
+#### 6.2 Incompressible collocated semi-implicit pressure
 
-The transfers $`T`$ use the same grid sampling as the predictor. Both raw
-forces remain unchanged until both phase corrections are complete. Replacing
-these expressions by a separate mobility times each phase's own gradient
-assumes that the two discrete gradients commute with those transfers. That
-assumption fails near interfaces and for nonuniform pressure. The unequal-force
-two-velocity check in
-`tests/verification/mpdem/test_double_layer_pressure_drag_transfers.py` compares
-the correction to an independent dense drag solve, including equal phase
-densities. Nonuniform solid-force and fluid-viscosity perturbations also check
-both velocity responses against finite differences of the actual 2D/3D
-predictors. Fluid normal velocity and acceleration remain zero at domain walls,
-as in the uncoupled pressure correctors.
+The single-layer incompressible branch uses a particle-quadrature pressure
+system. Its predictor mobility is the phase-density-weighted coefficient
+below. It must not be identified with the transferred double-layer operator.
 
-For a common resolved gradient the mobilities reduce to
+Insert the density-weighted phase pressure correction into weak mixture divergence. Particle quadrature gives the pressure stiffness; evaluating predictor divergence supplies its load without discarding porosity-gradient terms.
 
 ```math
-\mu_s=\frac{1-\omega_s}{\rho_s}+\frac{\omega_s}{\rho_f},
-\qquad
-\mu_f=\frac{1-\omega_f}{\rho_f}+\frac{\omega_f}{\rho_s},
-\qquad M_p=(1-n)\mu_s+n\mu_f.
+\mathcal M_p=\epsilon_p/\rho_f+(1-\epsilon_p)/\rho_s \tag{MPM-83}
 ```
 
-This mobility supplies the five/seven-point preconditioner. The actual
-pressure equation enforces continuity using the full transferred corrections,
+Here $`\mathcal M_p`$ is reciprocal-density pressure mobility. It corresponds to separate phase pressure accelerations before assembling the shared pressure correction.
 
 ```math
-D_h\left[(1-n)(\boldsymbol v_s^*+\delta\boldsymbol v_s)
-+n(\boldsymbol v_f^*+\delta\boldsymbol v_f)\right]=0.
+L_{ij}=\sum_pV_p\Delta t\,\mathcal M_p\boldsymbol G_{pi}\cdot\boldsymbol G_{pj} \tag{MPM-84}
 ```
 
-At a fluid-air face, let $`\varphi_F<0`$ and $`\varphi_A>0`$ be the signed-distance
-values in the fluid and air cells. The Ghost-Fluid interface fraction is
+Here $`L_{ij}`$ is the collocated pressure matrix, with $`i,j`$ pressure-node indices. It follows from the pressure correction inserted into the weak mixture divergence constraint.
 
 ```math
-\theta
-=\frac{\varphi_F}{\varphi_F-\varphi_A},
-\qquad
-0.01\le\theta\le1,
+b_i=-\sum_pV_pN_{pi}\left[\nabla_h\cdot\boldsymbol v_s^*+\nabla_h\cdot\left(\epsilon_h(\boldsymbol v_f^*-\boldsymbol v_s^*)\right)\right]_p \tag{MPM-85}
 ```
 
-and the normal pressure gradient uses the shortened distance $`\theta h`$ with
-$`p_A=0`$. Fluid-particle volume remains consistent with mapped porosity through
+Here $`b_i`$ is the assembled predictor divergence load and stars denote velocities before projection. Skeleton divergence is evaluated in this strong form; differentiating the relative flux retains nodal porosity gradients. Pressure boundary conditions supply any additional constrained rows/load terms.
 
 ```math
-V_p^f=\frac{m_p^f}{\rho_fn_p}.
+\sum_jL_{ij}p_j=b_i \tag{MPM-86}
 ```
 
-The air-side Ghost-Fluid pressure is a mathematical extension for the fluid
-operator, not a physical pressure load on the solid skeleton. In 2D and 3D,
-solid nodal pressure interpolation uses zero atmospheric gauge pressure in AIR
-cells and retains their interpolation weights. Fluid and solid-wall cell
-pressures remain signed; fluid/particle GFM sampling and the coupled pressure
-iteration retain their existing behavior. This prevents a negative ghost
-extension from creating a spurious solid pressure gradient near the free
-surface. Positive and negative wet pressures with quadratic and cubic support
-are covered by `tests/verification/mpdem/test_double_layer_atmospheric_pressure.py`.
+Here $`p_j`$ are unknown grid pressures. Correct both phase velocities with the same discrete gradients, then enforce velocity constraints again; a small algebraic residual alone cannot compensate for inconsistent operators.
 
-At a static solid wall, cell-centered interpolation support is reflected
-across the blocking MAC face. For a wall coordinate $`x_d=a`$, an image point
-has $`\widetilde{x}_{p,d}=2a-x_{p,d}`$; corner images combine the reflections
-in each blocked direction. The supported cell quantities are
+##### Executed single-layer predictor and pressure correction
 
+`compute_nodal_kinematics` deposits both phase masses and momenta with the
+same particle support; `compute_grid_velcity` divides each by its phase mass.
+After this normalization, the fields named `momentums` and `momentumf` hold
+velocities. Old-pressure and effective-stress forces are assembled separately
+from a nodal drag coefficient:
+
 ```math
-\widetilde{m}_c^f=m_c^f+\sum_{\widetilde p\in f}N_c(\widetilde{\boldsymbol x}_p)m_p^f,
-\qquad
-\widetilde n_c=n_c-\frac{1}{V_c}\sum_{\widetilde p\in s}
-N_c(\widetilde{\boldsymbol x}_p)V_p(1-n_p).
+q_i=\sum_pN_{pi}V_pK_{d,p} \tag{SLSTEP-1}
 ```
 
-The liquid classification and free-surface reconstruction use
-$`\alpha_c=\widetilde m_c^f/(\rho_c^f\widetilde n_c V_c)`$ with the same
-$`\alpha_c\ge 0.5`$ threshold. Images contribute only to real cells on the
-source side of a blocking face, never through a thin wall or past its end.
-No image particle is inserted, and particle masses, volumes, velocities,
-constitutive porosity and stresses are unchanged by this support extension.
-This prevents a full, wall-backed saturated cell from acquiring an artificial
-zero-pressure AIR boundary because its interpolation stencil is truncated.
-Empty gaps are not filled without reflected liquid support.
+Here $`q_i`$ is the nodal drag coefficient, stored as `dragval`, with mass/time units. This single-layer path uses Darcy (MPM-70) with reference unit weight 9800; $`K_{d,p}`$ is evaluated from the current particle porosity and conductivity.
 
-### 12. Incompressible MAC projection
+Let the deposited total force be the sum of both phase forces, while the
+separate fluid force excludes the drag still to be solved. The predictor
+kernel first subtracts old-slip drag from the fluid right-hand side, then
+inverts the coupled mass block:
 
-`material_type="Fluid", solver_type="Implicit"` and the two-phase
-`solver_type="SemiImplicit"` formulations enforce incompressibility by pressure
-projection. Their material inputs omit `Modulus` and `FluidBulkModulus`,
-respectively; legacy values are accepted but ignored. No fluid equation of
-state or acoustic time-step bound is constructed for these projection paths.
-The solid skeleton still uses its elastic moduli. Compressible explicit
-two-phase MPM requires a finite positive `FluidBulkModulus`; `SemiImplicit_u_p`
-also requires it for pressure storage. Explicit Newtonian/Bingham fluids use
-`Modulus` for their equation of state, with the existing Newtonian default
-retained for older inputs.
+```math
+\mathcal D_i=m_{s,i}(m_{f,i}+\Delta t\,q_i)+\Delta t\,q_i m_{f,i} \tag{SLSTEP-2}
+```
 
-Incompressible flow satisfies
+Here $`\mathcal D_i`$ is the nodal mass-block determinant, $`m_{s,i},m_{f,i}`$ mapped phase masses and $`q_i`$ (SLSTEP-1). Both phase masses must exceed the supported-node cutoff.
 
 ```math
-\nabla\cdot\boldsymbol{u}=0,
+\boldsymbol A_{s,i}=\frac{(m_{f,i}+\Delta t\,q_i)\boldsymbol F_i^{tot}-m_{f,i}\boldsymbol R_{f,i}}{\mathcal D_i} \tag{SLSTEP-3}
 ```
 
+Here $`\boldsymbol F_i^{tot}`$ is the assembled total force and $`\boldsymbol R_{f,i}=\boldsymbol F_{f,i}^{0}-q_i(\boldsymbol v_{f,i}^{0}-\boldsymbol v_{s,i}^{0})`$ the fluid right-hand side; $`\boldsymbol F_{f,i}^{0}`$ excludes drag. Selected old pressure, body loads and tractions enter the force inputs before this solve.
+
 ```math
-\frac{\partial\boldsymbol{u}}{\partial t}
-+\boldsymbol{u}\cdot\nabla\boldsymbol{u}
-=-\frac{1}{\rho}\nabla p
-+\nu\nabla^2\boldsymbol{u}
-+\boldsymbol{g}+\frac{\boldsymbol{f}}{\rho}.
+\boldsymbol A_{f,i}=\frac{\Delta t\,q_i\boldsymbol F_i^{tot}+m_{s,i}\boldsymbol R_{f,i}}{\mathcal D_i} \tag{SLSTEP-4}
 ```
+
+Here $`\boldsymbol A_{f,i}`$ is the fluid predictor acceleration. These two expressions are the componentwise solve in `kernel_compute_grid_kinematic_semitwophase`; use (DRSTEP-5) for both pre-pressure velocities and retain their accelerations.
+
+The stage sequence in `usf_updating`/`usl_updating` is:
 
-The particle transfer supplies face-centered MAC velocities. Every positive
-face mass is normalized, including masses below the force/mass cutoff, so
-PIC/APIC and Taylor-gradient interpolation retain their velocity support.
-After pressure correction, every such face also converts its saved old velocity
-to a FLIP velocity increment. Leaving a small face unconverted mixes momentum,
-velocity and increments in one interpolation. The cutoff still gates the
-explicit force/mass predictor; it is not an interpolation mask. The regression
-is in `tests/unit/mpm/test_mac_affine_transfer.py`.
+| Stage | Read and evaluate | Write and next consumer |
+| --- | --- | --- |
+| 1. Map and normalize | Current particle positions, both masses/velocities, (MPM-17), (MPM-20) applied per phase; classify the pressure domain from occupied volume. | Nodal phase masses, old velocities and reconstructed old pressure. Apply prescribed velocity before force/strain evaluation. |
+| 2. Stress and force | USF evaluates (MPM-25), (MPM-36), (MPM-81) now; USL postpones this until after pressure correction. Assemble effective stress, selected old-pressure fraction, gravity/tractions and (SLSTEP-1). | `force` holds total force, `forcef` the non-drag fluid force, `dragval` the coefficient; none is yet a phase acceleration. |
+| 3. Drag predictor | `compute_prediction_grid_kinematic` evaluates (SLSTEP-2)–(SLSTEP-4), then (DRSTEP-5). | `forces`/`forcef` now hold phase accelerations; `momentums`/`momentumf` hold predictor velocities. Enforce kinematic constraints and predictor contact. |
+| 4. Pressure increment | The particle-quadrature branch assembles (MPM-83)–(MPM-86) from those predictor velocities. With a selected old-pressure fraction, its unknown is the missing increment, not a second full old pressure. | Nodal pressure increment for the particle-gradient correction. The MGPCG alternative instead has cell pressure increments and its own finite-difference face gradient; do not interchange these representations. |
+| 5. Correct both phases | `compute_correction_grid_kinematics` evaluates the phase pressure accelerations with the selected pressure gradient and adds their time-scaled increments. | Corrected phase velocities and accumulated accelerations; apply kinematic/contact conditions again. This single-layer correction does not apply the transferred drag remixture (MPM-99)–(MPM-100). |
+| 6. Transfer and update | For USL, integrate skeleton strain/stress here; for USF, retain stage 2 history. PIC/FLIP acts separately on the final phase fields; pressure is reconstructed from old-pressure fraction plus increment. | Particle phase velocities, skeleton-advected shared position, pressure and porosity for the next step. APIC additionally reconstructs the affine map before G2P. |
 
-A non-pressure
-predictor is formed as
+The cell MGPCG branch must use its own cell classification, free-surface
+shortening, face-to-node weights and constrained flux in both pressure assembly
+and correction. Equations (MPM-84)–(MPM-85) specifically describe the
+particle-quadrature alternative, not an entrywise description of that MG matrix.
 
+##### Cartesian cell-MGPCG pressure representation
+
+For the non-FIC Cartesian cell-pressure branch, `build_b` interpolates nodal
+predictor velocities to each fluid cell center with the selected cell basis.
+It holds cell porosity fixed inside this local differentiation:
+
 ```math
-\boldsymbol{u}^*
-=\boldsymbol{u}^n
-+\Delta t
-\left(
-\nu\nabla^2\boldsymbol{u}^n
-+\boldsymbol{g}+\frac{\boldsymbol{f}}{\rho}
-\right).
+b_c^{MG}=\sum_i\nabla N_i(\boldsymbol x_c)\cdot[(1-\epsilon_c)\boldsymbol v_{s,i}^*+\epsilon_c\boldsymbol v_{f,i}^*] \tag{SLMG-1}
 ```
 
-Pressure follows from
+Here $`c`$ is an active fluid cell, $`\boldsymbol x_c`$ its center, $`N_i`$ the local node-to-cell interpolation basis and $`\epsilon_c`$ reconstructed cell porosity. This is the actual `kernel_assemble_bc_map` right-hand side, with positive predictor divergence; it is distinct from (MPM-85).
 
+At the fine grid, `kernel_assemble_a` stores a negative diagonal and shared
+forward axial coefficients. Diagonal assembly uses row-local mobility; an
+air neighbor contributes a shortened Dirichlet diagonal, while a solid or
+outside neighbor contributes no pressure flux:
+
 ```math
-\nabla\cdot\left(\frac{1}{\rho}\nabla p\right)
-=\frac{1}{\Delta t}\nabla\cdot\boldsymbol{u}^*,
+A_{cc}^{MG}=-\Delta t\,\mathcal M_c\left[\sum_{j\in\mathcal F_c}h_{k(c,j)}^{-2}+\sum_{j\in\mathcal A_c}(\theta_{cj}h_{k(c,j)}^2)^{-1}\right] \tag{SLMG-2}
 ```
 
-and the projected velocity is
+Here $`\mathcal M_c=(1-\epsilon_c)/\rho_s+\epsilon_c/\rho_f`$, $`\mathcal F_c`$ and $`\mathcal A_c`$ are fluid/air axial neighbors, $`k(c,j)`$ their coordinate direction, $`h_k`$ its spacing and $`\theta_{cj}`$ the fine-grid free-surface fraction. This states the fine-level stored diagonal; axisymmetric/FIC branches use their own operators.
 
 ```math
-\boldsymbol{u}^{n+1}
-=\boldsymbol{u}^*-\frac{\Delta t}{\rho}\nabla p.
+A_{c,k}^{+}=\Delta t\,\mathcal M_c/h_k^2\quad(c+\boldsymbol e_k\in\mathcal F_c) \tag{SLMG-3}
 ```
 
-The cell-centered level set $`\phi`$ gives
+Here $`A_{c,k}^{+}`$ is the stored positive-direction coefficient and $`\boldsymbol e_k`$ one cell-index step. The reverse row reads that same stored slot; its coefficient is not independently recomputed from the reverse row's porosity.
 
+The solver's `neighbor_sum` reads forward slots from the current cell and
+backward slots from its lower-index neighbors. Consequently the actual action is:
+
 ```math
-\boldsymbol{n}
-=\frac{\nabla\phi}{\|\nabla\phi\|},
-\qquad
-\kappa=\nabla\cdot\boldsymbol{n},
+(A^{MG}\delta p)_c=A_{cc}^{MG}\delta p_c+\sum_k[A_{c,k}^{+}\delta p_{c+\boldsymbol e_k}+A_{c-\boldsymbol e_k,k}^{+}\delta p_{c-\boldsymbol e_k}] \tag{SLMG-5}
 ```
+
+Here terms outside the pressure array are omitted and unassembled directional slots are zero. At variable porosity, this shared-slot action and row-local diagonal must be retained as written; they are not an assumed face-averaged conservative mobility stencil. The stored signs pair with (SLMG-1), rather than the positive matrix convention in (MPM-84).
 
-with the free-surface jump
+Solve the cell system for the pressure increment. With its active-cell,
+solid-wall and ghost-fluid classification unchanged, form each axial pressure
+gradient and scatter its phase acceleration to participating mechanical nodes:
 
 ```math
-p_f-p_a=\sigma\kappa.
+\delta v_{\alpha,i,k}=-\frac{\Delta t}{\rho_\alpha}\sum_{f\ni i}\lambda_{if}(G_h\delta p)_{f,k}\quad(\alpha\in\{s,f\}) \tag{SLMG-4}
 ```
 
-The same Ghost-Fluid fraction $`\theta`$ shortens the pressure stencil between a
-fluid cell and an air cell.
+Here $`\lambda_{if}`$ is the selected face-to-node correction weight, $`G_h\delta p`$ the cell increment difference over the regular or ghost-fluid-shortened spacing, and $`\rho_\alpha`$ phase intrinsic density. In the 2D Cartesian kernel the ordinary two-node share is one half, with the stated solid-neighbor branches increasing the corresponding share to one; the 3D kernel uses its own four-node shares.
 
-For a cut cell, let $`A_f`$ be a face area, $`\alpha_f`$ its open fraction,
-$`\boldsymbol{u}_f`$ the fluid face velocity, and $`\boldsymbol{u}_s`$ the solid
-face velocity. The finite-volume constraint is
+The same phase acceleration is accumulated in the fields used by FLIP.
+After the solve, cell increments are also mapped back to nodal increments for
+particle pressure reconstruction. The 2D Cartesian MG corrector reads cell
+increments directly; the particle-quadrature corrector reads nodal increments
+through its particle gradient. Neither of these single-layer paths applies
+the double-layer transferred drag correction (MPM-99)–(MPM-100).
 
+#### 6.3 Compressible-storage displacement–pressure branch
+
+In the u–p reduction, fluid relative inertia is neglected. The skeleton is
+incompressible at grain scale and fluid has finite bulk modulus. Pressure
+storage follows the skeleton, neglecting relative advective compressibility.
+The fluid velocity is recovered from Darcy flux, rather than advanced by a
+second inertial momentum equation.
+
 ```math
-\frac{1}{V_c}\sum_{f\in\partial c}A_f
-\left[
-\alpha_f\boldsymbol{u}_f
-+(1-\alpha_f)\boldsymbol{u}_s
-\right]\cdot\boldsymbol{n}_f=0.
+\boldsymbol q=\epsilon(\boldsymbol v_f-\boldsymbol v_s)=-(k/\gamma_f)(\nabla p-\rho_f\boldsymbol g) \tag{MPM-87}
 ```
+
+Here $`\boldsymbol q`$ is Darcy discharge per total area, $`k`$ hydraulic conductivity and $`\gamma_f`$ fluid unit weight. This relation follows from quasi-static relative fluid momentum with the Darcy coefficient above.
 
-Thus the pressure coefficient across that face is scaled by
-$`\alpha_f/(\rho h_f^2)`$.
+```math
+\frac{\epsilon}{K_f}D_sp/Dt+\nabla\cdot\boldsymbol v_s+\nabla\cdot\boldsymbol q=0 \tag{MPM-88}
+```
 
-For volume-fraction immersed boundaries, the cell solid volume fraction is
+Here $`D_s/Dt`$ follows the skeleton. The storage coefficient $`\epsilon/K_f`$ has inverse-pressure units. Zero flux and drained pressure are different boundary conditions; a prescribed normal discharge contributes to the weak boundary load.
 
 ```math
-\phi_{s,c}
-=\frac{|C_c\cap\Omega_s|}{V_c}
-=\frac{1}{V_c}\int_{C_c}
-\mathbf{1}_{\{\psi(\boldsymbol{x})<0\}}\,\mathrm{d}v,
+p_h^{n+1}=\beta_Pp_h^n+\delta p_h \tag{MPM-89}
 ```
+
+Here $`\beta_P`$ weights the reconstructed old grid pressure and $`\delta p_h`$ is the solved pressure increment. This parameter is unrelated to solid Newmark parameters.
 
-where $`C_c`$ is a fluid-grid cell of volume $`V_c`$ and $`\psi`$ is the
-solid-body SDF, negative inside the body. The fluid free-surface level set
-$`\phi`$ above describes the fluid-air interface separately.
+Substitute Darcy flux, the skeleton pressure correction and the old-pressure/increment split into storage. Integrate the flux divergence by parts, retaining its prescribed boundary flux. Collect unknown increments into the matrix and all accepted/predictor terms into the load; after solving, recover fluid velocity from the same Darcy relation.
 
-The 3D LSDEM and AffineBody IBM couplers estimate each body's contribution
-from its SDF sampled at the eight cell vertices $`\boldsymbol{x}_{c,a}`$:
+```math
+A_{ij}=\sum_pV_p\left[\left(k_p/\gamma_f+\Delta t/\rho_{m,p}\right)\boldsymbol G_{pi}\cdot\boldsymbol G_{pj}+\frac{\epsilon_p}{K_f\Delta t}N_{pi}N_{pj}\right] \tag{MPM-90}
+```
 
+Here $`\rho_{m,p}=(1-\epsilon_p)\rho_s+\epsilon_p\rho_f`$ is mixture density. Substituting Darcy discharge and skeleton pressure correction into storage, integrating flux divergence by parts, and inserting the pressure split gives this matrix.
+
 ```math
-\phi_{s,c}^{b}
-=\mathrm{clamp}\!\left(
-\frac{\sum_{a=1}^{8}\max[-\psi_b(\boldsymbol{x}_{c,a}),0]}
-{\sum_{a=1}^{8}|\psi_b(\boldsymbol{x}_{c,a})|},
-0,1\right).
+b_i=\sum_pV_p\left[-N_{pi}\nabla_h\cdot\boldsymbol v_s^*+\frac{\epsilon_pN_{pi}}{K_f\Delta t}(p_p^n-\beta_Pp_h^n(\boldsymbol x_p))-\frac{k_p}{\gamma_f}\boldsymbol G_{pi}\cdot(\beta_P\nabla_hp_h^n-\rho_f\boldsymbol g)\right] \tag{MPM-91}
 ```
 
-The implementation returns zero when the denominator is at most $`10^{-12}`$.
-Corner positions are transformed into the body's local frame before sampling
-its stored level set. This is a corner-sample estimate of occupied volume.
-Contributions from multiple bodies are combined as
+Here $`p_p^n`$ is accepted particle pressure, distinct from reconstructed grid pressure $`p_h^n`$. These are the remaining known terms after the substitutions above; imposed discharge adds its boundary integral.
 
 ```math
-\phi_{s,c}=\min\!\left(1,\sum_b\phi_{s,c}^{b}\right).
+\boldsymbol v_f^{n+1}=\boldsymbol v_s^{n+1}-\frac{k}{\epsilon\gamma_f}(\nabla_hp^{n+1}-\rho_f\boldsymbol g) \tag{MPM-92}
 ```
+
+Here $`\boldsymbol v_f^{n+1}`$ is Darcy-recovered fluid velocity after solving $`A\delta p=b`$ and correcting skeleton velocity. Fluid-pressure and porosity interpolation must use the same physical phase state.
+
+##### Executed u–p sequence
 
-A standalone `ibm_field_function(sims, scene)` computes and writes the
-`ibm_solid_fraction`, `ibm_solid_density`, and `ibm_solid_velocity_cell`
-fields; the engine consumes the supplied fractions directly. The
-[fixed 2D cylinder example](../../examples/cfdem/FullyResolved/IBMFixedCylinder2D/cylinder_flow_ibm_2d.py)
-uses a smoothed cell-center SDF estimate:
+The u–p driver uses one mixture/skeleton momentum predictor and a storage
+pressure increment. It does not call the inertial two-phase drag inverse.
 
+| Stage / actual operation | Read and evaluate | Write and next consumer |
+| --- | --- | --- |
+| 1. Shared-support transfer | `_u_p_updating` maps current particle mass, mixture momentum and old pressure, normalizes, classifies the pressure domain and applies prescribed velocity. | Old grid motion/pressure and phase state for the stress and load stage. |
+| 2. Stress/load/predict | Evaluate skeleton strain/stress from the old grid motion, assemble effective/old-pore-pressure forces with the selected old-pressure fraction, then `compute_prediction_grid_kinematic` advances the mixture predictor. | Pressure-free correction stage's predicted skeleton motion, with physical boundary conditions enforced before storage assembly. |
+| 3. Pressure increment | `compute_Poisson_equation_implicit` assembles storage and Darcy terms (MPM-87)–(MPM-91) using particle old pressure separately from its reconstructed grid value. | Solved nodal increment and constrained/drained/cavitation handling for that selected branch. |
+| 4. Motion and pressure transfer | `compute_correction_grid_kinematic` corrects the momentum field; enforce kinematic constraints again. Particle transfer recovers skeleton motion and old-pressure fraction plus increment (MPM-89). | Final particle pressure and skeleton velocity; clamp pressure before using it to recover fluid velocity. |
+| 5. Darcy recovery | `kernel_recover_darcy_fluid_velocity_2d` evaluates (MPM-92) from the same final grid pressure gradient, conductivity, fluid unit weight and current porosity. | Fluid particle velocity for the next physical step. It is recovered algebraically rather than advanced through another inertial fluid solve. |
+
+### 7. Double-layer semi-implicit coupling
+
+Solid and fluid now have separate particles. Solid momentum is nodal; fluid
+momentum is on MAC faces. Fluid particles are advected once at the beginning
+of the step using the previously accepted velocity, then constrained against
+solids. The later transfer updates velocity without a second advection.
+
+Map solid volume fraction and use fluid particle mass divided by intrinsic density and porosity for representative mixture volume. Wall images extend only supported classification neighborhoods.
+
 ```math
-\phi_{s,c}
-=\mathrm{clamp}\!\left(
-\frac{1}{2}-\frac{\psi(\boldsymbol{x}_c)}{2\delta},0,1\right),
-\qquad
-\delta=0.75\min(h_x,h_y).
+\varphi_{s,c}=V_c^{-1}\sum_{p\in s}N_{cp}V_p(1-\epsilon_p) \tag{MPM-93}
 ```
+
+Here $`\varphi_{s,c}`$ is cell solid fraction, $`N_{cp}`$ particle-to-cell sampling weight and $`V_c`$ cell volume. Cell porosity is its complement; unsupported gaps must not be filled merely to connect pressure regions.
 
-The moving-body couplers rebuild their fractions internally. See the
-[volume-fraction IBM coupling derivation](../mpdem/README.md#10-fully-resolved-lsdem-and-affinebody-volume-fraction-ibm)
-for body-field assembly and the fluid-to-body load transfer.
+```math
+V_{f,p}=m_{f,p}/(\rho_f\epsilon_p) \tag{MPM-94}
+```
 
-With $`\phi_s`$ denoting the cell fraction, the mixture density and solid mass
-fraction are
+Here $`V_{f,p}`$ is fluid-particle representative mixture volume. It differs from intrinsic fluid volume $`m_{f,p}/\rho_f`$ and is used consistently in porosity/remapping.
 
 ```math
-\rho_m=(1-\phi_s)\rho_f+\phi_s\rho_s,
+\widetilde m_c^f=m_c^f+\sum_{\widetilde p\in f}N_c(\widetilde{\boldsymbol x}_p)m_p^f \tag{MIX-4}
 ```
 
+Here $`\widetilde{\boldsymbol x}_p`$ are wall-reflected image locations and $`\widetilde m_c^f`$ support mass used for wall-adjacent classification. Images do not add real material particles.
+
 ```math
-\varphi_s=\frac{\phi_s\rho_s}{\rho_m}.
+\widetilde\epsilon_c=\epsilon_c-V_c^{-1}\sum_{\widetilde p\in s}N_c(\widetilde{\boldsymbol x}_p)V_p(1-\epsilon_p) \tag{MIX-5}
 ```
+
+Here the image solid support reduces effective cell porosity consistently with reflected fluid support. Reflection is limited to supported static-wall neighborhoods and does not bridge unsupported phase gaps.
+
+#### 7.1 Predictor inputs on the two grids
 
-The direct-forcing IBM source is
+The nonlinear coefficient is sampled before either velocity component is
+advanced. The drag inverse uses intrinsic phase-volume porosity reconstructed
+from mapped inertial masses, not geometrical underfill interpreted as water:
 
 ```math
-\boldsymbol{f}_{IBM}
-=\rho_m\varphi_s
-\frac{\boldsymbol{u}_s-\boldsymbol{u}_f}{\Delta t}.
+\epsilon_D=\frac{m_f/\rho_f}{m_s/\rho_s+m_f/\rho_f} \tag{DLSTEP-1}
 ```
 
-Density projection corrects accumulated quadrature error. With resolved fluid
-fraction $`\chi_c`$, define
+Here $`m_s,m_f`$ are phase masses on the node or face where drag is evaluated, $`\rho_s,\rho_f`$ the locally sampled intrinsic densities and $`\epsilon_D`$ the drag porosity before its implemented safe-range clamp. Face occupancy/porosity used by mixture flux remains a separate geometric field.
 
+On the mechanical grid the non-drag skeleton acceleration is effective-stress
+force divided by skeleton mass plus gravity. On the fluid grid the non-drag
+acceleration contains explicit viscosity, selected damping and gravity:
+
 ```math
-e_c=\frac{\rho_c}{\rho_0\chi_c}-1.
+\boldsymbol c_{s,i}=\boldsymbol F_{s,i}^{eff+ext}/m_{s,i}+\boldsymbol g \tag{DLSTEP-2}
 ```
 
-After applying the configured dead band and clamp to obtain
-$`\widetilde e_c`$, a scalar correction potential $`q`$ satisfies
+Here $`\boldsymbol F_{s,i}^{eff+ext}`$ is the assembled skeleton force excluding pore pressure, drag and the separately added body gravity. The fluid input at this solid node samples the frozen viscous/damping face field.
 
 ```math
--\nabla^2q
-=\frac{\rho_0\chi_c}{\Delta t^2}\widetilde e_c,
+c_{f,f}=\nu_f(\mathcal L_h\boldsymbol v_f^0)_f-\zeta v_{f,f}^{0}+g_f \tag{DLSTEP-3}
 ```
+
+Here the second subscript $`f`$ denotes a MAC face component, $`\nu_f=\mu_f/\rho_f`$ kinematic viscosity and $`\zeta`$ inverse-time damping rate. The skeleton force input at that face is sampled from the original nodal force per mass, not from an already drag-coupled acceleration.
+
+`kernel_predict_double_layer2d/3d` first evaluates all viscous components from
+the old MAC velocity. It then calls the forced inverse (DRSTEP-1) at solid
+nodes and at MAC faces, sampling the other grid at each location. The face
+calls may add common gravity after the inverse, which is equivalent because
+equal phase gravity does not create slip. All face accelerations are formed
+before the face velocities are advanced; overwriting x velocity before
+evaluating y/z would change nonlinear drag. The resulting fields are the
+pre-pressure velocities and cached drag weights (MPM-95)–(MPM-96).
 
-and its face displacement is
+For a pressure increment, set old-slip forcing to zero in (DRSTEP-1) and
+use the raw pressure accelerations as its two inputs. The first row of the
+inverse weights the skeleton input by one minus (MPM-95) and the transferred
+fluid input by (MPM-95); the second row gives (MPM-96). Multiplying the two
+outputs by the step gives (MPM-99)–(MPM-100). These transfers preserve the two
+distinct raw gradients rather than assuming they coincide.
 
+The frozen local drag inversion supplies both mixing weights. Compute raw skeleton and MAC pressure accelerations independently, then insert them into both transferred drag-coupled corrections without overwriting either raw field.
+
 ```math
-\Delta\boldsymbol{x}_f
-=-\frac{\Delta t^2}{\rho_0}\nabla q.
+\omega_s=\frac{\Delta t\,a}{1+\Delta t(a+b)} \tag{MPM-95}
 ```
 
-Particle advection uses a midpoint trajectory,
+Here $`a=K_d/[\rho_s(1-\epsilon)]`$ and $`b=K_d/(\rho_f\epsilon)`$ are drag rates. $`\omega_s`$ is the dimensionless skeleton mixing coefficient from inversion of the local backward-Euler two-phase drag block.
 
 ```math
-\boldsymbol{x}_p^{n+1}
-=\boldsymbol{x}_p^n
-+\Delta t\boldsymbol{u}
-\left(
-\boldsymbol{x}_p^n
-+\frac{\Delta t}{2}\boldsymbol{u}(\boldsymbol{x}_p^n)
-\right),
+\omega_f=\frac{\Delta t\,b}{1+\Delta t(a+b)} \tag{MPM-96}
 ```
 
-which removes the first-order radius growth of a rigid rotation.
+Here $`\omega_f`$ is the corresponding fluid mixing coefficient. Both coefficients use the same frozen drag state and denominator.
 
-### 13. Particle shifting and free-surface geometry
+```math
+\boldsymbol r_{s,i}=-\frac{1}{m_{s,i}}\sum_{p\in s}N_{pi}V_p(1-\epsilon_p)\sum_jp_j\boldsymbol G_{pj} \tag{MPM-97}
+```
 
-Let the nodal particle volume and its reference capacity be
+Here $`\boldsymbol r_{s,i}`$ is raw skeleton pressure acceleration. Air pressure is physical ambient pressure; ghost extrapolation for the fluid gradient is not applied as tensile skeleton loading.
 
 ```math
-V_i=\sum_pN_{pi}V_p,
-\qquad
-V_i^{ref}=\int_{\Omega}N_i(\boldsymbol{x})\,\mathrm{d}v.
+\boldsymbol r_f=-G_{\mathrm{MAC}}p/\rho_f \tag{MPM-98}
 ```
 
-The overcrowding energy is
+Here $`\boldsymbol r_f`$ is raw fluid pressure acceleration on faces, using the MAC gradient and its free-surface shortening.
 
 ```math
-E_V
-=\sum_i
-\left[
-\max(0,V_i-V_i^{ref})
-\right]^2.
+\delta\boldsymbol v_s=\Delta t\left[\boldsymbol r_s+\omega_s(T_{f\to s}\boldsymbol r_f-\boldsymbol r_s)\right] \tag{MPM-99}
 ```
 
-Its particle gradient is
+Here $`T_{f\to s}`$ transfers face acceleration to the solid grid. This correction follows from the same drag-block inversion used in the predictor.
 
 ```math
-\nabla_{\boldsymbol{x}_p}E_V
-=2V_p\sum_i
-\max(0,V_i-V_i^{ref})\boldsymbol{G}_{pi}.
+\delta\boldsymbol v_f=\Delta t\left[\boldsymbol r_f+\omega_f(T_{s\to f}\boldsymbol r_s-\boldsymbol r_f)\right] \tag{MPM-100}
 ```
 
-A normalized steepest-descent correction is
+Here $`T_{s\to f}`$ is the reverse sampling map. Both raw acceleration fields must remain unchanged until both corrections have been evaluated.
 
+Substitute those two corrected velocities into the shared-face mixture-volume constraint. This defines the actual coupled pressure equation; its acceptance quantity is corrected mixture divergence.
+
 ```math
-\Delta\boldsymbol{x}_p^*
-=-\frac{E_V}
-{\sum_q\|\nabla_{\boldsymbol{x}_q}E_V\|^2}
-\nabla_{\boldsymbol{x}_p}E_V,
+D_h\left[(1-\epsilon_f)(\boldsymbol v_s^*+\delta\boldsymbol v_s)+\epsilon_f(\boldsymbol v_f^*+\delta\boldsymbol v_f)\right]=0 \tag{MPM-101}
 ```
+
+Here $`\epsilon_f`$ is face porosity and $`D_h`$ the conservative mixture-flux divergence. This is the actual coupled pressure equation after the two pressure corrections are inserted. Adjacent cells use identical shared-face flux with opposite orientations.
 
-with the continuous zero correction when the denominator vanishes. In
-incompressible flow the accepted shift is capped by a fraction $`\eta_s`$ of
-the smallest grid spacing:
+When both transfer maps resolve a common gradient, the phase corrections reduce to scalar mobilities. Their mixture weighting provides the compact pressure preconditioner, not a substitute for the transferred operator.
 
 ```math
-\Delta\boldsymbol{x}_p
-=
-\begin{cases}
-\Delta\boldsymbol{x}_p^*,
-&\|\Delta\boldsymbol{x}_p^*\|\leq\eta_s h_{\min},\\[0pt]
-\eta_s h_{\min}
-\dfrac{\Delta\boldsymbol{x}_p^*}
-{\|\Delta\boldsymbol{x}_p^*\|},
-&\|\Delta\boldsymbol{x}_p^*\|>\eta_s h_{\min}.
-\end{cases}
+\mu_s^p=(1-\omega_s)/\rho_s+\omega_s/\rho_f \tag{MIX-1}
 ```
 
-Only interior fluid particles are eligible for shifting. The double-layer
-semi-implicit solver uses intrinsic water volume and a pore-volume target:
+Here $`\mu_s^p`$ is skeleton pressure mobility only when both transfer maps resolve the same gradient. It is not dynamic viscosity.
 
 ```math
-V_i^w=\sum_{p\in f}N_{pi}n_pV_p,\qquad
-C_i(t)=\int_{\Omega\setminus\Omega_{solid}(t)}N_i\,\mathrm{d}v,\qquad
-e_i=V_i^w-n_iC_i(t).
+\mu_f^p=(1-\omega_f)/\rho_f+\omega_f/\rho_s \tag{MIX-2}
 ```
 
-By default, $`\Omega_{solid}`$ is the current solid-cell mask. Interior nodes with
-fluid support retain signed $`e_i`$, so deficits can attract particles;
-nodes touching air use $`\max(e_i,0)`$ to preserve the free surface. The
-porosity and reference capacity stay fixed during this correction. For the
-eligible particle coordinates, the implementation forms $`g=2J^Te`$ and
-uses the quadratic Cauchy step
+Here $`\mu_f^p`$ is the corresponding fluid pressure mobility in that common-gradient limit.
 
 ```math
-\Delta\boldsymbol{x}^{*}=-\alpha g,\qquad
-\alpha=s\frac{g^Tg}{2\lVert Jg\rVert^2},\qquad
-J_{i,p}=n_pV_p\nabla N_{pi},
+\mathcal M=(1-\epsilon)\mu_s^p+\epsilon\mu_f^p \tag{MIX-3}
 ```
 
-where $`s`$ is `ParticleShiftingScale`; each particle shift is capped at
-$`0.05h_{\min}`$. A zero gradient or curvature produces no shift. The gradient
-cutoff scales with $`(V_c^2/h_{\min})^2`$, so changing length units does not
-disable the correction. Unlike the overcrowding-only formula above, this
-step does not scale with residuals unreachable by eligible particles.
+Here $`\mathcal M`$ is mixture mobility for the compact pressure preconditioner. Substitute the common-gradient phase corrections into mixture flux to obtain it; the transferred actual operator remains (MPM-101).
 
-The double-layer solver invalidates the cached capacity before a MAC boundary
-callback and rebuilds it before shifting unless the callback supplied the current
-basis integral. A stale capacity would incorrectly count a moving wall's volume
-as an interior fluid deficit. Static walls retain the cached basis integral.
-Both three-dimensional wavemaker examples integrate over the tank bounded by
-the continuous piston position and the stationary walls. This avoids whole-cell
-capacity jumps when the piston crosses a cell center; their pressure boundary
-still uses the existing solid-cell mask.
+A five-/seven-point mobility approximation preconditions this equation;
+it is not the full operator after grid-to-face transfer. Pressure acceptance
+checks the divergence of the corrected phase velocities. Solid-wall normal
+flux, free-surface pressure and active-cell wet fractions must therefore be
+identical in prediction, pressure evaluation and final correction.
 
-After shifting, the double-layer solver resamples the same MAC velocity field
-and preserves the particle's pre-shift residual from that field. It also
-reconstructs the APIC gradient at the new position. For an affine field this
-reduces to $`\Delta\boldsymbol{v}_p=\boldsymbol{C}_p\Delta\boldsymbol{x}_p`$;
-curved fields use the resampled difference rather than that linear approximation.
+#### 7.2 Executed pressure defect-correction loop
+
+The actual pressure operator includes grid transfers and boundary restoration.
+The compact five-/seven-point MG matrix is used in a repeated defect correction,
+not accepted as the exact action of (MPM-101). Define the current divergence
+defect and the solved pressure increment separately:
+
+```math
+\boldsymbol b^{(k)}=-D_h[(1-\epsilon_f)\boldsymbol v_s^{(k)}+\epsilon_f\boldsymbol v_f^{(k)}] \tag{DLSTEP-4}
+```
 
-A density indicator marks a particle as a free-surface candidate when
+Here $`k`$ counts pressure corrections, $`\boldsymbol v_s^{(k)},\boldsymbol v_f^{(k)}`$ are the currently corrected velocities with prescribed face values restored, and $`\boldsymbol b^{(k)}`$ is the actual cell mixture-divergence defect. The mechanical solid velocity is first projected to MAC faces.
 
 ```math
-\frac{\rho_p^{MPM}}{\rho_0}\le0.76.
+P_h\,\delta\boldsymbol p^{(k)}=\boldsymbol b^{(k)} \tag{DLSTEP-5}
 ```
 
-For neighboring particles $`q`$, define
+Here $`P_h`$ is the compact time-scaled pressure matrix built from (MIX-1)–(MIX-3), and $`\delta\boldsymbol p^{(k)}`$ one correction pressure. MGPCG solves this auxiliary system; its algebraic residual is not the outer acceptance quantity.
 
 ```math
-\boldsymbol{M}_p
-=\sum_qV_q\nabla W_{pq}
-(\boldsymbol{x}_q-\boldsymbol{x}_p)^T,
-\qquad
-\boldsymbol{b}_p=\sum_qV_q\nabla W_{pq}.
+\boldsymbol p_{acc}^{(k+1)}=\boldsymbol p_{acc}^{(k)}+\delta\boldsymbol p^{(k)} \tag{DLSTEP-6}
 ```
+
+Here $`\boldsymbol p_{acc}`$ accumulates the already applied pressure. Each increment first produces raw phase accelerations (MPM-97)–(MPM-98), then velocity/acceleration increments (MPM-99)–(MPM-100). Never reapply the accumulated pressure to already corrected velocities.
 
-The renormalized outward normal is
+The driver `_project_coupled_pressure` initially applies the previous
+accepted pressure once to the new predictor and initializes the accumulator
+with that warm start. At each subsequent correction it recomputes the actual
+defect from the current velocities. The implemented stopping test is:
 
 ```math
-\boldsymbol{n}_p
-=-\frac{\boldsymbol{M}_p^{-1}\boldsymbol{b}_p}
-{\|\boldsymbol{M}_p^{-1}\boldsymbol{b}_p\|}.
+\|\boldsymbol b^{(k)}\|_2^2\leq\max\!\left(10^{-20},\min(10^{-10},\varepsilon_p)\|\boldsymbol b_{pred}\|_2^2\right) \tag{DLSTEP-7}
 ```
+
+Here $`\boldsymbol b_{pred}`$ is the defect before the warm-start pressure is applied and $`\varepsilon_p`$ the configured residual parameter. The norm sums active cell defects. This is the current squared-divergence test; it is distinct from the inner MGPCG criterion.
+
+Exhausting the correction budget is a failed step. On success the accumulated
+pressure becomes the pressure sampled to particles and the next warm start.
+External post-pressure forcing, including a partial IBM impulse, executes only
+at its owning final boundary stage, not once per pressure correction.
+
+#### 7.3 One executed double-layer step
 
-With a Gaussian kernel $`W_{pq}`$, a normalized particle curvature estimate and
-surface-tension force density are
+| Stage and owning operation | Input and evaluated equations | Output and required ordering |
+| --- | --- | --- |
+| 1. Advect fluid | `_semi_implicit_update_2d/3d` first uses accepted fluid velocity to move fluid particles and constrain them against solid regions. | Updated fluid positions; the final fluid G2P must not advect them again. Solid positions have not yet advanced. |
+| 2. Mechanical transfer | `kernel_p2g_double_layer_mass2d/3d` maps phase mass/momentum; normalization supplies old velocities. Recover representative fluid volume (MPM-94) if needed, then repeat the affected transfer. | Consistent support and masses for both drag and mechanics; constrain the skeleton grid before strain evaluation. |
+| 3. Solid state and forces | `kernel_update_double_layer_solid_state2d/3d` evaluates the strain/constitutive stage; effective-stress force follows (MPM-18), with particle/nodal tractions. | Current skeleton effective stress, volume/porosity and `node.force`; these precede the fluid predictor. |
+| 4. Staggered transfer and classify | MAC P2G maps phase component velocities; normalize, accumulate local material data, classify wet cells and wall-supported images by (MPM-93)–(MPM-94), (MIX-4)–(MIX-5). | Old MAC velocities, face/cell porosity, phase densities and material coefficients. Empty unsupported gaps remain outside the pressure domain. |
+| 5. Forced drag predictor | `kernel_predict_double_layer2d/3d` evaluates (DLSTEP-1)–(DLSTEP-3), (DRSTEP-1)–(DRSTEP-5), and saves (MPM-95)–(MPM-96). | Predicted solid-node velocity/acceleration, fluid-face velocity/acceleration and frozen pressure drag weights. Viscous and nonlinear slip inputs all use the old velocity stage. |
+| 6. Project solid velocity and save boundaries | Project the predicted skeleton node field to faces, apply external MAC conditions, capture prescribed solid-face values, then enforce solid-cell faces. | One common face flux for the initial defect and all later corrections; saved prescribed values must survive reprojection. |
+| 7. Pressure correction loop | `_project_coupled_pressure` performs the warm start and (DLSTEP-4)–(DLSTEP-7). `_apply_coupled_pressure_increment` samples pressure to solid particles, builds both raw accelerations (MPM-97)–(MPM-98), and applies (MPM-99)–(MPM-100). | Both raw fields remain unchanged while the two transferred corrections are evaluated. Reapply node constraints, project solid velocity to faces, restore prescribed values and reevaluate actual divergence before each acceptance test. |
+| 8. Final transfer | Extrapolate supported ghost faces; `kernel_g2p_double_layer2d/3d` uses final phase velocities and accumulated accelerations for PIC/FLIP and samples the accepted pressure. | Updated particle velocities; solid particles advance here, fluid advection is disabled because stage 1 already moved them. |
+| 9. Sampling and constraints | Optional (SHIFT-6)–(SHIFT-8) correct water-volume sampling, then constrain fluid particles to admissible solid/domain regions. | Next accepted particle geometry and interface state. These sampling shifts are distinct from pressure and physical advection. |
 
+For optional water-volume sampling correction, first subtract porosity times available moving-solid capacity. Differentiate those errors with fixed phase volume, then minimize their linearized square along the gradient to obtain the sampling shift.
+
 ```math
-\eta_p=\sum_qV_qW_{pq},
-\qquad
-\kappa_p
-=-\frac{1}{\eta_p}
-\sum_qV_q
-(\boldsymbol{n}_q-\boldsymbol{n}_p)\cdot\nabla W_{pq},
+e_i=\sum_{p\in f}N_{pi}\epsilon_pV_p-\epsilon_iC_i(t) \tag{SHIFT-6}
 ```
+
+Here $`e_i`$ two-phase water-volume sampling error, $`C_i(t)`$ integral of $`N_i`$ over the domain excluding moving solid and $`\epsilon_i`$ target porosity. Finite moving-solid capacity must be included.
 
 ```math
-\boldsymbol{f}_{\gamma,p}
-=\gamma\kappa_p\boldsymbol{n}_p\delta_{\Gamma,p}.
+J_{i,p}=\epsilon_pV_p\nabla N_{pi} \tag{SHIFT-7}
 ```
 
-A linked-cell search with cell width $`h_s`$ assigns
+Here $`J`$ is the sampling-error positional Jacobian, not a deformation determinant; phase volume and capacity are held fixed during the positional linearization.
 
 ```math
-\boldsymbol{c}_p
-=\left\lfloor
-\frac{\boldsymbol{x}_p-\boldsymbol{x}_{min}}{h_s}
-\right\rfloor,
+\Delta\boldsymbol x^*=-s\frac{g^Tg}{2\|Jg\|^2}g \tag{SHIFT-8}
 ```
 
-and obtains candidates from the adjacent cell block
-$`\|\boldsymbol{c}_q-\boldsymbol{c}_p\|_{\infty}\le1`$. Exact distance and
-body-membership tests then remove false candidates.
+Here $`g`$ is the gradient of the corresponding squared sampling-error objective and $`s`$ selected relaxation. Substitute the linearized errors along the negative gradient and minimize the resulting quadratic to obtain this step; degenerate denominator gives no step.
 
-### 14. Grid contact and boundary conditions
+### 8. Mixed displacement–pressure consolidation
 
-For two bodies sharing node $`i`$, the contact normal is reconstructed from
-their mapped domain gradients:
+The static two-phase branch solves skeleton equilibrium and a Darcy volume
+constraint simultaneously, rather than advancing an independent fluid inertia.
+Incompressible grains give porosity from total skeleton volume; prescribed
+pressure and zero/distributed discharge are distinct boundary conditions.
 
+Grain conservation determines current porosity. Insert effective-minus-pore stress into skeleton equilibrium; integrate logarithmic volume change and Darcy discharge over the same step for the pressure residual. The unresolved pressure projection adds its stated stabilization.
+
 ```math
-\boldsymbol{n}_i
-=\frac{\boldsymbol{g}_i^1-\boldsymbol{g}_i^2}
-{\|\boldsymbol{g}_i^1-\boldsymbol{g}_i^2\|},
-\qquad
-\boldsymbol{g}_i^a
-=\sum_{p\in a}V_p\boldsymbol{G}_{pi}.
+\epsilon=1-(1-\epsilon_0)/J \tag{ST-1}
 ```
 
-With reduced nodal mass
+Here $`\epsilon_0`$ reference porosity, $`J`$ total positive skeleton determinant and $`\epsilon`$ current porosity. The branch requires admissible phase fractions as well as positive total volume.
 
 ```math
-m_i^*=\frac{m_i^1m_i^2}{m_i^1+m_i^2},
+r_{u,i}=\sum_pV_p[-(\boldsymbol\sigma_p^{\prime}-p_p\boldsymbol I)\boldsymbol g_{pi}+N_{pi}\rho_{m,p}\boldsymbol g] \tag{ST-2}
 ```
 
-contact is active when
+Here $`r_{u,i}`$ is static nodal force imbalance, $`V_p`$ current volume, $`\boldsymbol g_{pi}`$ the branch’s mapped stencil gradient, $`\rho_{m,p}`$ phase-weighted mixture density and $`\boldsymbol g`$ gravity. The dynamic option subtracts particle-quadrature inertia and damping with the Newmark endpoint values.
 
 ```math
-(\boldsymbol{v}_i^1-\boldsymbol{v}_i^2)
-\cdot\boldsymbol{n}_i>0.
+r_{p,i}=\sum_pV_p[N_{pi}\ln(J_p^{n+1}/J_p^n)+\Delta t\,\mathcal K\boldsymbol g_{pi}\cdot\nabla_hp_p^{n+1}]+s_i \tag{ST-3}
 ```
 
-The normal force that cancels the approaching normal velocity in one time
-step is
+Here $`r_{p,i}`$ integrated volume-balance residual, $`\mathcal K`$ configured Darcy mobility and $`s_i`$ pressure-projection stabilization. Integrate volume rate over the step, substitute Darcy flux and integrate its divergence by parts to obtain this logarithmic-volume approximation. This implemented Darcy term contains no gravitational hydraulic-head correction.
 
 ```math
-\boldsymbol{f}_{n,i}
-=\frac{m_i^*}{\Delta t}
-\left[
-(\boldsymbol{v}_i^1-\boldsymbol{v}_i^2)
-\cdot\boldsymbol{n}_i
-\right]\boldsymbol{n}_i.
+s_i=\sum_p\frac{V_p}{2\mu}(N_{pi}-\overline N_{pi})[(p_p-\overline p_p)^{n+1}-(p_p-\overline p_p)^n] \tag{ST-4}
 ```
+
+Here $`\overline N_{pi}`$ is the cell-averaged pressure basis and $`\overline p_p`$ its pressure projection; $`\mu`$ shear modulus. This static pressure-projection stabilization penalizes only unresolved pressure increments. The dynamic variant uses the corresponding endpoint pressure-rate difference instead.
+
+The branch computes its mapped gradient by applying the inverse incremental
+map to its stored gradient vector. For column-vector physical gradients the
+continuum chain rule instead requires the inverse transpose, as used in the
+general spatial derivation above; the static stencil should therefore not be
+read as a general proof of finite-shear covariance. The mixed matrix is the
+Jacobian of the actual residuals, including changing volume, porosity, gradients
+and stabilization. Newton solves both displacement and pressure corrections,
+then commits their histories together; it does not substitute a MAC projection.
 
-The trial tangential force is
+### 9. Grid contact and outer boundary conditions
 
+Construct a multi-body grid normal from deposited volume gradients and a reduced mass from both body masses. The closing normal impulse removes relative normal velocity; a tangential trial removes the remaining slip and Coulomb return limits it.
+
 ```math
-\boldsymbol{f}_{t,i}^{trial}
-=\frac{m_i^*}{\Delta t}
-(\boldsymbol{v}_i^1-\boldsymbol{v}_i^2)
--\boldsymbol{f}_{n,i},
+\boldsymbol g_i^a=\sum_{p\in a}V_p\boldsymbol G_{pi} \tag{GRIDC-1}
 ```
 
-and Coulomb projection gives
+Here $`a=1,2`$ labels contacting grid bodies and $`\boldsymbol g_i^a`$ their volume-gradient sums.
 
 ```math
-\boldsymbol{f}_{t,i}
-=\min
-\left(
-1,
-\frac{\mu\|\boldsymbol{f}_{n,i}\|}
-{\|\boldsymbol{f}_{t,i}^{trial}\|}
-\right)
-\boldsymbol{f}_{t,i}^{trial}.
+\boldsymbol n_i=(\boldsymbol g_i^1-\boldsymbol g_i^2)/\|\boldsymbol g_i^1-\boldsymbol g_i^2\| \tag{GRIDC-2}
 ```
 
-The two bodies receive equal and opposite
-$`\boldsymbol{f}_{n,i}+\boldsymbol{f}_{t,i}`$.
+Here $`\boldsymbol n_i`$ grid contact normal; its orientation is paired with the closing test below. A vanishing difference cannot define a direction.
+
+```math
+m_i^*=m_i^1m_i^2/(m_i^1+m_i^2) \tag{GRIDC-3}
+```
 
-For improved soil-rigid contact, let $`d_e`$ be the rigid material-point offset
-from its node and $`h`$ the mean grid spacing. Define
+Here $`m_i^1,m_i^2>0`$ deposited body masses and $`m_i^*`$ reduced grid-contact mass.
 
 ```math
-d^*=\left|1-2\left(\frac{-d_e}{1.25h}\right)^{0.58}\right|
-\quad \text{for } d_e\le0,
+\boldsymbol f_{n,i}=\frac{m_i^*}{\Delta t}[(\boldsymbol v_i^1-\boldsymbol v_i^2)\cdot\boldsymbol n_i]\boldsymbol n_i\quad((\boldsymbol v_i^1-\boldsymbol v_i^2)\cdot\boldsymbol n_i>0) \tag{GRIDC-4}
 ```
 
+Here $`\boldsymbol v_i^a`$ body-grid velocities; the stated orientation makes a positive relative normal component closing. Equal/opposite normal impulses remove that component; opening contact gives zero.
+
 ```math
-d^*=\left|2\left(\frac{d_e}{1.25h}\right)^{0.58}-1\right|
-\quad \text{for } d_e>0,
+\boldsymbol f_{t,i}^{tr}=\frac{m_i^*}{\Delta t}(\boldsymbol v_i^1-\boldsymbol v_i^2)-\boldsymbol f_{n,i} \tag{GRIDC-5}
 ```
 
-and scale the normal force by
+Here $`\boldsymbol f_{t,i}^{tr}`$ full tangential sticking-force proposal after removing the normal part.
 
 ```math
-\chi_g
-=\frac{1-\alpha_g(d^*)^{\beta_g}}
-{1+\alpha_g(d^*)^{\beta_g}}.
+\boldsymbol f_{t,i}=\min\left(1,\frac{\mu\|\boldsymbol f_{n,i}\|}{\|\boldsymbol f_{t,i}^{tr}\|}\right)\boldsymbol f_{t,i}^{tr} \tag{GRIDC-6}
 ```
+
+Here $`\mu`$ friction coefficient. Zero tangential proposal gives zero force directly; otherwise this return enforces the Coulomb limit.
 
-DEM-style polygon and cross-solver contact use the shared scalar laws linked
-above. Prescribed velocity imposes
-$`\boldsymbol{v}_i\cdot\boldsymbol{e}_a=\bar v_a`$; reflection projects only an
-outward velocity; and a friction boundary clips tangential impulse by the
-same Coulomb cone. A traction boundary contributes
+The geometric-contact variant modifies its local response by a dimensionless distance function and correction factor. Absorbing boundaries instead split motion into normal/tangential components and prescribe outgoing-wave traction; periodic boundaries identify translated copies. These are separate boundary models.
 
 ```math
-\boldsymbol{f}_i^t
-=\int_{\Gamma_t}N_i\overline{\boldsymbol{t}}\,\mathrm{d}a.
+d^*=\begin{cases}|1-2[-d_e/(1.25h)]^{0.58}|,&d_e\leq0,\\|2[d_e/(1.25h)]^{0.58}-1|,&d_e>0,\end{cases} \tag{GRIDC-7}
 ```
 
-For a nonreflecting boundary, decompose velocity and displacement into normal
-and tangential parts:
+Here $`d_e`$ signed local geometric-contact distance, $`h`$ grid spacing and $`d^*`$ dimensionless geometric scaling argument used by the geometric grid-contact variant.
 
 ```math
-\boldsymbol{v}_n=(\boldsymbol{v}\cdot\boldsymbol{n})\boldsymbol{n},
-\qquad
-\boldsymbol{v}_t=\boldsymbol{v}-\boldsymbol{v}_n,
+\chi_g=[1-\alpha_g(d^*)^{\beta_g}]/[1+\alpha_g(d^*)^{\beta_g}] \tag{GRIDC-8}
 ```
 
+Here $`\alpha_g,\beta_g`$ geometric-contact parameters and $`\chi_g`$ its selected correction factor. This branch is separate from the plain impulse/Coulomb rule.
+
 ```math
-\boldsymbol{u}_n=(\boldsymbol{u}\cdot\boldsymbol{n})\boldsymbol{n},
-\qquad
-\boldsymbol{u}_t=\boldsymbol{u}-\boldsymbol{u}_n.
+\boldsymbol v_n=(\boldsymbol v\cdot\boldsymbol n)\boldsymbol n \tag{BOUND-2}
 ```
 
-With compressional and shear wave speeds $`c_p,c_s`$, the viscous-spring
-absorbing traction is
+Here $`\boldsymbol n`$ boundary unit normal. The complementary tangential velocity is the full vector minus this projection; displacement uses the same decomposition.
 
 ```math
-\boldsymbol{t}_{abs}
-=-\rho
-\left(
-a c_p\boldsymbol{v}_n+b c_s\boldsymbol{v}_t
-+\frac{c_p^2}{\delta}\boldsymbol{u}_n
-+\frac{c_s^2}{\delta}\boldsymbol{u}_t
-\right),
+\boldsymbol t_{abs}=-\rho[a c_p\boldsymbol v_n+b c_s\boldsymbol v_t+(c_p^2/\delta)\boldsymbol u_n+(c_s^2/\delta)\boldsymbol u_t] \tag{BOUND-1}
 ```
 
-where $`a`$ and $`b`$ scale normal and tangential absorption and $`\delta`$ is the
-absorbing-layer length. Periodic boundaries identify opposite coordinates
-and their grid states:
+Here $`\rho`$ boundary density, $`c_p,c_s`$ compression/shear wave speeds, $`a,b`$ damping weights, $`\delta`$ boundary layer length and subscripts $`n,t`$ normal/tangential components of velocity/displacement. This absorbing traction assumes the local outgoing-wave approximation, rather than a traction-free surface.
 
 ```math
-\boldsymbol{x}^{+}
-=\boldsymbol{x}^{-}+L_a\boldsymbol{e}_a,
-\qquad
-\boldsymbol{v}^{+}=\boldsymbol{v}^{-},
-\qquad
-\boldsymbol{f}^{per}
-=\boldsymbol{f}^{+}+\boldsymbol{f}^{-}.
+\boldsymbol x^+=\boldsymbol x^-+L_a\boldsymbol e_a \tag{BOUND-3}
 ```
+
+Here $`L_a`$ periodic domain length in direction $`\boldsymbol e_a`$. Periodic copies retain the same velocity; paired boundary force/momentum contributions add before normalized transfer.
 
-### 15. Soft-particle LSMPM and level-set transport
+<a id="15-soft-particle-lsmpm-and-level-set-transport"></a>
 
-Soft-particle MPM uses a body-fixed reference grid. Its invariant lumped mass
-and current nodal force are
+### 10. Soft-particle mechanics and moving level-set surface
 
+#### 10.1 Material motion and interface evolution
+
+A soft body uses reference-gradient mechanical quadrature and a separate contact surface representation. Assemble bulk and contact forces, advance the additive reference material map with mechanical-grid velocity, and evaluate accepted kinetic, elastic and gravity energies.
+
 ```math
-m_i=\sum_pN_{pi}m_p,
+\boldsymbol f_i=\sum_p[N_{pi}m_p\boldsymbol g-V_{p0}\boldsymbol P_p\nabla_0N_{pi}+N_{pi}\boldsymbol f_p^{contact}+N_{pi}\boldsymbol f_p^{ext}] \tag{SOFTMECH-1}
 ```
+
+Here $`i,p`$ reference-grid node/material sample, $`m_p,V_{p0}`$ fixed mass/reference volume, $`\boldsymbol P_p`$ first Piola stress and $`\boldsymbol f_p^{contact},\boldsymbol f_p^{ext}`$ particle force resultants. Reference lumped mass is (MPM-17) with reference weights.
 
 ```math
-\boldsymbol{f}_i
-=\sum_p
-\left[
-N_{pi}m_p\boldsymbol{g}
--V_{p0}\boldsymbol{P}_p\nabla_0N_{pi}
-+N_{pi}\boldsymbol{f}_p^{contact}
-+N_{pi}\boldsymbol{f}_p^{ext}
-\right].
+\dot{\boldsymbol F}_p=\sum_i\boldsymbol v_i(\nabla_0N_{pi})^T \tag{SOFTMECH-2}
 ```
 
-The explicit grid and PIC/FLIP particle updates are
+Here $`\boldsymbol v_i`$ current mechanical-grid velocity and $`\nabla_0N_{pi}`$ fixed template-reference gradient. Differentiating the TL position map in physical time gives this additive rate.
 
 ```math
-\boldsymbol{v}_i^{n+1}
-=\boldsymbol{v}_i^n+\Delta t\frac{\boldsymbol{f}_i}{m_i},
+\boldsymbol F_p^{n+1}=\boldsymbol F_p^n+\Delta t\dot{\boldsymbol F}_p \tag{SOFTMECH-3}
 ```
 
+Here the selected explicit velocity stage determines the rate. The update is additive in the reference map; it is not the multiplicative UL rate evaluated with reference gradients.
+
 ```math
-\boldsymbol{v}_p^{n+1}
-=\alpha_s\sum_iN_{pi}\boldsymbol{v}_i^{n+1}
-+(1-\alpha_s)
-\left(
-\boldsymbol{v}_p^n
-+\Delta t\sum_iN_{pi}\frac{\boldsymbol{f}_i}{m_i}
-\right).
+T=\tfrac12\sum_pm_p\|\boldsymbol v_p\|^2 \tag{SOFTMECH-4}
 ```
 
-Because gradients are fixed in the template frame, the deformation-gradient
-rate is additive:
+Here $`T`$ total particle kinetic energy and $`\boldsymbol v_p`$ accepted particle velocity, not auxiliary SDF-grid transport velocity.
 
 ```math
-\dot{\boldsymbol{F}}_p
-=\sum_i\boldsymbol{v}_i
-\left(\nabla_0N_{pi}\right)^T,
-\qquad
-\boldsymbol{F}_p^{n+1}
-=\boldsymbol{F}_p^n+\Delta t\dot{\boldsymbol{F}}_p.
+U=\sum_pV_{p0}\Psi(\boldsymbol F_p) \tag{SOFTMECH-5}
 ```
 
-The PK1 stress and strain energy are
+Here $`U`$ elastic body energy and $`\Psi`$ reference-volume density. Each particle contribution uses its own positive material map and constitutive law.
 
 ```math
-\boldsymbol{P}_p=\frac{\partial\Psi}{\partial\boldsymbol{F}_p},
-\qquad
-E_p=V_{p0}\Psi(\boldsymbol{F}_p).
+\Pi_g=-\sum_pm_p\boldsymbol g\cdot\boldsymbol x_p \tag{SOFTMECH-6}
 ```
 
-The body-level diagnostic energies are
+Here $`\Pi_g`$ gravitational potential under constant gravity and $`\boldsymbol x_p`$ current accepted position. Its negative position derivative is the gravitational force.
 
 ```math
-T=\frac12\sum_pm_p\|\boldsymbol{v}_p\|^2,
-\qquad
-U=\sum_pV_{p0}\Psi(\boldsymbol{F}_p),
+E_{mech}=T+U+\Pi_g+E_{damp} \tag{SOFTMECH-7}
 ```
+
+Here $`E_{damp}`$ accumulated dissipated-energy diagnostic under the recorder’s sign convention. Including it is an energy-accounting diagnostic; damping is not recoverable elastic storage and contact/external work remains separately accounted.
 
+The material surface is the zero contour of a negative-inside field. Requiring that contour to move with the reconstructed material velocity gives physical level-set transport. Its two numerical representations below approximate this same motion; they do not add a second momentum update.
+
 ```math
-\Pi_g=-\sum_pm_p\boldsymbol{g}\cdot\boldsymbol{x}_p,
-\qquad
-E_{mech}=T+U+\Pi_g+E_{damp}.
+\Gamma(t)=\{\boldsymbol x:\phi(\boldsymbol x,t)=0\} \tag{EVOL-1}
 ```
 
-The body surface is the zero contour of a signed-distance field,
+Here $`\Gamma(t)`$ deformable material surface, $`\phi`$ its negative-inside level-set field and $`t`$ physical time. The current field is distinct from immutable initial template data.
 
 ```math
-\Gamma(t)=\left\{\boldsymbol{x}:\phi(\boldsymbol{x},t)=0\right\}.
+\partial_t\phi+\boldsymbol u\cdot\nabla\phi=0 \tag{EVOL-2}
 ```
+
+Here $`\boldsymbol u`$ the mechanically reconstructed surface transport velocity. Differentiate the zero level along a moving material point to derive this advection equation. It is the incremental alternative to total inverse-map reconstruction, not an additional deformation solve.
+
+#### 10.2 Total inverse-map reconstruction
 
-The default explicit LSMPM update is `ReferenceMap`. Each body stores its
-initial template field $`\phi_{init}`$ once at insertion. Reconstruction uses
-the current material-point positions, initial positions, and total deformation
-gradients; it does not resample the preceding SDF.
+Use immutable initial SDF data instead of repeatedly resampling the previous
+transported field. The following local projection is evaluated after an
+accepted mechanical step; it introduces no second momentum integration.
 
-Let $`R_0`$ and $`R`$ be the initial and current body rotations, $`s`$ the constant
-template scale, and $`c_0,c`$ the corresponding centers. In unscaled local
-coordinates,
+Express initial and accepted particle positions in their body frames. A first-order inverse material patch follows from the accepted deformation inverse. Project those patches and their gradients to the SDF grid, then sample the immutable initial field and apply inverse-normal-stretch distance scaling.
 
 ```math
-X_p=R_0^T(x_{p0}-c_0)/s,\qquad
-x_p^{loc}=R^T(x_p-c)/s,\qquad
-B_p=R_0^TF_p^{-1}R.
+\boldsymbol X_p=R_0^T(\boldsymbol x_{p0}-\boldsymbol c_0)/s_b \tag{SOFTMPM-1}
 ```
 
-At a current SDF node $`x_g`$, the existing linear or B-spline projection
-weights $`\omega_{gp}=m_pN_{gp}`$ reconstruct an affine inverse-map patch:
+Here $`R_0,\boldsymbol c_0`$ initial body frame/center, $`s_b>0`$ fixed template scale and $`\boldsymbol x_{p0}`$ initial material-point position. $`\boldsymbol X_p`$ is unscaled initial template coordinate.
 
 ```math
-X_g=\frac{\sum_p\omega_{gp}[X_p+B_p(x_g-x_p^{loc})]}
-{\sum_p\omega_{gp}},\qquad
-B_g=\frac{\sum_p\omega_{gp}B_p}{\sum_p\omega_{gp}}.
+\boldsymbol x_p^{loc}=R^T(\boldsymbol x_p-\boldsymbol c)/s_b \tag{SOFTMPM-2}
 ```
 
-The inverse displacement $`X_g-x_g`$ and its projected gradient estimate are
-extended into uncovered neighboring cells by synchronous affine extrapolation.
-Trilinear sampling then gives the raw pullback and the locally corrected field:
+Here $`R,\boldsymbol c`$ current body frame/center and $`\boldsymbol x_p`$ accepted current position. This coordinate has the same template scaling as the initial coordinate.
 
 ```math
-\psi_g=\phi_{init}(X_g),\qquad
-n_0=\frac{\nabla_X\phi_{init}}{\|\nabla_X\phi_{init}\|},\qquad
-\phi_g=\frac{\psi_g}{\|B_g^Tn_0(X_g)\|}.
+B_p=R_0^T\boldsymbol F_p^{-1}R \tag{SOFTMPM-3}
 ```
 
-This is a reference-map form of semi-Lagrangian pullback, adapted to material
-points by grid projection rather than the source paper's k-nearest-neighbor
-interpolator. The metric factor is inverse normal stretch, not $`\det F`$.
-It is exact for an affine deformation of a plane with exact reference data;
-curved surfaces, changing closest points, and nonuniform motion introduce
-approximation error. Projected $`B_g`$ is an estimate and need not equal the
-spatial derivative of the interpolated $`X_g`$. Downstream normals are computed
-from the reconstructed grid field. Unsupported exterior nodes receive a
-positive cap; the full far-field field is not guaranteed to be a Euclidean SDF.
-The implementation rejects nonfinite/nonpositive particle determinants,
-nonpositive inverse Jacobians near the interface, and a support halo cutting
-the material interior. Near-interface reference-domain departures use the
-existing domain audit.
+Here $`\boldsymbol F_p`$ total material deformation gradient and $`B_p`$ its inverse map in initial/current local frames. The common constant template scale cancels.
 
-For explicit LSMPM configuration through the coupling-owned DEM facade:
+```math
+\boldsymbol X_g=\frac{\sum_p\omega_{gp}[\boldsymbol X_p+B_p(\boldsymbol x_g-\boldsymbol x_p^{loc})]}{\sum_p\omega_{gp}} \tag{SOFTMPM-4}
+```
+
+Here $`\boldsymbol x_g`$ current local SDF-grid coordinate and $`\omega_{gp}=m_pN_{gp}`$ projection weight. First-order Taylor expansion of each inverse material patch, followed by mass-weighted projection, gives the reconstructed initial coordinate.
+
+```math
+B_g=\frac{\sum_p\omega_{gp}B_p}{\sum_p\omega_{gp}} \tag{SOFTMPM-5}
+```
 
-```python
-soft_levelset_reinitialization={
-    "advection_scheme": "ReferenceMap",
-    "enabled": False,
-    "volume_correction": False,
-}
+Here $`B_g`$ is the projected inverse-gradient estimate on positive support. It need not equal the derivative of the interpolated inverse-coordinate field under nonuniform deformation.
+
+```math
+\phi_g=\frac{\phi_{init}(\boldsymbol X_g)}{\|B_g^T\boldsymbol n_0(\boldsymbol X_g)\|} \tag{SOFTMPM-6}
 ```
+
+Here $`\phi_{init}`$ immutable initial template SDF and $`\boldsymbol n_0`$ its normalized initial gradient. The denominator is inverse normal stretch from the pullback chain rule. The correction is exact for affine deformation of a plane with exact reference data; curved/nonuniform fields retain approximation error.
+
+Extend supported inverse-map patches into the required halo before sampling.
+Unsupported exterior values use their classified positive cap; the far field
+is not guaranteed to be Euclidean distance. Invalid particle/inverse maps and
+an interior cut by the support halo are failures. Optional redistance and
+uniform volume shifts modify the reconstructed current field, never the
+immutable initial template. Normal evaluation differentiates the reconstructed
+field, rather than assuming the projected inverse gradient is exact.
+
+#### 10.3 Incremental physical-time transport
 
-`ReferenceMap` is the default; `InverseMapping` and `SemiLagrangian` are aliases
-for it. `MacCormack` explicitly selects the previous RK2-backtraced, bounded
-MacCormack update. `WENO5` selects WENO5--SSP-RK3 with default CFL `0.20`.
-The generic `src/levelset/SemiLagrangian.py` class is a separate interface.
-The update interval defaults to one mechanical step. Reference-map updates
-reconstruct total motion at the scheduled step; their CFL option does not
-subcycle the inverse map. Choosing a scheme without an explicit `enabled`
-value disables redistance for `ReferenceMap` and enables it for `MacCormack`
-or `WENO5`. Explicit maintenance settings take precedence.
+The incremental alternative integrates (EVOL-2) with mechanically projected
+velocity held fixed over the transport interval. Coordinates, velocity and
+spacing use the same unscaled body frame. The [level-set spatial operators](../levelset/README.md)
+provide multilinear sampling and sign-selected derivatives; the soft-body
+transport stages are as follows.
 
-The two incremental transport alternatives project material velocity and solve
+For MacCormack, let $`\mathcal A_{\Delta t}`$ denote the midpoint-backtraced
+interpolant (LS-10)–(LS-11), and reverse its signed duration for the forward
+trace. First predict the transported field, then transport that prediction
+backward in physical time to estimate round-trip interpolation error:
 
 ```math
-\frac{\partial\phi}{\partial t}
-+\boldsymbol{u}\cdot\nabla\phi=0.
+\phi^*=\mathcal A_{\Delta t}[\phi^n] \tag{EVOLT-1}
 ```
 
-MacCormack or WENO advection supplies the transport discretization. Optional
-pseudo-time reinitialization restores distance scaling when
-$`\|\nabla\phi\|`$ drifts from unity:
+Here $`n`$ is the old transport level, $`\Delta t`$ the accumulated physical transport interval, $`\phi^*`$ the semi-Lagrangian prediction and $`\mathcal A`$ the stated frozen-velocity interpolation operator.
 
 ```math
-\frac{\partial\phi}{\partial\tau}
-+S(\phi_0)(\|\nabla\phi\|-1)=0,
+\phi^{back}=\mathcal A_{-\Delta t}[\phi^*] \tag{EVOLT-2}
 ```
 
+Here $`\phi^{back}`$ is the reverse-transported prediction. Both traces use the same projected velocity; the negative duration reverses transport without reversing mechanics.
+
+Add half the round-trip error to the prediction, then clamp to the old departure-cell range. This bounds interpolation overshoot; the clamp can reduce formal order near extrema.
+
+```math
+\phi_i^{n+1}=\operatorname{clip}\!\left[\phi_i^*+\tfrac12(\phi_i^n-\phi_i^{back}),m_i^n,M_i^n\right] \tag{EVOLT-3}
+```
+
+Here $`i`$ is an arrival grid node and $`m_i^n,M_i^n`$ the minimum/maximum old-field values at corners of its backtraced departure cell. Both forward and backward queries require valid supported grid bounds.
+
+For WENO5, substitute its sign-selected reconstructed derivatives into the operator (LS-5). Full stencils use fifth-order reconstruction; near the stored grid edge the implemented derivative becomes a first-order one-sided difference. Nodes without positive projected velocity support have zero transport right-hand side. Advance this operator with SSP-RK3 on each physical substep:
+
 ```math
-S(\phi_0)
-=\frac{\phi_0}
-{\sqrt{\phi_0^2+h^2\|\nabla\phi_0\|^2}}.
+\phi^{(1)}=\phi^n+\delta t\,L_h(\phi^n) \tag{EVOLT-4}
 ```
 
-Volume correction applies a uniform level-set shift $`c`$ such that
+Here $`L_h`$ is the upwind transport operator using the current body-frame projected velocity, $`\delta t`$ one physical substep and $`\phi^{(1)}`$ its first stage. The superscript $`n`$ now labels the beginning of that substep.
 
 ```math
-V(c)=\int H_{\epsilon}[-(\phi+c)]\,\mathrm{d}v=V_{target}.
+\phi^{(2)}=\tfrac34\phi^n+\tfrac14[\phi^{(1)}+\delta t\,L_h(\phi^{(1)})] \tag{EVOLT-5}
 ```
 
-A safeguarded Newton step uses
+Here $`\phi^{(2)}`$ is the second stage and $`\phi^n`$ the unchanged beginning-of-substep reference field. Evaluate the spatial operator on the first-stage field before combining.
 
 ```math
-c_{k+1}
-=c_k+\frac{V(c_k)-V_{target}}{A_{\Gamma}(c_k)},
+\phi^{n+1}=\tfrac13\phi^n+\tfrac23[\phi^{(2)}+\delta t\,L_h(\phi^{(2)})] \tag{EVOLT-6}
 ```
+
+Here $`\phi^{n+1}`$ is the completed substep. The third operator evaluation uses the second-stage field, while velocity and its support remain frozen.
 
-where
+Choose an integer number of substeps from the largest supported directional Courant sum, then divide the accumulated interval equally among them:
 
 ```math
-A_{\Gamma}(c)
-=\int\delta_{\epsilon}(\phi+c)\,\mathrm{d}v.
+N_{sub}=\max\!\left(1,\left\lceil\frac{\Delta t}{C_{max}}\max_i\frac{\sum_k|u_{i,k}|}{h_i}\right\rceil\right) \tag{EVOLT-7}
 ```
 
-Redistance and volume shifts modify the current field without overwriting
-$`\phi_{init}`$. They can move the zero contour, so `ReferenceMap` defaults to
-redistance disabled and volume correction remains opt-in. Geometry-only
-checks of the production reconstruction on the four-corner Neo-Hookean
-rectangle give final distance MAE $`0.00524h`$ and grid-normal angular-error
-95th percentile $`1.73^\circ`$ at SDF spacing $`h=0.02`$; this is one benchmark,
-not a general accuracy guarantee. Reproduction and scope are recorded in
-`research/LSMPM/dai2026_reference_map_production/implementation_notes.txt`.
+Here $`N_{sub}`$ is the substep count, $`C_{max}>0`$ the selected Courant cap, $`u_{i,k}`$ projected velocity component and $`h_i>0`$ body-frame grid spacing. Set $`\delta t=\Delta t/N_{sub}`$ and repeat the three stages; this transport subcycling does not advance mechanical state again.
 
-### 16. Sparse and adaptive grids
+#### 10.4 Distance maintenance and represented volume
+
+Optional redistancing follows either total reconstruction or incremental transport. Freeze the current pre-redistance sign and evolve a separate pseudo-time PDE:
+
+```math
+\partial_\tau\phi+S(\phi_0)(\|\nabla\phi\|-1)=0 \tag{EVOL-3}
+```
 
-Sparse storage changes only the set of allocated nodes. The active set is the
-union of particle supports,
+Here $`\tau`$ auxiliary redistancing time and $`\phi_0`$ current field frozen before redistance. It restores distance scaling; it does not advance material momentum or constitutive time.
 
 ```math
-\mathcal{A}
-=\bigcup_p
-\left\{i:N_{pi}\ne0\right\},
+S(\phi_0)=\phi_0/\sqrt{\phi_0^2+h^2\|\nabla\phi_0\|^2} \tag{EVOL-4}
 ```
 
-so all transfer and balance equations above remain unchanged.
+Here $`h`$ local level-set spacing and $`S`$ the frozen regularized sign. Use the same frozen field in numerator and gradient denominator.
 
-If $`\widehat{\boldsymbol{u}}`$ contains only independent degrees of freedom,
-hanging-node constraints have the prolongation form
+The soft-particle PDE redistance uses sign-selected one-sided ENO2
+derivatives rather than the centered geometric normal. Insert those derivatives
+into a Godunov gradient norm and advance pseudo-time explicitly:
 
 ```math
-\boldsymbol{u}=\boldsymbol{P}\widehat{\boldsymbol{u}}.
+G_i^2=\sum_k\begin{cases}\max\!\left([\max(D_k^-\phi_i,0)]^2,[\min(D_k^+\phi_i,0)]^2\right),&\phi_{0,i}\geq0,\\\max\!\left([\min(D_k^-\phi_i,0)]^2,[\max(D_k^+\phi_i,0)]^2\right),&\phi_{0,i}<0,\end{cases} \tag{REINIT-1}
 ```
 
-Residuals and tangents reduce consistently as
+Here $`G_i\geq0`$ is the upwind gradient magnitude, $`i`$ a level-set node, $`k`$ a Cartesian direction and $`D_k^-,D_k^+`$ the ENO2 left/right derivatives of the current pseudo-time field. The sign branch uses frozen pre-redistance data $`\phi_0`$.
 
 ```math
-\widehat{\boldsymbol{R}}=\boldsymbol{P}^T\boldsymbol{R},
-\qquad
-\widehat{\boldsymbol{K}}
-=\boldsymbol{P}^T\boldsymbol{K}\boldsymbol{P}.
+\phi_i^{\ell+1}=\phi_i^\ell+\Delta\tau\,S(\phi_{0,i})(1-G_i)\quad(\Delta\tau=c_\tau h) \tag{REINIT-2}
 ```
+
+Here $`\ell`$ counts pseudo-time iterations, $`c_\tau>0`$ is the selected dimensionless pseudo-step factor, $`h`$ level-set spacing and $`S`$ is (EVOL-4) evaluated from the frozen field and its reference gradient. This is forward Euler applied to (EVOL-3), not another physical-time transport.
 
-### 17. Ordinary Barrier IPC and friction
+Only the selected narrow band is updated. Nodes on a frozen sign-changing edge keep their original values, near-zero reference nodes remain zero, and a trial that changes phase sign restores the reference value. These interface-locking rules constrain the PDE discretization; they are distinct from a subsequent uniform volume shift.
 
-For an MPM surface sample $`s`$, freeze its transfer weights during a Newton
-step and write
+If volume correction is selected, impose the represented-volume target through one uniform field shift. Differentiate that volume in the shift to obtain interface sensitivity, then insert the negative sensitivity in Newton’s root update. Redistance and shifts modify current geometry only; initial template data and constitutive history remain unchanged.
 
 ```math
-\boldsymbol{x}_s(\boldsymbol{u})
-=\boldsymbol{x}_{s,n}+\sum_iN_{si}\boldsymbol{u}_i.
+V(c)=\int H_\varepsilon[-(\phi+c)]\,dV=V_{target} \tag{EVOL-5}
 ```
 
-The contact-augmented incremental potential is
+Here $`c`$ uniform field shift, $`H_\varepsilon`$ regularized positive Heaviside, $`\varepsilon`$ smoothing width and $`V_{target}`$ prescribed represented volume. Negative-inside occupancy is selected by the negated field.
 
 ```math
-\Pi_{IPC}(\boldsymbol{u})
-=\Pi_{MPM}(\boldsymbol{u})
-+\sum_{c\in\mathcal{C}}A_cb(s_c)
-+\Pi_f(\boldsymbol{u}).
+A_\Gamma(c)=\int\delta_\varepsilon(\phi+c)\,dV \tag{EVOL-6}
 ```
 
-Here
+Here $`\delta_\varepsilon`$ derivative of the regularized Heaviside and $`A_\Gamma`$ the positive interface sensitivity. Differentiating represented volume with respect to the uniform shift gives its negative.
 
 ```math
-s_c=d_c^2-d_{min}^2,
-\qquad
-\widehat{s}=(d_{min}+\widehat d)^2-d_{min}^2,
+c_{k+1}=c_k+[V(c_k)-V_{target}]/A_\Gamma(c_k) \tag{EVOL-7}
 ```
 
-$`A_c`$ is the point or surface measure, $`b`$ is the finite-clearance IPC
-barrier with activation value $`\widehat s`$, and $`\Pi_f`$ is regularized
-Coulomb friction. Their scalar equations, gradients, and Hessians are in the
-[IPC contact theory](../physics_model/contact_model/README.md#incremental-potential-contact).
+Here $`k`$ volume-correction iteration. Insert the preceding volume derivative into Newton’s scalar root update to obtain the plus sign; safeguard the step on supported nonzero interface area.
 
-Newton solves
+### 11. Implicit surface contact
 
+Interpolate each contact site from the frozen step support before composing the continuum incremental potential with barrier and lagged friction. Differentiate the full composition to obtain the grid Newton system. The [shared contact law](../physics_model/contact_model/README.md) supplies scalar derivatives and the [collision theory](../contact_detection/README.md) supplies swept clearance; physical nonassociated/friction paths retain their residual formulation.
+
 ```math
-\left[
-\boldsymbol{H}_{MPM}
-+\boldsymbol{H}_{IPC}
-+\boldsymbol{H}_{f}
-\right]\Delta\boldsymbol{u}
-=-
-\left[
-\boldsymbol{g}_{MPM}
-+\boldsymbol{g}_{IPC}
-+\boldsymbol{g}_{f}
-\right].
+\boldsymbol x_s(\boldsymbol u)=\boldsymbol x_s^n+\sum_iN_{si}\boldsymbol u_i \tag{MPIPC-1}
 ```
 
-Continuous collision detection bounds the line-search fraction by
+Here $`s`$ implicit contact sample, $`N_{si}`$ fixed step support and $`\boldsymbol u_i`$ grid displacement. Its linear map pulls shared contact derivatives into grid unknowns.
 
 ```math
-0<\alpha
-\le\min(1,\alpha_{contact},\alpha_{material}),
+\Pi_{IPC}=\Pi_{MPM}+\sum_cA_cb(d_c^2-d_{min}^2)+\Pi_f \tag{MPIPC-2}
 ```
 
-so every accepted trial satisfies
+Here $`c`$ contact stencil, $`A_c`$ geometric measure, $`b`$ shifted barrier and $`\Pi_f`$ frozen-frame friction potential. This expression applies to the potential inner solve; physical nonassociated/friction residuals retain their own force formulation.
 
 ```math
-d_c(\alpha)>d_{min},
-\qquad
-\det\boldsymbol{F}_p(\alpha)>0.
+(H_{MPM}+H_{IPC}+H_f)\Delta\boldsymbol u=-(g_{MPM}+g_{IPC}+g_f) \tag{MPIPC-3}
 ```
+
+Here $`g`$ and $`H`$ are gradient and tangent contributions of the preceding potential terms. Differentiate the composed potential and linearize stationarity to obtain this Newton equation, with material/contact feasible line search.
+
+### 12. Explicit step restrictions and implicit admissibility
 
-Lagged friction freezes the active contact, tangent frame, and normal-force
-magnitude inside one inner Newton solve, then refreshes them in an outer
-fixed-point iteration. Inner Newton and refreshed, unapplied probes use the same
-physical correction: particle displacement and grid-spacing-scaled displacement
-gradient, divided by `dt`. Axisymmetric particles also include the hoop increment
-`h * abs(delta_u_r) / r / dt`. Weak grid support is measured through the particles;
-nodal masses and transfers are unchanged. Nonassociated DP additionally requires
-the free-force and prescribed-motion bounds before either loop accepts.
+After selecting the physical model and discretization, combine the wave, advection and diffusion restrictions with any contact/drag/capillary restriction. A common timestep must satisfy every active explicit restriction. Implicit integration still requires positive material maps, collision clearance and actual convergence.
 
-### 18. Time-step limits
+```math
+\Delta t\leq C\min_p\frac{h_p}{c_p+\|\boldsymbol v_p\|} \tag{MPM-102}
+```
 
-For explicit solid MPM, the acoustic CFL estimate is
+Here $`C\in(0,1)`$ is a chosen explicit stability factor, $`h_p`$ local grid scale and $`c_p`$ the relevant elastic/acoustic wave speed. This bound applies to explicit wave propagation, not incompressible pressure propagation.
 
 ```math
-\Delta t_{CFL}
-=C_{CFL}
-\frac{h_{min}}
-{\max_p\|\boldsymbol{v}_p\|+c_{max}},
+\Delta t_{adv}\leq C_{CFL}h_{min}/\max_p\|\boldsymbol v_p\| \tag{STEP-1}
 ```
 
-where $`c_{max}`$ is the largest material wave speed. A purely kinematic
-adaptive estimate uses
+Here $`C_{CFL}`$ selected advection factor, $`h_{min}`$ grid scale and $`\boldsymbol v_p`$ material velocity. Stationary advection gives no finite restriction of this form.
 
 ```math
-\Delta t_{adv}
-=C_{CFL}\frac{h_{min}}
-{\max_p\|\boldsymbol{v}_p\|}.
+\Delta t\lesssim C_\nu h^2/\nu \tag{MPM-103}
 ```
 
-For viscous incompressible flow, an explicit diffusion limit is
+Here $`\nu=\mu_f/\rho_f`$ is kinematic viscosity and $`C_\nu`$ depends on dimension and the explicit viscous stencil. Explicit drag, contact, capillarity and prescribed motion can impose additional smaller limits. Implicit stepping still requires convergence, collision clearance and positive material determinants.
 
 ```math
-\Delta t_{\nu}
-\le\frac{h_{min}^2}{2d\nu_{max}}.
+\Delta t_\nu\leq h_{min}^2/(2d\nu_{max}) \tag{STEP-2}
 ```
+
+Here $`d`$ dimension and $`\nu_{max}`$ maximum kinematic viscosity. This is the standard centered-Laplacian forward-Euler diffusion bound; the selected viscous stencil may require a tighter restriction.
+
+### 13. Computational sequence and equation correspondence
+
+The two-phase stages are expanded in sections 6 and 7.
+
+| Branch / actual stage | Read and evaluate | Write and next consumer |
+| --- | --- | --- |
+| Explicit solid 1: transfer | `usl_updating`, `usf_updating`, `musl_updating` or `affine_updating` builds UL current/TL reference support (MPM-8)–(MPM-16), applies hanging constraints (MPM-30)–(MPM-31), (ADAPT-1)–(ADAPT-4), and maps mass/momentum (MPM-17), (MPM-20). | Normalized old grid velocity and saved pre-force field for PIC/FLIP. APIC includes the particle affine velocity term in P2G. |
+| Explicit solid 2: stress ordering | USF integrates strain/stress (MPM-25), (MPM-36) before force; USL does so after its updated grid motion. MUSL remaps updated particle momentum for its strain stage. | The stress stage required by the selected scheme; these are different schedules, not aliases for always using old stress. |
+| Explicit solid 3: force/grid motion | Assemble UL (MPM-18) or TL (MPM-26), external/traction force, damping (DAMP-1), and selected contact/boundary impulses (GRIDC-1)–(GRIDC-8), (BOUND-1)–(BOUND-3); advance (MPM-32)–(MPM-33). | Updated constrained grid velocity and acceleration, ready for particle transfer and the scheme's remaining strain stage. |
+| Explicit solid 4: transfer/geometry | PIC/FLIP uses (TR-2)–(TR-3); affine reconstruction uses (MPM-21)–(MPM-23). Advance particle position (MPM-34), map/volume (MPM-35), (TR-4), and selected volumetric regularization (VOL-1)–(VOL-8). | New particle motion, volume and material state for the next step. The selected UL or reference-gradient TL update determines the actual map formula. |
+| Implicit solid 1: prepare trial | Save accepted particle/material state, map grid mass/motion, fix attempted-step support and build Newmark reference (MPM-37)–(MPM-39). | Trial grid displacement; UL/TL trial maps are (MPM-40)/(MPM-41). |
+| Implicit solid 2: assemble/solve | Reevaluate material from accepted history at each trial; assemble actual inertia/material/load residual (MPM-43), tangent and optional interface composition (MPIPC-1)–(MPIPC-3). Solve (MPM-44), test feasible trials (MPM-45) and reevaluate physical residual/merit. | A nonlinear iterate, not an accepted particle step. MatrixFree/COO/HashTriplet choices must represent their selected material operator without changing its force definition. |
+| Implicit solid 3: acceptance | Check force, represented correction and any friction/material outer consistency; recover endpoint motion from Newmark and transfer to particles once. | Commit position, velocity and constitutive/contact history together, or restore the complete accepted state before retry. |
+| Single-fluid MAC 1: geometry | `fdm_discretization_pcg/mgpcg` updates solid face/IBM geometry, performs particle-to-face transfer and reconstructs fluid SDF/cut-cell data (MPM-53)–(MPM-55), (IBM-1)–(IBM-3). | Old MAC velocities, active fluid geometry and prescribed solid face motion for both prediction and projection. |
+| Single-fluid MAC 2: predictor | Apply gravity (MPM-56), evaluate all viscous component increments from one stage (MPM-57), execute the external fluid-particle callback, then apply IBM source (IBM-4), (MPM-58) and predictor boundaries. | Final pre-pressure face velocity. Coupled force callbacks execute at this stage, not after particle advection. |
+| Single-fluid MAC 3: pressure | Assemble the selected regular/cut/coupled operator for (MPM-60), solve/check its linear system, apply the matching correction (MPM-59), then restore final face conditions. | Final pressure/velocity and accumulated returned coupling load. Boundary coefficients in assembly and correction must match. |
+| Single-fluid MAC 4: particle update | `compute_particle_kinematics` transfers final velocity/acceleration and advects particles (MPM-61). Optional density projection (MPM-62)–(MPM-64) and shifting (SHIFT-1)–(SHIFT-5) follow, then particle boundary constraints. | Accepted fluid particles for the next step; sampling shifts do not repeat physical advection. |
+| Single-layer two-phase | Execute the nodal drag/pressure stages in 6.2, or the storage/Darcy stages in 6.3. | Particle phase velocities, pressure and skeleton-advected shared position. |
+| Double-layer two-phase | Execute the forced predictor, pressure defect correction and G2P stages in 7.1–7.3. | Final phase fields; fluid advection occurs once at step start. |
+| Mixed consolidation | `solve_current_step` builds trial volume/porosity (ST-1), both residuals (ST-2)–(ST-3) and pressure stabilization (ST-4), differentiates that actual mixed system, solves a common displacement/pressure increment and tests admissibility/convergence. | Commit both fields/history together in `commit_step`; this branch does not invoke a MAC or independent fluid-inertia projection. Its mapped-gradient limitation remains as stated in section 8. |
+| Soft mechanics | Assemble reference-grid force (SOFTMECH-1), advance velocity/material map (SOFTMECH-2)–(SOFTMECH-3), and evaluate accepted energy (SOFTMECH-4)–(SOFTMECH-7). | Current mechanical particles and contact trace for the scheduled surface update. Mechanical and SDF grids are distinct. |
+| Soft surface: `advance_soft_levelset_transport` | Accumulate elapsed physical interval. When the surface schedule is due, reconstruct the total inverse map (SOFTMPM-1)–(SOFTMPM-6), or project velocity and apply MacCormack (EVOLT-1)–(EVOLT-3)/SSP-RK3 (EVOLT-4)–(EVOLT-7); check support/departure bounds. | Updated current field; reset the elapsed transport counter after that update. No second momentum solve occurs. |
+| Soft distance/volume maintenance | Test redistance need and apply (EVOL-3)–(EVOL-4), (REINIT-1)–(REINIT-2) on its frozen reference. If due, solve uniform volume shift (EVOL-5)–(EVOL-7). | Final current surface, leaving immutable template and material history untouched by these geometric corrections. |
 
-The operative explicit step is the minimum applicable acoustic, advective,
-viscous, contact, and user limits. Implicit line searches may reduce a failed
-trial step, but they do not remove material-inversion or contact-feasibility
-constraints.
+Output reads accepted state. Invalid geometry, nonfinite response, exhausted
+capacity and failed pressure/nonlinear convergence remain failures under the
+selected engine's checks, rather than alternative converged material states.
 
 ## Grid-based example
 
@@ -2345,18 +2283,18 @@ models retain their existing construction lifecycle.
 
 The example-backed implicit ULMPM materials include Neo-Hookean elasticity, finite-strain Drucker–Prager, and von Mises plasticity. The [implicit elastic bar](../../examples/mpm/ElasticBar/ImplicitBar.py) uses linear elasticity. Cross-solver contact is documented under [FEM–MPM](../fempm/README.md), [IGA–MPM](../igampm/README.md), and [MPM–ABD](../mpdem/README.md).
 
-Direct IPC reserves particle--particle matrix blocks only for multiple MPM
+MPM IPC reserves particle--particle matrix blocks only for multiple MPM
 bodies and ground blocks only when planes exist. It creates the standalone
 system matrix on first use, so coupled assembly can use the MPM sources alone.
 
-Direct nonassociated Drucker–Prager accepts independent `DilationAngle`.
+Finite-strain nonassociated Drucker–Prager accepts independent `DilationAngle`.
 Standalone lagged IPC, FEM--MPM, IGA--MPM, and Particle-coordinate MPM--ABD enable the
 physical nonsymmetric Newton map, including
 the trial plastic-volume derivative, with BiCGSTAB and residual Armijo; they
 do not use a material-consistency outer loop. Standalone lagged IPC uses the
 free-force bound `1e-10 + 1e-8 * max(first_force_norm, 1)` in addition to its
 configured correction-velocity tolerance; the first force reference persists
-through all friction refreshes of the attempted step. Other Direct-MPM consumers
+through all friction refreshes of the attempted step. Other finite-strain MPM consumers
 retain their symmetric PCG contract by freezing the flow correction in each inner
 potential. The outer material convergence test compares physical and inner
 Kirchhoff stress, together with predicted plastic volume, rather than changes
@@ -2382,13 +2320,13 @@ Finite-strain implicit MPM accepts `linear_solver_tolerance` (absolute, default 
 and `linear_solver_relative_tolerance` (default `0`) in `MPM.set_solver({...})`.
 The IPC wrappers retain their absolute default `1e-12`; the relative keyword
 also reaches IPC and Particle-coordinate MPM--ABD forward/adjoint solves. Explicit relative
-values passed through `set_implicit_solver_parameters(...)` reach the Direct
+values passed through `set_implicit_solver_parameters(...)` reach the finite-strain
 child as well. Zero selects the other branch; both values cannot be zero.
 `linear_solver_max_iters`, outer `residual`/`max_iters`, and IPC
 `friction_tolerance`/`friction_max_iterations` remain independent controls.
 An explicit absolute linear threshold without a relative key in the same call
 selects absolute-only stopping, replacing any earlier relative setting. This
-uses `residual_tolerance` for native MPM and `linear_solver_tolerance` for Direct
+uses `residual_tolerance` for ordinary-material MPM and `linear_solver_tolerance` for finite-strain
 MPM. Particle-coordinate MPM's outer `residual_tolerance` does not reset linear controls.
 
 The linked implicit IPC examples describe accepted-state rollback and bounded timestep retry controls. These are solver-specific runtime options, not additional MPM formulations.
@@ -2470,6 +2408,57 @@ for a warmed topology-only comparison with the retained host reference; use
 The benchmark excludes JIT and the host reference's field transfers, and must
 not be interpreted as a speedup for the entire simulation. Select the actual
 backend with `--arch cpu|cuda|metal` and a supported `--fp f32|f64`.
+
+### Multi-GPU MPM
+
+Call `gt.init(arch="gpu", distributed=True)` before using CUDA in each process
+launched by `torchrun`, then call `mpm.run()`. Initialization binds the process
+to one CUDA GPU using `LOCAL_RANK` and starts an NCCL process group through
+PyTorch with CUDA/NCCL support. If set, `CUDA_VISIBLE_DEVICES` determines the
+GPU order. With `log=True`, rank 0 writes the daily log file. Call
+`torch.distributed.destroy_process_group()` after the final run on each rank.
+The explicit `run(distributed=True)` argument remains available for callers
+that initialize the CUDA/NCCL runtime themselves. Each solver validates its
+configuration at `run()`. Give each rank a disjoint, nonempty subset of the
+initial particles and a distinct `SavePath`. Replicate the grid, solver settings,
+materials, and grid boundary conditions. Use consistent body IDs and rigidity flags across shards. GIMP
+and SmoothLinear require a uniform particle size per body. Particle data,
+particle-local loads, and constitutive history stay on the owning rank.
+
+| Path | Distributed options |
+| --- | --- |
+| `Normal` Cartesian UL | 2D and 3D. USL, USF, MUSL, Taylor and Affine. Standard integration, B-Bar, F-Bar, pressure smoothing, MLS, and Gauss quadrature. Displacement F-Bar uses a single-phase fluid material and a quadratic or cubic B-spline. |
+| `Normal` Cartesian TL | 2D and 3D. Reference-grid mass, USL, USF, MUSL, Taylor and Affine. MLS, Gauss quadrature, B-Bar and F-Bar are unavailable on this path. |
+| `Normal` axisymmetric UL | Standard integration, B-Bar, solid F-Bar and pressure smoothing. Axisymmetric Affine, MLS, Gauss quadrature and Displacement F-Bar are unavailable. |
+| `Lightweight` UL | 2D Cartesian, 2D axisymmetric and 3D solid MPM. Grid contact, MLS, Gauss quadrature and both F-Bar variants are unavailable in distributed Lightweight. |
+
+`Normal` supports MPMContact and GeoContact in 2D and 3D, and DEMContact in 2D.
+Replicate the contact parameters and the moving DEMContact polygon. The
+[MPDEM guide](../mpdem/README.md#runtime-and-ownership) covers 3D LSDEM coupling.
+The usual single-device restrictions on basis, materials, and scheme
+combinations still apply. MLS uses a quadratic or cubic B-spline.
+
+Each rank stores the full dense grid. The ranks sum particle contributions
+before grid normalization and integrate identical grid states. For TL, the
+reference mass is assembled and summed once per run. Contact, MUSL remapping,
+and stabilization exchange their additive fields at the corresponding stages.
+The starting and adaptive time steps use the minimum across ranks. Grid output
+contains a replica of the grid. Axisymmetric runs check particle radii on every
+rank. Grid memory per rank and communication both grow with grid size.
+
+Use `sparse_grid=False` on a regular grid. BlockScan, adaptive grids, THB,
+implicit and Particle-coordinate MPM, free-surface detection, virtual particle traction,
+dynamic insertion and interactive visualization are outside this mode.
+
+Fixed-step solid ULMPM can resume with either `Normal` or `Lightweight`.
+Recreate the model on the original set of ranks, set the original effective
+step and a fresh per-rank `SavePath`, and call
+`mpm.read_restart(index, shard_dir)` before `mpm.run()`.
+Each rank reads its original shard at the same checkpoint index. Supply
+`current_step=` for old files without a saved step count. The configured
+`SimulationTime` is the absolute end time. Distributed restart currently
+excludes adaptive time stepping, TLMPM, fluids, Gauss quadrature and DEMContact.
+
 
 ## Numerical backend
 

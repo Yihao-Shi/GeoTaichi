@@ -1,4 +1,8 @@
-"""Contract-driven FEDEM/LSDEM/AffineBody coupling lifecycle template."""
+"""SolverJob integration scaffold for an explicitly requested contract bundle.
+
+For ordinary examples, write the model directly in one Python file and keep
+result evaluation separate. Do not copy this JSON/job launcher into examples.
+"""
 
 from __future__ import annotations
 
@@ -15,9 +19,7 @@ def load_contract(path: str | Path) -> dict:
 
 def build_and_run(contract: dict, output_directory: str | None = None) -> None:
     if contract.get("module") != "fedem":
-        raise ValueError(
-            "fedem_model_template.py requires contract.module='fedem'"
-        )
+        raise ValueError("fedem_model_template.py requires contract.module='fedem'")
     api = contract["api"]
     for name, value in api.get("environment", {}).items():
         os.environ[str(name)] = str(value)
@@ -38,9 +40,7 @@ def build_and_run(contract: dict, output_directory: str | None = None) -> None:
     if api["fem"].get("soft_particles"):
         for particle in api["fem"]["soft_particles"]:
             if isinstance(particle, dict) and "mesh" in particle:
-                model.fem.add_soft_particle(
-                    particle["mesh"], **particle.get("mesh_options", {})
-                )
+                model.fem.add_soft_particle(particle["mesh"], **particle.get("mesh_options", {}))
             else:
                 model.fem.add_soft_particle(particle)
     else:
@@ -56,19 +56,13 @@ def build_and_run(contract: dict, output_directory: str | None = None) -> None:
     model.set_solver(solver)
     model.add_surface(**api.get("surface", {}))
     model.memory_allocate(api["memory"])
-    model.choose_contact_model(
-        api["contact_model"], **api.get("contact_parameters", {})
-    )
+    model.choose_contact_model(api["contact_model"], **api.get("contact_parameters", {}))
     ipc = str(api["contact_model"]).replace("_", "").lower() == "ipc"
     for pair in api.get("contact_properties", []):
         if ipc:
-            model.add_ipc_property(
-                pair["affine_body"], pair["fem_body"], pair["property"]
-            )
+            model.add_ipc_property(pair["affine_body"], pair["fem_body"], pair["property"])
         else:
-            model.add_property(
-                pair["dem_material"], pair["fem_body"], pair["property"]
-            )
+            model.add_property(pair["dem_material"], pair["fem_body"], pair["property"])
     model.select_save_data(**api.get("save_data", {}))
     model.run(**api.get("run", {}))
 

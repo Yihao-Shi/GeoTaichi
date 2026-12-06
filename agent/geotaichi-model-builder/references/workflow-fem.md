@@ -1,5 +1,9 @@
 # FEM Workflow Profile
 
+For ordinary examples, define the complete model directly in one Python script;
+keep evaluation separate and do not create JSON configuration or README sidecars.
+Contract-driven assets below are for explicitly requested SolverJob integration.
+
 ## Contents
 
 1. Ownership and lifecycle
@@ -14,7 +18,9 @@
 
 Use `geotaichi.FEM`. Initialize Taichi first, then configure, add one mesh and
 material, add boundaries/contact or cloth energies, set the solver, and call
-`build()` or `run()`. Start from `assets/fem_model_template.py`.
+`build()` or `run()`. Keep mesh construction and boundary objects in the same
+ordinary model script. `assets/fem_model_template.py` is only a scaffold for an
+explicitly requested contract-driven SolverJob integration.
 
 ## 2. Mesh, rest shape, and material
 

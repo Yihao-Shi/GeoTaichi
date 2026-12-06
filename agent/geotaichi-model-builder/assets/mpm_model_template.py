@@ -1,7 +1,7 @@
-"""Contract-driven MPM lifecycle template.
+"""SolverJob integration scaffold for an explicitly requested contract bundle.
 
-Copy this file into the requested example location. Populate the contract from
-current source and a nearby maintained example before running it.
+For ordinary examples, write the model directly in one Python file and keep
+result evaluation separate. Do not copy this JSON/job launcher into examples.
 """
 
 from __future__ import annotations

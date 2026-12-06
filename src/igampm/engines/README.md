@@ -3,6 +3,43 @@
 This package separates explicit DEM-law stepping from the composed implicit
 IPC engine. Consumers import the implementation module of each engine.
 
+## Nonlinear problem and assumptions
+
+The complete bulk/contact derivation is maintained in the
+[IGA–MPM theory](../README.md#iga--mpm-coupling-theory-log). This package solves
+its time-discrete force balance with accepted child histories held fixed.
+Potential and non-potential constitutive paths use their actual physical
+residual; the latter may have a nonsymmetric Jacobian.
+
+At a fixed attempted step, expand the common force residual as $`\boldsymbol r(\boldsymbol q^k+\Delta\boldsymbol q)\approx\boldsymbol r(\boldsymbol q^k)+K(\boldsymbol q^k)\Delta\boldsymbol q`$. Setting this linearized balance to zero gives the Newton correction below; child time integration and contact contributions are those derived in the parent theory.
+
+```math
+K(\boldsymbol q^k)\Delta\boldsymbol q=-\boldsymbol r(\boldsymbol q^k) \tag{ENG-1}
+```
+
+Here $`\boldsymbol q`$ collects IGA control and MPM grid increments, $`\boldsymbol r`$ their constrained physical force residual, $`K`$ its assembled Jacobian and $`k`$ nonlinear iteration. Bulk, inertia, contact and mixed blocks belong to the same system.
+
+```math
+\boldsymbol q^{k+1}=\boldsymbol q^k+\eta\Delta\boldsymbol q \tag{ENG-2}
+```
+
+Here $`\eta`$ is a line-search fraction bounded by both child material admissibility and moving point–NURBS clearance. Newton iteration is not another physical time advance.
+
+## Spatial, temporal and acceptance sequence
+
+| Driver stage | Reads / evaluated formulation | Writes / next decision |
+| --- | --- | --- |
+| `begin_implicit_ipc_step` | Accepted child geometry, motion and histories; UL rebuilds MPM mass/support/active unknowns, TL reuses reference support. Establish starting barrier feasibility. | Fixed attempted-step supports, inertial predictors and rollback snapshot. |
+| `assemble_monolithic_newton_system` | Current trial displacements, closest NURBS feature and returned material stress/tangent; evaluate the bulk and interface formulas in the parent theory. | Physical residual and complete child/mixed matrix for (ENG-1), with both child constraints imposed. |
+| Newton linear solve | Current constrained system (ENG-1). | Split direction in IGA/control and MPM/grid coordinates; no child state is physically advanced yet. |
+| Feasible line search | Current direction and shared swept trajectory; material bounds plus point–moving-NURBS ACCD limit (ENG-2). Reassemble at every trial. | Accepted nonlinear iterate only after physical merit decrease; otherwise shorten or fail. |
+| Friction/material outer refresh | After inner equilibrium refresh lagged frame/load and any material predictors, then assemble/probe the resulting physical correction. Fully implicit friction instead differentiates its current cache inside each Newton assembly. | Continue inner/outer iteration unless both force and represented motion satisfy acceptance. |
+| `accept_implicit_ipc_step` / `abort_implicit_ipc_step` | Converged common displacements or a failed attempted step. | Endpoint velocities/acceleration and committed histories on success; original geometry/motion/history on failure before retry. |
+
+`ExplicitEngine.step` assembles IGA force, prepares MPM, resolves finite-radius contact, advances MPM, then advances IGA under the explicit stability bound.
+
+## Implementation correspondence
+
 | Module | Responsibility |
 | --- | --- |
 | `ExplicitEngine.py` | Explicit IGA/MPM force exchange, CFL gate, and synchronized advancement |
@@ -32,7 +69,7 @@ One kernel advances one ACCD iteration. Python dispatches degree groups and
 reads the unfinished-pair count between iterations; pair geometry remains on
 the device. This avoids Taichi's expensive compilation of the closest-point
 search inside an additional kernel-level ACCD loop.
-Direct ULMPM plastic materials reuse the owning MPM residual/tangent kernels;
+finite-strain ULMPM plastic materials reuse the owning MPM residual/tangent kernels;
 this package adds only the coupled acceptance snapshot for material-owned
 history. Elastic MPM therefore allocates no plastic rollback field.
 An explicitly selected SciPy linear solve is the only permitted numerical

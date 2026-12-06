@@ -1,4 +1,8 @@
-"""Contract-driven explicit FEMPM lifecycle template."""
+"""SolverJob integration scaffold for an explicitly requested contract bundle.
+
+For ordinary examples, write the model directly in one Python file and keep
+result evaluation separate. Do not copy this JSON/job launcher into examples.
+"""
 
 from __future__ import annotations
 
@@ -25,9 +29,7 @@ def _build_fem_problem(contract, fem):
 
 def build_and_run(contract: dict, output_directory: str | None = None) -> None:
     if contract.get("module") != "fempm":
-        raise ValueError(
-            "fempm_model_template.py requires contract.module='fempm'"
-        )
+        raise ValueError("fempm_model_template.py requires contract.module='fempm'")
     api = contract["api"]
     for name, value in api.get("environment", {}).items():
         os.environ[str(name)] = str(value)
@@ -59,9 +61,7 @@ def build_and_run(contract: dict, output_directory: str | None = None) -> None:
     model.memory_allocate(api["memory"])
     model.choose_contact_model(api["contact_model"])
     for pair in api.get("contact_properties", []):
-        model.add_property(
-            pair["mpm_material"], pair["fem_body"], pair["property"]
-        )
+        model.add_property(pair["mpm_material"], pair["fem_body"], pair["property"])
     model.select_save_data(**api.get("save_data", {}))
     model.run(**api.get("run", {}))
 
