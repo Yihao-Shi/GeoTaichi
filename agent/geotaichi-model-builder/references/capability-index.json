@@ -13460,6 +13460,16 @@
           ]
         },
         {
+          "name": "fbar",
+          "locations": [
+            {
+              "source": "src/fem/engines/FEMSolver.py",
+              "line": 96,
+              "reader": "get"
+            }
+          ]
+        },
+        {
           "name": "Friction",
           "locations": [
             {
@@ -15039,7 +15049,7 @@
       ],
       "summary": {
         "method_count": 25,
-        "configuration_key_count": 167,
+        "configuration_key_count": 168,
         "example_count": 15
       }
     },
@@ -18961,6 +18971,9 @@
       "fai_c": [
         "mpm/keys/fai_c",
         "fem/keys/fai_c"
+      ],
+      "fbar": [
+        "fem/keys/fbar"
       ],
       "fbar_fraction": [
         "mpm/keys/fbar_fraction"

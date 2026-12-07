@@ -50,6 +50,13 @@ for units, shapes and the independent-command derivative convention.
 Thus “soft particle” describes a contact role, not a new bulk element. Its
 bulk response is still determined by the FEM row selected above.
 
+`FEDEM.set_solver({... , "fbar": True})` forwards the optional, default-off
+[nodal F-bar correction](../fem/README.md#nodal-f-bar-for-nearly-incompressible-tetrahedra)
+to explicit 3D Neo-Hookean TET4 bodies. The Hertz example exposes it as
+`--fbar`. Implicit AffineBody IPC and other FEM formulations reject this option.
+Checkpoints record `fem_fbar` and require the same switch when restored;
+checkpoints written before this option are treated as F-bar off.
+
 ## Package layout
 
 | Path | Responsibility |

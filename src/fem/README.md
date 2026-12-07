@@ -49,6 +49,16 @@ elastic volume FEM.
 Constitutive equations remain centralized in the
 [shared constitutive-model theory](../physics_model/constitutive_model/README.md).
 
+For explicit 3D Neo-Hookean `TET4`, `fem.set_solver(fbar=True, ...)` enables
+nodally averaged F-bar; the default is `False`. The same key can be passed to
+`FEDEM.set_solver`. Implicit solvers, other elements and other materials reject
+`True`. A non-boolean value is rejected. The Hertz example accepts `--fbar`.
+The correction uses neighboring elements, not an ineffective element-only
+average of the constant TET4 gradient. Force and energy use the same projected
+deformation; output retains physical `F` and uses the effective work-conjugate
+Cauchy stress. Physical element Jacobians must remain positive. F-bar does not
+remove contact-discretization errors or the explicit elastic-wave timestep bound.
+
 ## Package layout
 
 | Path | Responsibility |
@@ -199,6 +209,62 @@ V_0=|\det D_m|/6 \tag{FE-5}
 ```
 
 Here $`V_0`$ tetrahedron reference volume. The absolute measure does not remove the separate consistent-orientation requirement.
+
+#### Nodal F-bar for nearly incompressible tetrahedra
+
+Let $`e`$ index tetrahedra and $`a`$ their global vertices. Reference element
+volume is $`V_e`$, the physical gradient is $`F_e`$, and $`J_e=\det F_e>0`$.
+Reference-volume-weighted nodal averaging followed by centroid interpolation
+defines the projected volume ratio:
+
+```math
+V_a=\sum_{e\ni a}V_e/4,\qquad J_a=\frac{\sum_{e\ni a}V_eJ_e/4}{V_a},\qquad \bar J_e=\frac14\sum_{a\in e}J_a. \tag{FBAR-1}
+```
+
+Here $`V_a`$ is the reference nodal volume, $`J_a`$ its current/reference volume
+ratio, and $`\bar J_e`$ the projected element ratio. Disconnected bodies share
+no vertices, so their averages remain separate. Only the volumetric part of
+the deformation is changed:
+
+```math
+s_e=(\bar J_e/J_e)^{1/3},\qquad \bar F_e=s_eF_e,\qquad \Pi=\sum_eV_eW(\bar F_e). \tag{FBAR-2}
+```
+
+Here $`s_e`$ is dimensionless, $`W`$ is the unchanged Neo-Hookean energy per
+reference volume, and $`\Pi`$ is total elastic energy. This is a nodal-volume
+F-bar projection, rather than a prescribed nonoverlapping macro-element patch;
+see [Pires et al. (2004)](https://doi.org/10.1002/cnm.697) for the nodal-volume
+approach and [de Souza Neto et al. (2005)](https://doi.org/10.1002/nme.1187) for
+F-bar patches. Differentiating (FBAR-2) must retain the neighboring dependence
+of (FBAR-1). Define material first Piola stress and its volumetric contraction:
+
+```math
+\bar P_e=\frac{\partial W}{\partial\bar F_e},\qquad t_e=\frac13\bar P_e:\bar F_e,\qquad g_a=\sum_{e\ni a}\frac{V_et_e}{4\bar J_e}. \tag{FBAR-3}
+```
+
+Here $`\bar P_e`$ and $`t_e`$ have stress units and $`g_a`$ has energy units.
+The local scale derivative gives $`s_e\bar P_e-t_eF_e^{-T}`$; differentiating
+the projected ratio adds the neighboring term. Combining both gives:
+
+```math
+P_e^{\mathrm{eff}}=s_e\bar P_e+\left(\frac{J_e}{4}\sum_{a\in e}\frac{g_a}{V_a}-t_e\right)F_e^{-T}. \tag{FBAR-4}
+```
+
+Here $`P_e^{\mathrm{eff}}=V_e^{-1}\partial\Pi/\partial F_e`$ is work-conjugate
+to the physical gradient. Substituting its variation into reference virtual
+work gives the assembled internal force and effective output stress:
+
+```math
+f_a^{\mathrm{int}}=\sum_{e\ni a}V_eP_e^{\mathrm{eff}}\nabla_XN_{a,e},\qquad \sigma_e^{\mathrm{eff}}=J_e^{-1}P_e^{\mathrm{eff}}F_e^T. \tag{FBAR-5}
+```
+
+Here $`f_a^{\mathrm{int}}`$ is the positive energy gradient subtracted in the
+explicit force balance; $`\sigma_e^{\mathrm{eff}}`$ is tension-positive Cauchy
+stress. Evaluation proceeds in three device passes: gather physical gradients
+and current nodal volumes; compute modified material response and scatter
+$`g_a`$; assemble the complete force from (FBAR-4)–(FBAR-5). All scratch fields
+are reset on each evaluation, including diagnostics. Physical gradients remain
+the geometry/recorder state. No implicit tangent is provided for this branch.
 
 Map quadrature to the reference volume. Substituting the discrete map into the stored energy and differentiating once and twice gives internal force and material stiffness:
 
@@ -721,6 +787,10 @@ Results can include displacement, velocity, acceleration, reactions, stress,
 strain energy, and contact history. The main examples are under
 `examples/fem/`. Unit and integration coverage is under `tests/unit/fem/` and
 `tests/integration/fem/`.
+The [F-bar checks](../../tests/unit/fem/test_fbar.py) cover the projected energy
+gradient, rigid-motion invariance, affine consistency, geometry failures and
+the public switch. Coupled restart coverage is in
+[`test_explicit_surface_coupling.py`](../../tests/integration/fedem/test_explicit_surface_coupling.py).
 
 ### IPC against DEM Polygon/facet servo walls
 

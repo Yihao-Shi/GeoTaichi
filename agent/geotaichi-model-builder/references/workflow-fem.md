@@ -41,6 +41,12 @@ finite `dt` instead of `dt="auto"`.
 
 ## 3. Assembly and solvers
 
+Explicit 3D Neo-Hookean TET4 accepts `FEM.set_solver(fbar=True)` for nodally
+averaged finite-strain F-bar; it defaults to `False`. `FEDEM.set_solver`
+forwards the same key. Other elements/materials and implicit solvers reject
+`True`; strings are not booleans. Preserve the physical element Jacobian
+checks and timestep bound, and validate contact accuracy separately.
+
 The runtime backend is Taichi. Choose `assemble_type="COO"` or
 `"HashTriplet"`. Choose device `PCG`/`BiCGSTAB`, or explicitly use Scipy only
 for the linear solve. PCG requires `project_pd=True`. Implicit FEM uses
