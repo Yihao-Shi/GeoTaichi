@@ -20,6 +20,9 @@ from src.physics_model.constitutive_model.infinitesimal_strain.ElasticPerfectlyP
 from src.physics_model.constitutive_model.infinitesimal_strain.MohrCoulomb import (
     MohrCoulombModel,
 )
+from src.physics_model.constitutive_model.infinitesimal_strain.StateDependentMohrCoulomb import (
+    StateDependentMohrCoulombModel,
+)
 
 pytestmark = [pytest.mark.materials, pytest.mark.cpu]
 
@@ -34,6 +37,12 @@ class _VonMisesState:
 class _FrictionalState:
     epdstrain: ti.f64
     yield_state: ti.u8
+
+
+@ti.dataclass
+class _StateDependentState:
+    epstrain: ti.f64
+    void_ratio: ti.f64
 
 
 def _elastic_stiffness(bulk: float, shear: float) -> np.ndarray:
@@ -295,6 +304,50 @@ def test_mohr_coulomb_parameters_use_radians_and_limit_tension():
     assert model.fai_peak == pytest.approx(math.pi / 6.0)
     assert model.psi_peak == pytest.approx(math.pi / 18.0)
     assert model.tensile == pytest.approx(100.0 / math.tan(math.pi / 6.0))
+
+
+@pytest.mark.parametrize(
+    "tensile,trial_mean,expected_mean",
+    [
+        (50.0, 20.0, 20.0),  # below the cutoff: elastic
+        (50.0, 80.0, 50.0),  # past the cutoff: returns to Tensile
+        (1.0e22, 300.0, 100.0 / math.tan(math.pi / 6.0)),  # cutoff capped at the apex c cot(phi_c)
+    ],
+)
+def test_state_dependent_mohr_coulomb_tension_cutoff_uses_configured_tensile(
+    taichi_material_cpu, tensile, trial_mean, expected_mean
+):
+    model = StateDependentMohrCoulombModel()
+    # Loose state (e0 above e_c), so the mobilised friction angle stays at fai_c.
+    model.model_initialize(
+        {
+            "YoungModulus": 2.0e5,
+            "PoissonRatio": 0.3,
+            "Cohesion": 100.0,
+            "Tensile": tensile,
+            "e0": 0.95,
+            "e_Tao": 0.9,
+            "lambda_c": 0.02,
+            "ksi": 0.7,
+            "nd": 1.0,
+            "nf": 1.0,
+            "fai_c": 30.0,
+        }
+    )
+    volumetric = trial_mean / (3.0 * model.bulk)
+    state = _StateDependentState.field(shape=1)
+    stress = ti.Vector.field(6, dtype=ti.f64, shape=1)
+
+    @ti.kernel
+    def evaluate():
+        de = ti.Vector([volumetric, volumetric, volumetric, 0.0, 0.0, 0.0], dt=ti.f64)
+        state[0].epstrain = 0.0
+        state[0].void_ratio = 0.95
+        stress[0] = model.implicit_integration(0, ti.Vector.zero(ti.f64, 6), de, ti.Vector.zero(ti.f64, 3), state)
+
+    evaluate()
+    expected = np.array([expected_mean] * 3 + [0.0] * 3)
+    np.testing.assert_allclose(stress.to_numpy()[0], expected, rtol=1.0e-9, atol=1.0e-9)
 
 
 def test_double_layer_material_validates_maximum_porosity():
