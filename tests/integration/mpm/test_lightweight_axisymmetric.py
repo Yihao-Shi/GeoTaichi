@@ -17,6 +17,7 @@ def _make_model(
     sparse_grid=False,
     mode="Lightweight",
     adaptive=False,
+    material_type="Solid",
 ):
     from src.mpm.mainMPM import MPM
 
@@ -26,6 +27,7 @@ def _make_model(
         domain=[0.6, 0.6],
         gravity=[0, 0],
         mode=mode,
+        material_type=material_type,
         axisymmetric=True,
         shape_function=shape,
         velocity_projection=projection,
@@ -50,8 +52,20 @@ def _make_model(
     if contact:
         mpm.add_contact("MPMContact", friction=0.0)
     mpm.add_material(
-        model="LinearElastic",
-        material={"MaterialID": 1, "Density": 1800, "YoungModulus": 2e4, "PoissonRatio": 0.3},
+        model="Newtonian" if material_type == "Fluid" else "LinearElastic",
+        material=(
+            {
+                "MaterialID": 1,
+                "Density": 1800,
+                "Modulus": 2e5,
+                "Viscosity": 0.0,
+                "cL": 2.0,
+                "cQ": 1.5,
+                "ElementLength": 0.1,
+            }
+            if material_type == "Fluid"
+            else {"MaterialID": 1, "Density": 1800, "YoungModulus": 2e4, "PoissonRatio": 0.3}
+        ),
     )
     element = {"ElementType": "Q4N2D", "ElementSize": [0.1, 0.1]}
     if adaptive:
@@ -198,20 +212,20 @@ def test_axisymmetric_fbar_smooths_three_dimensional_jacobian(tmp_path, taichi_r
     for p, radius in enumerate(radii):
         particle[p].x = [radius, 0.25]
         particle[p].v = [0.2, 0.0]
-    masses = particle.m.to_numpy()[:2]
     volumes = particle.vol.to_numpy()[:2]
     dt = 1e-4
     jacobian = 1.0 + dt * 0.2 / radii
     # Both particles share the same z coordinate, so the axial weights cancel.
     weights = np.column_stack(((0.3 - radii) / 0.1, (radii - 0.2) / 0.1))
-    nodal_jacobian = ((masses * jacobian) @ weights) / (masses @ weights)
+    nodal_jacobian = ((volumes * jacobian) @ weights) / (volumes @ weights)
     fraction = mpm.sims.fbar_fraction
     jacobian_bar = fraction * (weights @ nodal_jacobian) + (1.0 - fraction) * jacobian
     stretches = np.column_stack((np.ones((2, 2)), jacobian)) * (jacobian_bar / jacobian)[:, None] ** (1.0 / 3.0)
 
     mpm.run()
 
-    np.testing.assert_allclose(particle.vol.to_numpy()[:2], volumes * jacobian_bar, atol=1e-12, rtol=0)
+    np.testing.assert_allclose(particle.vol.to_numpy()[:2], volumes * jacobian, atol=1e-12, rtol=0)
+    np.testing.assert_allclose(particle.fbar_volume_change.to_numpy()[:2], jacobian_bar - 1.0, atol=1e-12, rtol=0)
     young, poisson = 2e4, 0.3
     shear = young / (2.0 * (1.0 + poisson))
     lame = young * poisson / ((1.0 + poisson) * (1.0 - 2.0 * poisson))
@@ -271,3 +285,18 @@ def test_axisymmetric_blockscan_matches_dense(tmp_path, taichi_runtime, shape, p
             assert mpm.scene.element.LnID is None
             for actual, expected in zip(state, reference):
                 np.testing.assert_allclose(actual, expected, rtol=1e-8, atol=1e-10)
+
+
+@pytest.mark.parametrize("mode", ["Normal", "Lightweight"])
+def test_axisymmetric_fluid_fbar_retains_artificial_viscosity(tmp_path, taichi_runtime, mode):
+    mpm = _make_model(tmp_path, "GIMP", None, "F-Bar Method", mode=mode, material_type="Fluid")
+    mpm.scene.particle[0].v = [-0.2, 0.1]
+    mpm.sims.set_simulation_time(3e-4)
+    mpm.run()
+    particle = mpm.scene.particle[0]
+    state = mpm.scene.material.stateVars[0]
+    assert state.rho * particle.vol == pytest.approx(particle.m, rel=1e-12)
+    assert -1.0 < particle.fbar_volume_change < 0.0
+    assert state.pressure < 0.0
+    force_pressure = -sum(particle.stress[i] for i in range(3)) / 3
+    assert force_pressure > -state.pressure

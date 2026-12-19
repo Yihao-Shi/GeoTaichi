@@ -988,7 +988,7 @@ class WriteFile:
             psize = field_to_numpy_prefix(scene.element.particle_size, particle_num)
         else:
             psize = scene.psize
-        return {
+        output = {
             "t_current": sims.current_time,
             "current_step": sims.current_step,
             "body_num": particle_num,
@@ -1007,6 +1007,9 @@ class WriteFile:
                 for name, field in (scene.material.stateVars.field_dict.items() if scene.material.stateVars else [])
             },
         }
+        if getattr(sims, "stabilize", None) == "F-Bar Method":
+            output["fbar_volume_change"] = field_to_numpy_prefix(scene.particle.fbar_volume_change, particle_num)
+        return output
 
     def monitor_contact_grid(self, sims: Simulation, scene: SceneManager):
         coords = self._regular_grid_coords(sims, None, scene.element)

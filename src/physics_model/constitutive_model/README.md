@@ -1148,7 +1148,14 @@ Integrate volumetric strain into thermodynamic pressure and add the selected art
 \Delta p=-(\rho/\rho_0)K_f\Delta t\operatorname{tr}\boldsymbol D \tag{MAT-96a}
 ```
 
-Here $`\rho,\rho_0`$ current/reference fluid density, $`K_f`$ material bulk modulus and $`\Delta t`$ local step. This is the implemented incremental thermodynamic pressure relation. Newtonian pressure clips its updated thermodynamic value to nonnegative pressure; Bingham retains its own unclipped incremental branch.
+Here $`\rho,\rho_0`$ current/reference fluid density, $`K_f`$ material bulk modulus and $`\Delta t`$ local step. This is the implemented incremental thermodynamic pressure relation. Newtonian and Bingham retain signed thermodynamic pressure, including negative gauge pressure during expansion. Newtonian stores its negative in `state_variables.pressure`; artificial viscosity is excluded from this history. There is no constitutive zero-pressure clamp or cavitation model in this update.
+For explicit F-bar, the same pressure relation receives
+$`\det(\Delta\overline{\boldsymbol F})-1`$ in place of
+$`\Delta t\operatorname{tr}\boldsymbol D`$. This makes the pressure increment
+consistent with the assumed finite-volume map; it is not a change to the native
+density factor, viscosity, or bulk modulus. Newtonian artificial compression
+pressure still uses the selected rate and remains outside the EOS history.
+
 
 ```math
 q_{av}=\begin{cases}-\rho c_l\ell\operatorname{tr}\boldsymbol D+\rho c_q\ell^2(\operatorname{tr}\boldsymbol D)^2,&\operatorname{tr}\boldsymbol D<0,\\0,&\operatorname{tr}\boldsymbol D\geq0,\end{cases} \tag{MAT-96b}

@@ -38,8 +38,6 @@ class QuadrilateralElement4Nodes(ElementBase):
         self.cellSum = 0
         self.grid_nodes = 4
         self.influenced_node = 2
-        self.grid_nodes_lower_order = 4
-        self.influenced_node_lower_order = 2
         self.influenced_dofs = 8
         self.cell_volume = 0.0
         self.cell_active = None
@@ -57,7 +55,6 @@ class QuadrilateralElement4Nodes(ElementBase):
         self.cell_volumefrac = None
         self.calculate = None
         self.calLength = None
-        self.calLength_lower_order = None
         self.inertia_tensor = vec2f(0.0, 0.0)
 
         self.shape_function = None
@@ -157,8 +154,6 @@ class QuadrilateralElement4Nodes(ElementBase):
             self.calLength = ParticleCPDI.field(shape=sims.max_particle_num)
         else:
             self.calLength = ti.Vector.field(2, float, shape=sims.max_body_num)
-            if sims.stabilize == "Displacement F-Bar Method":
-                self.calLength_lower_order = ti.Vector.field(2, float, shape=sims.max_body_num)
 
     def element_initialize(self, sims: Simulation, local_coordiates=False):
         self.choose_shape_function(sims)
@@ -250,12 +245,6 @@ class QuadrilateralElement4Nodes(ElementBase):
 
             self.shape_function = shape_bspline_q
             self.grad_shape_function = g_shape_bspline_q
-            if sims.stabilize == "Displacement F-Bar Method":
-                self.influenced_node_lower_order = 2
-                self.grid_nodes_lower_order = 4
-                self.lower_shape_function = shape_linear
-                self.lower_grad_shape_function = g_shape_linear
-
         elif sims.shape_function == "CubicBSpline":
             if not sims.isTHB:
                 self.influenced_node = 4
@@ -264,11 +253,6 @@ class QuadrilateralElement4Nodes(ElementBase):
 
                 self.shape_function = shape_bspline_c
                 self.grad_shape_function = g_shape_bspline_c
-                if sims.stabilize == "Displacement F-Bar Method":
-                    self.influenced_node_lower_order = 3
-                    self.grid_nodes_lower_order = 9
-                    self.lower_shape_function = shape_bspline_q
-                    self.lower_grad_shape_function = g_shape_bspline_q
             elif sims.isTHB:
                 self.influenced_node = int(np.ceil(np.sqrt(THB_MAX_INFLUENCE_NODES)))
                 self.grid_nodes = THB_MAX_INFLUENCE_NODES
@@ -346,12 +330,8 @@ class QuadrilateralElement4Nodes(ElementBase):
             set_particle_characteristic_length_gimp(particleNum, sims.shape_smooth, self.calLength, particle, psize)
         elif sims.shape_function == "QuadBSpline":
             self.calLength.fill(0.5 * self.grid_size)
-            if sims.stabilize == "Displacement F-Bar Method":
-                self.calLength_lower_order.fill(vec2f(0.0, 0.0))
         elif sims.shape_function == "CubicBSpline":
             self.calLength.fill(self.grid_size)
-            if sims.stabilize == "Displacement F-Bar Method":
-                self.calLength_lower_order.fill(0.5 * self.grid_size)
         elif sims.shape_function == "GIMP":
             set_particle_characteristic_length_gimp(particleNum, 1.0, self.calLength, particle, psize)
         elif sims.shape_function == "CPDI1" or sims.shape_function == "CPDI2":
@@ -646,25 +626,6 @@ class QuadrilateralElement4Nodes(ElementBase):
             self.dshape_fn,
             self.shape_function,
             self.grad_shape_function,
-            self.boundary_type,
-        )
-
-    def calc_shape_fn_spline_lower_order(self, particleNum, particle):
-        global_update_spline(
-            self.grid_nodes_lower_order,
-            self.influenced_node_lower_order,
-            self.grid_size,
-            self.igrid_size,
-            self.gnum,
-            particleNum[0],
-            particle,
-            self.calLength_lower_order,
-            self.node_size,
-            self.LnID,
-            self.shape_fn,
-            self.dshape_fn,
-            self.lower_shape_function,
-            self.lower_grad_shape_function,
             self.boundary_type,
         )
 

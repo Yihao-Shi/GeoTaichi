@@ -87,22 +87,13 @@ class DistributedMPM:
         if sims.shape_function not in ("Linear", "SmoothLinear", "GIMP", "QuadBSpline", "CubicBSpline"):
             raise ConfigurationError("distributed MPM requires Linear, SmoothLinear, GIMP, QuadBSpline or CubicBSpline")
         if sims.mode == "Lightweight" and (
-            sims.gauss_number > 0
-            or sims.mls
-            or sims.contact_detection
-            or sims.stabilize in ("F-Bar Method", "Displacement F-Bar Method")
+            sims.gauss_number > 0 or sims.mls or sims.contact_detection or sims.stabilize == "F-Bar Method"
         ):
             raise ConfigurationError(
                 "distributed Lightweight MPM does not support MLS, quadrature, F-Bar or grid contact"
             )
         if sims.mls and (sims.shape_function not in ("QuadBSpline", "CubicBSpline") or sims.gauss_number):
             raise ConfigurationError("distributed MLS requires a quadratic or cubic B-spline without Gauss quadrature")
-        if sims.stabilize == "Displacement F-Bar Method" and (
-            sims.material_type != "Fluid" or sims.shape_function not in ("QuadBSpline", "CubicBSpline")
-        ):
-            raise ConfigurationError(
-                "distributed Displacement F-Bar requires a fluid material and a quadratic or cubic B-spline"
-            )
         if sims.mode == "Normal" and sims.TESTMODE:
             raise ConfigurationError("distributed Normal MPM does not support test mode")
         if sims.configuration == "TLMPM" and (sims.is_2DAxisy or sims.gauss_number or sims.mls or sims.stabilize):
@@ -112,16 +103,10 @@ class DistributedMPM:
         if (
             sims.mode == "Normal"
             and sims.is_2DAxisy
-            and (
-                sims.stabilize == "Displacement F-Bar Method"
-                or (sims.stabilize == "F-Bar Method" and sims.material_type == "Fluid")
-                or sims.gauss_number
-                or sims.velocity_projection_scheme == "Affine"
-                or sims.mls
-            )
+            and (sims.gauss_number or sims.velocity_projection_scheme == "Affine" or sims.mls)
         ):
             raise ConfigurationError(
-                "distributed axisymmetric Normal MPM supports standard, B-Bar and solid F-Bar integration "
+                "distributed axisymmetric Normal MPM supports standard, B-Bar and F-Bar integration "
                 "without Affine, MLS or Gauss quadrature"
             )
         if model.generator.myGenerator:

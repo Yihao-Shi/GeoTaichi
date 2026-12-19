@@ -480,6 +480,12 @@ Here $`\boldsymbol v_p^{PIC}`$ is interpolated updated grid velocity, with $`N_{
 ```
 
 Here $`\boldsymbol a_i`$ is the force-stage grid acceleration. For a more general constrained update, use the actual normalized grid velocity difference in (MPM-24), so boundary impulses are retained.
+Native explicit Normal/Lightweight single-phase transfers save the normalized
+P2G velocity and use the final grid velocity difference for FLIP, including
+prescribed-velocity and contact impulses. The grid scratch field is rebuilt at
+each transfer and is not restart history. `alphaPIC` can still change after
+setup. Pure APIC (`Affine`, `alphaPIC=1`) uses its existing affine reconstruction.
+
 
 ```math
 \boldsymbol v_p^{n+1}=(1-\alpha_{\mathrm{PIC}})\left[\boldsymbol v_p^n+\sum_iN_{pi}(\boldsymbol v_i^{n+1}-\boldsymbol v_i^0)\right]+\alpha_{\mathrm{PIC}}\sum_iN_{pi}\boldsymbol v_i^{n+1} \tag{MPM-24}
@@ -785,31 +791,48 @@ B_{pi}^{B}=\operatorname{dev}B_{pi}+d^{-1}\boldsymbol m\overline{\boldsymbol G}_
 
 Here $`B_{pi}`$ is the Voigt strain–displacement operator, $`\boldsymbol m`$ the selector of normal strain components and $`d`$ dimension. Substitute the deviatoric/volumetric split into virtual work to obtain this compatible B-bar operator.
 
-F-bar starts from the determinant of the explicit incremental map. Project that volume ratio to nodes, interpolate/blend it back, and rescale the original map without changing its isochoric part. Equating the rescaled map with identity plus timestep times a modified gradient gives its velocity-gradient form.
+Native explicit ULMPM uses the cumulative-history F-bar projection of
+[Zhao, Jiang and Choo](https://arxiv.org/abs/2209.02466) for both solids and
+single-phase fluids, in Normal and Lightweight execution. Let
+$`j_p=\det(\boldsymbol I+\Delta t\boldsymbol L_p)`$ and
+$`J_p^*=\bar J_p^n j_p`$. Project with the old physical particle volumes:
 
 ```math
-\overline J_i=\frac{\sum_pN_{pi}m_pJ_p^\Delta}{\sum_pN_{pi}m_p} \tag{MPM-47}
+\overline J_i=\frac{\sum_pN_{pi}V_p^n J_p^*}{\sum_pN_{pi}V_p^n} \tag{MPM-47}
 ```
 
-Here $`J_p^\Delta=\det(\boldsymbol I+\Delta t\boldsymbol L_p)`$ is the particle incremental volume ratio and $`\overline J_i`$ its mass-weighted nodal projection. Nodes need positive denominator.
+Every positive projection weight and volume participates, independently of
+the grid mass cutoff. Interpolation is normalized by the supported weight sum.
 
 ```math
-\widehat J_p=\eta_F\sum_iN_{pi}\overline J_i+(1-\eta_F)J_p^\Delta \tag{MPM-48}
+\bar J_p^{n+1}=\eta_F\frac{\sum_iN_{pi}\overline J_i}{\sum_iN_{pi}}+(1-\eta_F)J_p^* \tag{MPM-48}
 ```
 
-Here $`\eta_F\in[0,1]`$ blends the nodal volumetric projection with the original particle increment. It is an F-bar stabilization parameter, not a physical porosity.
+Here $`\eta_F=\mathtt{fbar\_fraction}`$ is finite and in $`[0,1]`$;
+the default is 1 (full Zhao projection). This projects cumulative volume
+history, rather than averaging only the current increment.
 
 ```math
-\Delta\boldsymbol F_p^{F}=\left(\widehat J_p/J_p^\Delta\right)^{1/d}(\boldsymbol I+\Delta t\boldsymbol L_p) \tag{MPM-49}
+\Delta\overline{\boldsymbol F}_p=\lambda_p(\boldsymbol I+\Delta t\boldsymbol L_p),\qquad
+\lambda_p=\left(\frac{\bar J_p^{n+1}}{J_p^*}\right)^{1/d} \tag{MPM-49}
 ```
 
-Here $`\Delta\boldsymbol F_p^F`$ is the F-bar increment with positive determinant. Substituting its scalar prefactor into the determinant proves that its volume ratio is $`\widehat J_p`$; the isochoric part is retained.
+The assumed determinant satisfies
+$`\det(\Delta\overline{\boldsymbol F}_p)\bar J_p^n=\bar J_p^{n+1}`$.
+Use $`d=3`$ for axisymmetric gradients (including hoop stretch).
 
 ```math
-\boldsymbol L_p^{F}=\lambda_p\boldsymbol L_p+(\lambda_p-1)\boldsymbol I/\Delta t \tag{VOL-4}
+\overline{\boldsymbol L}_p=\boldsymbol L_p+(\lambda_p-1)(\boldsymbol L_p+\boldsymbol I/\Delta t) \tag{VOL-4}
 ```
 
-Here $`\lambda_p=(\widehat J_p/J_p^\Delta)^{1/d}`$ is the F-bar scale. Set the scaled incremental map (MPM-49) equal to identity plus timestep times a modified gradient to obtain this expression.
+The material receives this corrected gradient, including its deformation
+history update, exactly once. Physical particle volume instead uses
+$`V_p^{n+1}=V_p^n j_p`$; fluid density uses $`\rho_p^{n+1}=\rho_p^n/j_p`$.
+The assumed history is stored independently as `fbar_volume_change` ($`\bar J-1`$),
+projecting this small quantity and rationalizing $`\lambda-1`$ to reduce
+cancellation near unity. Nonpositive/nonfinite Jacobians or volumes fail the
+step; no Jacobian or pressure clamp is applied. Explicit failure stops the run;
+it does not roll back all particles.
 
 Stress smoothing is a separate projection. Extract spherical stress, mass-average it at nodes, interpolate it back and replace only the spherical part. A full tensor smoother uses its own volume-weighted operator.
 
@@ -839,9 +862,48 @@ Here $`W_{gp}`$ are volume-smoothing weights and $`g`$ a smoothing location. Thi
 
 Pressure smoothing changes only spherical stress after a mass/volume-weighted
 projection; it must not overwrite deviatoric stress or constitutive history.
-Displacement F-bar applies the same volume replacement to the trial displacement
-map instead of to an explicit velocity gradient. These regularizations change
-the discrete strain evaluation and must be carried into its force/tangent.
+
+`Displacement F-Bar Method` is now an input alias for `F-Bar Method`, for both
+solids and fluids. The former lower-order trace and force-pressure double
+projection has been retired; the alias no longer reproduces that algorithm.
+`pressure_smoothing` remains a separate opt-in operation.
+
+F-bar fluid pressure passes the finite assumed-volume increment
+$`\det(\boldsymbol I+\Delta t\overline{\boldsymbol L})-1`$ to the material's existing
+`thermodynamic_pressure` relation. Using $`\Delta t\operatorname{tr}\overline{\boldsymbol L}`$
+instead is inconsistent with the assumed map at finite increments and can
+accumulate severe pressure errors with stiff fluids. Physical density continues
+to use the raw map. This retains the native density-scaled EOS; it does not
+select the constant-bulk logarithmic EOS used by the independent paper benchmark.
+
+Newtonian artificial viscosity remains the material's existing implementation. `cL`, `cQ`, and `ElementLength` retain their units and behavior;
+artificial pressure contributes to force stress, not EOS pressure history.
+The linear coefficient has velocity units (multiply a dimensionless paper
+coefficient by sound speed before passing it as `cL`). Unifying F-bar does not
+replace the native EOS with a different paper's constitutive law.
+
+Particle splitting copies the assumed history, and F-bar checkpoints save
+`fbar_volume_change`. A F-bar restart without this field is rejected because
+old checkpoints cannot reliably reconstruct the projected history. Ordinary
+non-F-bar checkpoints remain readable. This explicit algorithm does not provide
+an implicit tangent or a total-Lagrangian variant; those configurations are
+rejected. Solid/fluid 2D/3D history, physical volume and artificial-viscosity
+regressions are in `tests/unit/mpm/test_fbar_history.py`.
+A smooth pressure trace alone does not establish reference-solution accuracy.
+
+
+Newtonian EOS updates retain negative gauge pressure during expansion; there
+is no unconditional zero-pressure clamp. The two-phase axisymmetric particle
+increment likewise has no hard-coded -15 kPa floor. Explicitly configured
+minimum-pressure constraints in the separate semi-implicit two-phase solvers
+remain their own cavitation model and are not removed by these changes.
+
+For native Newtonian artificial viscosity, `ElementLength=0` disables both
+terms. The implemented linear coefficient `cL` has velocity units: to reproduce
+this paper's dimensionless coefficient $`c_L^*`$, use
+$`cL=c_L^*\sqrt{K/\rho_0}`$ and `ElementLength` equal to the grid spacing.
+`cQ` is dimensionless. Existing keys and coefficient semantics are unchanged;
+using `cL=1` without the sound-speed factor is a different viscosity choice.
 
 <a id="12-incompressible-mac-projection"></a>
 
@@ -2556,10 +2618,10 @@ particle-local loads, and constitutive history stay on the owning rank.
 
 | Path | Distributed options |
 | --- | --- |
-| `Normal` Cartesian UL | 2D and 3D. USL, USF, MUSL, Taylor and Affine. Standard integration, B-Bar, F-Bar, pressure smoothing, MLS, and Gauss quadrature. Displacement F-Bar uses a single-phase fluid material and a quadratic or cubic B-spline. |
+| `Normal` Cartesian UL | 2D and 3D. USL, USF, MUSL, Taylor and Affine. Standard integration, B-Bar, F-Bar, pressure smoothing, MLS, and Gauss quadrature. F-Bar uses Zhao cumulative-history projection for solids and single-phase fluids; Displacement F-Bar is an alias. |
 | `Normal` Cartesian TL | 2D and 3D. Reference-grid mass, USL, USF, MUSL, Taylor and Affine. MLS, Gauss quadrature, B-Bar and F-Bar are unavailable on this path. |
-| `Normal` axisymmetric UL | Standard integration, B-Bar, solid F-Bar and pressure smoothing. Axisymmetric Affine, MLS, Gauss quadrature and Displacement F-Bar are unavailable. |
-| `Lightweight` UL | 2D Cartesian, 2D axisymmetric and 3D solid MPM. Grid contact, MLS, Gauss quadrature and both F-Bar variants are unavailable in distributed Lightweight. |
+| `Normal` axisymmetric UL | Standard integration, B-Bar, F-Bar and pressure smoothing. Axisymmetric Affine, MLS and Gauss quadrature are unavailable. |
+| `Lightweight` UL | 2D Cartesian, 2D axisymmetric and 3D solid MPM. Grid contact, MLS, Gauss quadrature and F-Bar (including the displacement-name alias) is unavailable in distributed Lightweight. |
 
 `Normal` supports MPMContact and GeoContact in 2D and 3D, and DEMContact in 2D.
 Replicate the contact parameters and the moving DEMContact polygon. The

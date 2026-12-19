@@ -179,7 +179,6 @@ class ParticleCloudTwoPhase2DAxisy:
     def _update_particle_pressure(self, beta, dp):
         p0 = self.pressure
         self.pressure = p0 * beta + dp
-        self.pressure = ti.max(self.pressure, -15e3)  # prevent too large negative pressure
 
     @ti.func
     def _update_rigid_body(self, dt):

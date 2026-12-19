@@ -66,9 +66,6 @@ class Engine(object):
             else:
                 raise ValueError(f"The mapping scheme {sims.mapping} is not supported yet")
 
-            if sims.stabilize == "Displacement F-Bar Method" and sims.velocity_projection_scheme != "Affine":
-                if sims.mapping != "USL" and sims.mapping != "MUSL":
-                    raise ConfigurationError("Displacement F-Bar Method only supports USL or MUSL scheme")
             if sims.TESTMODE:
                 self.compute = self.test
         elif sims.mode == "Lightweight":
@@ -135,15 +132,12 @@ class Engine(object):
             if sims.stabilize == "B-Bar Method":
                 self.compute_forces = self.compute_force_bbar
                 self.compute_velocity_gradient = self.update_velocity_gradient_bbar
-            elif sims.stabilize == "F-Bar Method" or sims.stabilize == "Displacement F-Bar Method":
+            elif sims.stabilize == "F-Bar Method":
                 self.compute_forces = self.compute_force
                 self.calculate_velocity_gradient = self.update_velocity_gradient
                 if sims.mls:
                     self.compute_forces = self.compute_force_mls
                 self.compute_velocity_gradient = self.update_velocity_gradient_fbar
-                if sims.stabilize == "Displacement F-Bar Method":
-                    self.compute_velocity_gradient = self.update_velocity_gradient
-                    self.compute_stress_strains = self.compute_stress_strain_velocity_projection
             else:
                 self.compute_forces = self.compute_force
                 self.compute_velocity_gradient = self.update_velocity_gradient
@@ -177,14 +171,11 @@ class Engine(object):
                 if sims.stabilize == "B-Bar Method":
                     self.compute_forces = self.compute_force_bbar_2d
                     self.compute_velocity_gradient = self.update_velocity_gradient_bbar_2d
-                elif sims.stabilize == "F-Bar Method" or sims.stabilize == "Displacement F-Bar Method":
+                elif sims.stabilize == "F-Bar Method":
                     self.compute_forces = self.compute_force_2d
                     if sims.mls:
                         self.compute_forces = self.compute_force_mls_2d
                     self.compute_velocity_gradient = self.update_velocity_gradient_fbar
-                    if sims.stabilize == "Displacement F-Bar Method":
-                        self.compute_velocity_gradient = self.update_velocity_gradient_2d
-                        self.compute_stress_strains = self.compute_stress_strain_velocity_projection_2d
                     self.calculate_velocity_gradient = self.update_velocity_gradient_2d
                 else:
                     self.compute_forces = self.compute_force_2d
@@ -225,8 +216,6 @@ class Engine(object):
                     self.compute_velocity_gradient = self.update_velocity_gradient_fbar
                     if sims.mls:
                         raise SimulationStateError("2D condition do not support moving least squares")
-                    if sims.material_type == "Fluid":
-                        raise SimulationStateError("2D condition do not support F-bar method for fluid materials")
                     if sims.mode != "Lightweight" and sims.velocity_projection_scheme == "Affine":
                         raise SimulationStateError("2D condition do not support affine projection")
                 else:
@@ -594,17 +583,9 @@ class Engine(object):
     def update_velocity_gradient_bbar_axisy_2d(self, sims: Simulation, scene: SceneManager):
         raise NotImplementedError
 
-    def compute_stress_strain_velocity_projection_2d(self, sims: Simulation, scene: SceneManager):
-        raise NotImplementedError
-
-    def compute_stress_strain_velocity_projection(self, sims: Simulation, scene: SceneManager):
-        raise NotImplementedError
-
     def update_velocity_gradient_fbar(self, sims: Simulation, scene: SceneManager):
-        # Axisymmetric grid transfers are 2D, but the deformation includes the hoop component.
-        gradient_dimension = 3 if sims.is_2DAxisy else sims.dimension
-        scene.node.jacobian.fill(0)
-        self.calculate_velocity_gradient(sims, scene)
+        # Material history is updated only after the cumulative volume projection.
+        self.calculate_velocity_gradient(sims, scene, False)
         kernel_jacobian_p2g(
             scene.element.grid_nodes,
             sims.dt,
@@ -615,24 +596,39 @@ class Engine(object):
             scene.element.LnID,
             scene.element.shape_fn,
             scene.element.node_size,
-            gradient_dimension,
+            scene.is_rigid,
+            scene.fbar_error,
         )
         if self.distributed_mpm is not None:
             self.distributed_mpm.sum_field(scene.node.jacobian)
-        kernel_grid_jacobian(scene.volume_cut_off, scene.is_rigid, scene.node)
-        kernel_update_velocity_gradient_fbar(
-            sims.fbar_fraction,
-            scene.volume_cut_off,
-            scene.element.grid_nodes,
-            sims.dt,
-            int(scene.particleNum[0]),
-            scene.node,
-            scene.particle,
-            scene.element.LnID,
-            scene.element.shape_fn,
-            scene.element.node_size,
-            gradient_dimension,
-        )
+            self.distributed_mpm.sum_field(scene.node.vol)
+        kernel_grid_jacobian_volume(0.0, scene.is_rigid, scene.node)
+        for material_id in range(scene.material.mapping.shape[0] - 1):
+            kernel_update_velocity_gradient_fbar(
+                sims.fbar_fraction,
+                scene.element.grid_nodes,
+                scene.material.mapping[material_id],
+                scene.material.mapping[material_id + 1],
+                scene.element.gnum,
+                sims.dt,
+                scene.node,
+                scene.particle,
+                scene.material.materialID,
+                scene.material.matProps[material_id + 1],
+                scene.material.stateVars,
+                scene.element.LnID,
+                scene.element.shape_fn,
+                scene.element.node_size,
+                scene.is_rigid,
+                scene.fbar_error,
+            )
+        invalid = bool(scene.fbar_error[None])
+        if self.distributed_mpm is not None:
+            invalid = self.distributed_mpm.any_invalid_radius(invalid)
+        if invalid:
+            raise SimulationStateError(
+                "F-Bar encountered a nonpositive/nonfinite Jacobian, volume or unsupported particle"
+            )
 
     def compute_external_force(self, sims: Simulation, scene: SceneManager):
         kernel_external_force_p2g(

@@ -84,7 +84,7 @@ def test_equivalent_strain_output_is_device_computed_for_selected_slice(taichi_r
     np.testing.assert_allclose(actual["strain"], expected, rtol=1e-6)
 
 
-def make_native_snapshot(tmp_path, dimension):
+def make_native_snapshot(tmp_path, dimension, stabilize=None):
     material = make_material(4)
     particle = (ParticleCloud2D if dimension == 2 else ParticleCloud).field(shape=4)
     particle.active.fill(1)
@@ -118,6 +118,9 @@ def make_native_snapshot(tmp_path, dimension):
         max_particle_num=4,
         is_continue=True,
     )
+    sims.stabilize = stabilize
+    if stabilize == "F-Bar Method":
+        particle.fbar_volume_change.from_numpy(np.array([0.002, -0.003, 0.0, 0.0]))
     writer = WriteFile.__new__(WriteFile)
     writer.particle_path = str(tmp_path)
     writer.visualizeParticle = lambda *_: None
@@ -238,3 +241,29 @@ def test_public_restart_failure_preserves_output_sequence(tmp_path, taichi_runti
         model.read_restart(12, str(tmp_path), is_continue=continue_time)
     assert model.sims.current_print == 3
     assert model.sims.is_continue == (not continue_time)
+
+
+@pytest.mark.parametrize("invalid", [None, "missing", "nan", "negative", "count"])
+def test_fbar_history_checkpoint_is_restored_or_rejected_before_upload(tmp_path, taichi_runtime, invalid):
+    reader, scene, sims, snapshot, path = make_native_snapshot(tmp_path, 2, "F-Bar Method")
+    history = snapshot["fbar_volume_change"].copy()
+    if invalid == "missing":
+        del snapshot["fbar_volume_change"]
+    elif invalid == "nan":
+        snapshot["fbar_volume_change"][0] = np.nan
+    elif invalid == "negative":
+        snapshot["fbar_volume_change"][0] = -1.0
+    elif invalid == "count":
+        snapshot["fbar_volume_change"] = np.zeros(1)
+    np.savez(path, **snapshot)
+    scene.particle.fbar_volume_change.fill(0.1)
+    scene.particle.x.fill(0.5)
+    before = scene.particle.to_numpy()
+    if invalid:
+        with pytest.raises(ValueError, match="F-Bar|finite|count"):
+            reader.add_npz_body(scene, {"File": str(path), "Restart": True})
+        for name, value in before.items():
+            np.testing.assert_array_equal(getattr(scene.particle, name).to_numpy(), value)
+    else:
+        reader.add_npz_body(scene, {"File": str(path), "Restart": True})
+        np.testing.assert_array_equal(scene.particle.fbar_volume_change.to_numpy()[:2], history)

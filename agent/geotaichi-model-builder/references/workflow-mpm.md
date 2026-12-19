@@ -42,6 +42,16 @@ Do not combine similarly named branches by analogy. Run
 `Simulation.validate_configuration` through facade construction before a long
 run.
 
+Native explicit ULMPM `F-Bar Method` uses Zhao cumulative-history projection
+for solids and single-phase fluids. `Displacement F-Bar Method` is an input
+alias, not the former lower-order trace/pressure projection. The default
+`fbar_fraction=1` gives the full projection; `jacobian_clamp` is rejected.
+Constitutive history receives the corrected increment, while physical volume
+and fluid density use the raw determinant. Fluid `cL`, `cQ`, and `ElementLength`
+retain their artificial-viscosity semantics. Preserve `fbar_volume_change`
+through splitting and restart; F-bar checkpoints missing it cannot resume.
+This does not provide an implicit or TL F-bar formulation.
+
 Native adaptive refinement uses device-resident level fields, incremental node
 allocation and interface constraints shared by 2D/3D in
 `src/mpm/elements/AdaptiveTopologyKernel.py`. Do not introduce NumPy topology or

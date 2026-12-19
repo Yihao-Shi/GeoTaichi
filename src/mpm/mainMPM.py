@@ -273,8 +273,9 @@ class MPM(SolverDiagnosticsMixin):
         self.sims.validate_configuration()
 
     def set_fbar_parameters(self, **kwargs):
-        self.sims.set_fbar_fraction(DictIO.get_alternative(kwargs, "fbar_fraction", 0.99))
-        self.sims.set_jacobian_clamp(DictIO.get_alternative(kwargs, "jacobian_clamp", [0.1, 10]))
+        if "jacobian_clamp" in kwargs:
+            raise ConfigurationError("Zhao F-Bar does not clamp Jacobians; remove jacobian_clamp")
+        self.sims.set_fbar_fraction(DictIO.get_alternative(kwargs, "fbar_fraction", 1.0))
 
     def set_solver(self, solver, log=True):
         if any(key in solver for key in ("dt", "dx", "step", "domain", "initial_deformation_gradient", "plane_strain")):

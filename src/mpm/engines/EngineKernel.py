@@ -1,5 +1,13 @@
 from src.mpm.sparse_grid.Utilities import compact_node_grid_coord, storage_node_id
 import taichi as ti
+from src.mpm.engines.FBar import (
+    positive_finite,
+    incremental_volume_change,
+    trial_volume_change,
+    corrected_gradient,
+    update_material_history,
+    compute_fbar_stress,
+)
 
 from src.physics_model.constitutive_model.MaterialKernel import get_angular_velocity
 from src.utils.constants import (
@@ -461,6 +469,8 @@ def lightweight_update_stress(
     mat_props: ti.template(),
     state_variables: ti.template(),
     axisymmetric: ti.template(),
+    is_rigid: ti.template(),
+    fbar_error: ti.template(),
 ):
     for d in ti.static(range(GlobalVariable.DIMENSION)):
         ti.block_local(node.momentum.get_scalar_field(d))
@@ -494,7 +504,7 @@ def lightweight_update_stress(
                     body_id,
                     boundary_types,
                     axisymmetric,
-                    axisymmetric or not GlobalVariable.Affine or GlobalVariable.BBAR,
+                    axisymmetric or not GlobalVariable.Affine or GlobalVariable.BBAR or GlobalVariable.FBAR,
                 )
 
                 velocity = node[node_id, body_id].momentum
@@ -515,7 +525,7 @@ def lightweight_update_stress(
                             lightweight_axisymmetric_bbar_correction(shape_fn, shape_fnc, dshape_fn, radius, weight)
                         )
 
-                if ti.static(GlobalVariable.Affine and not axisymmetric):
+                if ti.static(GlobalVariable.Affine and not axisymmetric and not GlobalVariable.FBAR):
                     dpos = lightweight_transfer_offset(position, grid_pos, psize, axisymmetric)
                     if ti.static(GlobalVariable.DIMENSION == 2):
                         Wp += weight * outer_product2d(dpos, dpos)
@@ -575,7 +585,7 @@ def lightweight_update_stress(
                             velocity_gradient_bar[1, 1] += average_bmatrix
                             velocity_gradient_bar[2, 2] += average_bmatrix
 
-        if ti.static(GlobalVariable.Affine and not axisymmetric):
+        if ti.static(GlobalVariable.Affine and not axisymmetric and not GlobalVariable.FBAR):
             velocity_gradient = affine_velocity_matrix(velocity_gradient, Wp, grid_size)
 
         if ti.static(axisymmetric):
@@ -639,19 +649,24 @@ def lightweight_update_stress(
                 particle[np].vol = volume
 
     if ti.static(GlobalVariable.FBAR):
-        constitutive_dimension = ti.static(3 if axisymmetric else GlobalVariable.DIMENSION)
-        identity = ti.Matrix.identity(float, constitutive_dimension)
-        node.jacobian.fill(0)
-        for np in range(particle_num):
-            if particle[np].active == 0:
+        fbar_error[None] = 0
+        for ng, nb in node:
+            node[ng, nb].jacobian = 0.0
+            node[ng, nb].vol = 0.0
+        for p in range(particle_num):
+            body_id = int(particle[p].bodyID)
+            if particle[p].active == 0 or int(particle[p].materialID) == 0 or is_rigid[body_id] != 0:
                 continue
-            body_id = int(particle[np].bodyID)
-            mass = particle[np].m
-            position = particle[np].x
-            velocity_gradient_bar = particle[np].velocity_gradient
-            psize = particle_lengths[body_id]
-            djacobian = (identity + dt[None] * velocity_gradient_bar).determinant()
-            transfer_var = mass * djacobian
+            position, psize = particle[p].x, particle_lengths[body_id]
+            gradient = particle[p].velocity_gradient
+            physical_jacobian = 1.0 + incremental_volume_change(gradient, dt[None])
+            history = particle[p].fbar_volume_change
+            trial = trial_volume_change(history, gradient, dt[None])
+            valid = positive_finite(physical_jacobian) and positive_finite(1.0 + history)
+            valid = valid and positive_finite(1.0 + trial) and positive_finite(particle[p].vol * physical_jacobian)
+            if not valid:
+                ti.atomic_max(fbar_error[None], 1)
+                continue
             base = ti.floor((position - psize) * igrid_size).cast(int)
             for offset in ti.grouped(
                 ti.ndrange(*ti.static((GlobalVariable.INFLUENCENODE,) * GlobalVariable.DIMENSION))
@@ -659,11 +674,9 @@ def lightweight_update_stress(
                 grid_id = base + offset
                 if all(grid_id >= 0) and all(grid_id < gnum):
                     physical_node = linearize(grid_id, gnum)
-                    node_id = storage_node_id(physical_node, gnum, sparse_grid)
-                    grid_pos = grid_id * grid_size
                     shape_fn, _, _ = lightweight_basis(
                         position,
-                        grid_pos,
+                        grid_id * grid_size,
                         igrid_size,
                         psize,
                         physical_node,
@@ -672,24 +685,24 @@ def lightweight_update_stress(
                         axisymmetric,
                         False,
                     )
-
                     weight = 1.0
                     for d in ti.static(range(GlobalVariable.DIMENSION)):
                         weight *= shape_fn[d]
-                    node[node_id, body_id].jacobian += weight * transfer_var
-
-        for ng in range(node.shape[0]):
-            for nb in range(node.shape[1]):
-                if node[ng, nb].m > cutoff:
-                    node[ng, nb].jacobian /= node[ng, nb].m
-
-        for np in range(particle_num):
-            if particle[np].active == 0:
+                    if weight > 0.0:
+                        canonical_node = fbar_projection_node(physical_node, gnum)
+                        node_id = storage_node_id(canonical_node, gnum, sparse_grid)
+                        volume = weight * particle[p].vol
+                        node[node_id, body_id].vol += volume
+                        node[node_id, body_id].jacobian += volume * trial
+        for ng, nb in node:
+            if node[ng, nb].vol > 0.0:
+                node[ng, nb].jacobian /= node[ng, nb].vol
+        for p in range(particle_num):
+            body_id = int(particle[p].bodyID)
+            if particle[p].active == 0 or int(particle[p].materialID) == 0 or is_rigid[body_id] != 0:
                 continue
-            body_id = int(particle[np].bodyID)
-            position = particle[np].x
-            psize = particle_lengths[body_id]
-            djacobian_bar = 0.0
+            position, psize = particle[p].x, particle_lengths[body_id]
+            projected, weight_sum = 0.0, 0.0
             base = ti.floor((position - psize) * igrid_size).cast(int)
             for offset in ti.grouped(
                 ti.ndrange(*ti.static((GlobalVariable.INFLUENCENODE,) * GlobalVariable.DIMENSION))
@@ -697,11 +710,9 @@ def lightweight_update_stress(
                 grid_id = base + offset
                 if all(grid_id >= 0) and all(grid_id < gnum):
                     physical_node = linearize(grid_id, gnum)
-                    node_id = storage_node_id(physical_node, gnum, sparse_grid)
-                    grid_pos = grid_id * grid_size
                     shape_fn, _, _ = lightweight_basis(
                         position,
-                        grid_pos,
+                        grid_id * grid_size,
                         igrid_size,
                         psize,
                         physical_node,
@@ -710,39 +721,47 @@ def lightweight_update_stress(
                         axisymmetric,
                         False,
                     )
-
-                    jacobian = node[node_id, body_id].jacobian
                     weight = 1.0
                     for d in ti.static(range(GlobalVariable.DIMENSION)):
                         weight *= shape_fn[d]
-                    djacobian_bar += weight * jacobian
-
-            velocity_gradient = particle[np].velocity_gradient
-            ddeformation_gradient = identity + dt[None] * velocity_gradient
-            djacobian = ddeformation_gradient.determinant()
-            djacobian_bar_new = fraction * djacobian_bar + (1.0 - fraction) * djacobian
-
-            multiplier = (djacobian_bar_new / djacobian) ** (1.0 / constitutive_dimension)
-            updated_velocity_gradient = (multiplier - 1.0) * identity / dt[None] + multiplier * velocity_gradient
-
-            material_id = int(particle[np].materialID)
+                    if weight > 0.0:
+                        canonical_node = fbar_projection_node(physical_node, gnum)
+                        node_id = storage_node_id(canonical_node, gnum, sparse_grid)
+                        if node[node_id, body_id].vol > 0.0:
+                            projected += weight * node[node_id, body_id].jacobian
+                            weight_sum += weight
+            gradient = particle[p].velocity_gradient
+            physical_jacobian = 1.0 + incremental_volume_change(gradient, dt[None])
+            history = particle[p].fbar_volume_change
+            trial = trial_volume_change(history, gradient, dt[None])
+            if not (
+                weight_sum > 0.0
+                and positive_finite(physical_jacobian)
+                and positive_finite(1.0 + history)
+                and positive_finite(1.0 + trial)
+            ):
+                ti.atomic_max(fbar_error[None], 1)
+                continue
+            projected = fraction * projected / weight_sum + (1.0 - fraction) * trial
+            if not positive_finite(1.0 + projected):
+                ti.atomic_max(fbar_error[None], 2)
+                continue
+            updated = corrected_gradient(gradient, history, projected, dt[None])
+            valid = positive_finite((ti.Matrix.identity(float, gradient.n) + dt[None] * updated).determinant())
+            for i, j in ti.static(ti.ndrange(gradient.n, gradient.n)):
+                valid = valid and not ti.math.isnan(updated[i, j]) and not ti.math.isinf(updated[i, j])
+            if not valid or not positive_finite(particle[p].vol * physical_jacobian):
+                ti.atomic_max(fbar_error[None], 3)
+                continue
+            material_id = int(particle[p].materialID)
             for mat_id in ti.static(range(1, mat_props.shape[0])):
                 if material_id == mat_id:
-                    previous_stress = particle[np].stress
-                    if ti.static(axisymmetric or GlobalVariable.DIMENSION == 3):
-                        particle[np].vol *= mat_props[mat_id].update_particle_volume(
-                            np, updated_velocity_gradient, state_variables, dt
-                        )
-                        particle[np].stress = mat_props[mat_id].compute_stress(
-                            np, previous_stress, updated_velocity_gradient, state_variables, dt
-                        )
-                    else:
-                        particle[np].vol *= mat_props[mat_id].update_particle_volume_2d(
-                            np, updated_velocity_gradient, state_variables, dt
-                        )
-                        particle[np].stress = mat_props[mat_id].compute_stress2d(
-                            np, previous_stress, updated_velocity_gradient, state_variables, dt
-                        )
+                    update_material_history(p, physical_jacobian, updated, mat_props[mat_id], state_variables, dt)
+                    particle[p].stress = compute_fbar_stress(
+                        p, particle[p].stress, updated, mat_props[mat_id], state_variables, dt
+                    )
+            particle[p].vol *= physical_jacobian
+            particle[p].fbar_volume_change = projected
 
 
 @ti.kernel
@@ -3150,6 +3169,18 @@ def kernel_volume_p2g(
                             node[tide_id, body_id].vol += nvol
 
 
+@ti.func
+def fbar_projection_node(node_id, gnum):
+    result = node_id
+    if ti.static(GlobalVariable.MPMXPBC or GlobalVariable.MPMYPBC or GlobalVariable.MPMZPBC):
+        index = ti.Vector(vectorize_id(node_id, gnum))
+        for axis in ti.static(range(gnum.n)):
+            if ti.static((GlobalVariable.MPMXPBC, GlobalVariable.MPMYPBC, GlobalVariable.MPMZPBC)[axis]):
+                index[axis] %= gnum[axis] - 1
+        result = linearize(index, gnum)
+    return result
+
+
 @ti.kernel
 def kernel_jacobian_p2g(
     total_nodes: int,
@@ -3161,47 +3192,35 @@ def kernel_jacobian_p2g(
     ln_id: ti.template(),
     shapefn: ti.template(),
     node_size: ti.template(),
-    gradient_dimension: ti.template(),
+    is_rigid: ti.template(),
+    error: ti.template(),
 ):
-    ti.block_local(node.jacobian)
-    for np in range(particle_num):
-        if int(particle[np].materialID) > 0 and int(particle[np].active) == 1:
-            body_id = int(particle[np].bodyID)
-            mass = particle[np].m
-            velocity_gradient = particle[np].velocity_gradient
-            djacobian = (ti.Matrix.identity(float, gradient_dimension) + dt[None] * velocity_gradient).determinant()
-            transfer_var = mass * djacobian
-            offset = np * total_nodes
-            for ln in range(offset, offset + int(node_size[np])):
-                node_id = ln_id[ln]
-                node[node_id, body_id].jacobian += shape_mapping(shapefn[ln], transfer_var)
-                if (
-                    ti.static(GlobalVariable.MPMXPBC)
-                    or ti.static(GlobalVariable.MPMYPBC)
-                    or ti.static(GlobalVariable.MPMZPBC)
-                ):
-                    index = ti.Vector([vectorize_id(node_id, gnum)])
-                    if ti.static(GlobalVariable.MPMXPBC):
-                        xindex = -index[0] + gnum[0]
-                        if xindex == 0 or xindex == gnum[0]:
-                            temp_index = index
-                            temp_index[0] = xindex
-                            tide_id = linearize(temp_index, gnum)
-                            node[tide_id, body_id].jacobian += shape_mapping(shapefn[ln], transfer_var)
-                    if ti.static(GlobalVariable.MPMYPBC):
-                        yindex = -index[1] + gnum[1]
-                        if yindex == 0 or yindex == gnum[1]:
-                            temp_index = index
-                            temp_index[1] = yindex
-                            tide_id = linearize(temp_index, gnum)
-                            node[tide_id, body_id].jacobian += shape_mapping(shapefn[ln], transfer_var)
-                    if ti.static(GlobalVariable.MPMZPBC):
-                        zindex = -index[2] + gnum[2]
-                        if zindex == 0 or zindex == gnum[2]:
-                            temp_index = index
-                            temp_index[2] = zindex
-                            tide_id = linearize(temp_index, gnum)
-                            node[tide_id, body_id].jacobian += shape_mapping(shapefn[ln], transfer_var)
+    error[None] = 0
+    for ng, nb in node:
+        node[ng, nb].jacobian = 0.0
+        node[ng, nb].vol = 0.0
+    for p in range(particle_num):
+        body_id = int(particle[p].bodyID)
+        if int(particle[p].materialID) > 0 and int(particle[p].active) == 1 and is_rigid[body_id] == 0:
+            gradient = particle[p].velocity_gradient
+            physical_jacobian = 1.0 + incremental_volume_change(gradient, dt[None])
+            history = particle[p].fbar_volume_change
+            trial = trial_volume_change(history, gradient, dt[None])
+            if not (
+                positive_finite(physical_jacobian)
+                and positive_finite(1.0 + history)
+                and positive_finite(1.0 + trial)
+                and positive_finite(particle[p].vol * physical_jacobian)
+            ):
+                ti.atomic_max(error[None], 1)
+            else:
+                for k in range(node_size[p]):
+                    index = p * total_nodes + k
+                    node_id = fbar_projection_node(ln_id[index], gnum)
+                    if shapefn[index] > 0.0:
+                        volume = shapefn[index] * particle[p].vol
+                        node[node_id, body_id].vol += volume
+                        node[node_id, body_id].jacobian += volume * trial
 
 
 @ti.kernel
@@ -3327,6 +3346,18 @@ def kernel_average_pressure_2d(gauss_num: int, cell: ti.template(), sub_cell: ti
 
 
 @ti.kernel
+def kernel_save_grid_velocity(node: ti.template(), velocity_old: ti.template()):
+    for i, body in node:
+        velocity_old[i, body] = node[i, body].momentum
+
+
+@ti.kernel
+def kernel_update_flip_acceleration(node: ti.template(), velocity_old: ti.template(), dt: ti.template()):
+    for i, body in node:
+        node[i, body].force = (node[i, body].momentum - velocity_old[i, body]) / dt[None]
+
+
+@ti.kernel
 def kernel_compute_grid_velocity(cutoff: float, node: ti.template()):
     for ng, nb in node:
         if node[ng, nb].m > cutoff:
@@ -3383,11 +3414,11 @@ def kernel_grid_kinematic_recorrect(cutoff: float, node: ti.template(), dt: ti.t
 
 
 @ti.kernel
-def kernel_grid_jacobian(cutoff: float, is_rigid: ti.template(), node: ti.template()):
+def kernel_grid_jacobian_volume(cutoff: float, is_rigid: ti.template(), node: ti.template()):
     for ng in range(node.shape[0]):
         for nb in range(node.shape[1]):
-            if node[ng, nb].m > cutoff and is_rigid[nb] == 0:
-                node[ng, nb].jacobian /= node[ng, nb].m
+            if node[ng, nb].vol > cutoff and is_rigid[nb] == 0:
+                node[ng, nb].jacobian /= node[ng, nb].vol
 
 
 @ti.kernel
@@ -3396,14 +3427,6 @@ def kernel_grid_pressure(cutoff: float, is_rigid: ti.template(), node: ti.templa
         for nb in range(node.shape[1]):
             if node[ng, nb].m > cutoff and is_rigid[nb] == 0:
                 node[ng, nb].pressure /= node[ng, nb].m
-
-
-@ti.kernel
-def kernel_grid_pressure_volume(cutoff: float, is_rigid: ti.template(), node: ti.template()):
-    for ng in range(node.shape[0]):
-        for nb in range(node.shape[1]):
-            if node[ng, nb].vol > cutoff and is_rigid[nb] == 0:
-                node[ng, nb].pressure /= node[ng, nb].vol
 
 
 # ========================================================= #
@@ -3619,7 +3642,14 @@ def kernel_compute_stress_strain(
         if int(particle[np].active) == 1:
             velocity_gradient = particle[np].velocity_gradient
             previous_stress = particle[np].stress
-            particle[np].stress = mat_props.compute_stress(np, previous_stress, velocity_gradient, state_variables, dt)
+            if ti.static(GlobalVariable.FBAR):
+                particle[np].stress = compute_fbar_stress(
+                    np, previous_stress, velocity_gradient, mat_props, state_variables, dt
+                )
+            else:
+                particle[np].stress = mat_props.compute_stress(
+                    np, previous_stress, velocity_gradient, state_variables, dt
+                )
 
 
 @ti.kernel
@@ -3638,9 +3668,14 @@ def kernel_compute_stress_strain_2d(
         if int(particle[np].active) == 1:
             velocity_gradient = particle[np].velocity_gradient
             previous_stress = particle[np].stress
-            particle[np].stress = mat_props.compute_stress2d(
-                np, previous_stress, velocity_gradient, state_variables, dt
-            )
+            if ti.static(GlobalVariable.FBAR):
+                particle[np].stress = compute_fbar_stress(
+                    np, previous_stress, velocity_gradient, mat_props, state_variables, dt
+                )
+            else:
+                particle[np].stress = mat_props.compute_stress2d(
+                    np, previous_stress, velocity_gradient, state_variables, dt
+                )
 
 
 @ti.kernel
@@ -3703,45 +3738,60 @@ def kernel_compute_stress_strain_twophase2d(
 @ti.kernel
 def kernel_update_velocity_gradient_fbar(
     fraction: float,
-    cutoff: float,
     total_nodes: int,
+    start_index: int,
+    end_index: int,
+    gnum: ti.types.vector(GlobalVariable.DIMENSION, int),
     dt: ti.template(),
-    particle_num: int,
     node: ti.template(),
     particle: ti.template(),
+    material_ids: ti.template(),
+    material: ti.template(),
+    state: ti.template(),
     ln_id: ti.template(),
     shapefn: ti.template(),
     node_size: ti.template(),
-    gradient_dimension: ti.template(),
+    is_rigid: ti.template(),
+    error: ti.template(),
 ):
-    # ti.block_local(dt)
-    for np in range(particle_num):
-        material_id = int(particle[np].materialID)
-        if material_id > 0 and int(particle[np].active) == 1:
-            body_id = int(particle[np].bodyID)
-            offset = np * total_nodes
-            djacobian_bar = 0.0
-            for ln in range(offset, offset + int(node_size[np])):
-                node_id = ln_id[ln]
-                shape_fn = shapefn[ln]
-                djacobian_bar += shape_mapping(shape_fn, node[node_id, body_id].jacobian)
-
-            velocity_gradient = particle[np].velocity_gradient
-            ddeformation_gradient = ti.Matrix.identity(float, gradient_dimension) + dt[None] * velocity_gradient
-            djacobian = ddeformation_gradient.determinant()
-            djacobian_bar_new = fraction * djacobian_bar + (1.0 - fraction) * djacobian
-            # jacobian_bar_new = clamp(0.01, 100, jacobian_bar_new)
-
-            multiplier = (djacobian_bar_new / djacobian) ** (1.0 / gradient_dimension)
-            # === split into volumetric + deviatoric ===
-            trL = velocity_gradient.trace() / gradient_dimension
-            dev_l = velocity_gradient - trL * ti.Matrix.identity(float, gradient_dimension)
-
-            # adjust only volumetric part
-            tr_l_new = (multiplier - 1.0) / dt[None] + multiplier * trL
-            updated_velocity_gradient = dev_l + tr_l_new * ti.Matrix.identity(float, gradient_dimension)
-
-            particle[np].velocity_gradient = updated_velocity_gradient
+    for i in range(start_index, end_index):
+        p = material_ids[i]
+        body_id = int(particle[p].bodyID)
+        if int(particle[p].active) == 1 and is_rigid[body_id] == 0:
+            projected, weight_sum = 0.0, 0.0
+            for k in range(node_size[p]):
+                index = p * total_nodes + k
+                node_id = fbar_projection_node(ln_id[index], gnum)
+                if node[node_id, body_id].vol > 0.0 and shapefn[index] > 0.0:
+                    projected += shapefn[index] * node[node_id, body_id].jacobian
+                    weight_sum += shapefn[index]
+            gradient = particle[p].velocity_gradient
+            physical_jacobian = 1.0 + incremental_volume_change(gradient, dt[None])
+            history = particle[p].fbar_volume_change
+            trial = trial_volume_change(history, gradient, dt[None])
+            if not (
+                weight_sum > 0.0
+                and positive_finite(physical_jacobian)
+                and positive_finite(1.0 + history)
+                and positive_finite(1.0 + trial)
+            ):
+                ti.atomic_max(error[None], 1)
+            else:
+                projected = fraction * projected / weight_sum + (1.0 - fraction) * trial
+                if not positive_finite(1.0 + projected):
+                    ti.atomic_max(error[None], 2)
+                else:
+                    updated = corrected_gradient(gradient, history, projected, dt[None])
+                    valid = positive_finite((ti.Matrix.identity(float, gradient.n) + dt[None] * updated).determinant())
+                    for a, b in ti.static(ti.ndrange(gradient.n, gradient.n)):
+                        valid = valid and not ti.math.isnan(updated[a, b]) and not ti.math.isinf(updated[a, b])
+                    if not valid or not positive_finite(particle[p].vol * physical_jacobian):
+                        ti.atomic_max(error[None], 3)
+                    else:
+                        update_material_history(p, physical_jacobian, updated, material, state, dt)
+                        particle[p].vol *= physical_jacobian
+                        particle[p].fbar_volume_change = projected
+                        particle[p].velocity_gradient = updated
 
 
 @ti.kernel
@@ -3758,6 +3808,7 @@ def kernel_update_velocity_gradient(
     ln_id: ti.template(),
     dshapefn: ti.template(),
     node_size: ti.template(),
+    update_volume: ti.template(),
 ):
     for i in range(start_index, end_index):
         np = material_id[i]
@@ -3771,7 +3822,8 @@ def kernel_update_velocity_gradient(
                 dshape_fn = dshapefn[ln]
                 velocity_gradient += outer_product(gv, dshape_fn)
             particle[np].velocity_gradient = truncation(velocity_gradient)
-            particle[np].vol *= mat_props.update_particle_volume(np, velocity_gradient, state_variables, dt)
+            if ti.static(update_volume):
+                particle[np].vol *= mat_props.update_particle_volume(np, velocity_gradient, state_variables, dt)
 
 
 @ti.kernel
@@ -3929,6 +3981,7 @@ def kernel_update_velocity_gradient_2d(
     ln_id: ti.template(),
     dshapefn: ti.template(),
     node_size: ti.template(),
+    update_volume: ti.template(),
 ):
     for i in range(start_index, end_index):
         np = material_id[i]
@@ -3942,7 +3995,8 @@ def kernel_update_velocity_gradient_2d(
                 dshape_fn = dshapefn[ln]
                 velocity_gradient += outer_product2d(gv, dshape_fn)
             particle[np].velocity_gradient = truncation(velocity_gradient)
-            particle[np].vol *= mat_props.update_particle_volume_2d(np, velocity_gradient, state_variables, dt)
+            if ti.static(update_volume):
+                particle[np].vol *= mat_props.update_particle_volume_2d(np, velocity_gradient, state_variables, dt)
 
 
 @ti.kernel
@@ -4056,6 +4110,7 @@ def kernel_update_velocity_gradient_2d_axisy(
     shapefn: ti.template(),
     dshapefn: ti.template(),
     node_size: ti.template(),
+    update_volume: ti.template(),
 ):
     for i in range(start_index, end_index):
         np = material_id[i]
@@ -4078,7 +4133,8 @@ def kernel_update_velocity_gradient_2d_axisy(
                     ]
                 )
             particle[np].velocity_gradient = truncation(velocity_gradient)
-            particle[np].vol *= mat_props.update_particle_volume(np, velocity_gradient, state_variables, dt)
+            if ti.static(update_volume):
+                particle[np].vol *= mat_props.update_particle_volume(np, velocity_gradient, state_variables, dt)
 
 
 @ti.kernel
@@ -4519,207 +4575,6 @@ def calc_deformation_grad_rate(np, total_nodes, node, particle, ln_id, dshapefn,
         deformation_gradient_rate[2, 1] += gv[2] * dshape_fn[1] * dt[None]
         deformation_gradient_rate[2, 2] += gv[2] * dshape_fn[2] * dt[None]
     return deformation_gradient_rate
-
-
-# ========================================================= #
-#               velocity gradient projection                #
-# ========================================================= #
-@ti.kernel
-def kernel_dilatational_velocity_p2g(
-    total_nodes: int,
-    particle_num: int,
-    gnum: ti.types.vector(GlobalVariable.DIMENSION, int),
-    node: ti.template(),
-    particle: ti.template(),
-    ln_id: ti.template(),
-    shapefn: ti.template(),
-    node_size: ti.template(),
-):
-    for np in range(particle_num):
-        body_id = int(particle[np].bodyID)
-        dil_gradv = trace(particle[np].velocity_gradient)
-        volume = particle[np].vol
-        offset = np * total_nodes
-        for ln in range(offset, offset + int(node_size[np])):
-            node_id = ln_id[ln]
-            shape_fn = shapefn[ln]
-            node[node_id, body_id].vol += shape_mapping(shape_fn, volume)
-            node[node_id, body_id].jacobian += shape_mapping(shape_fn, dil_gradv * volume)
-            if (
-                ti.static(GlobalVariable.MPMXPBC)
-                or ti.static(GlobalVariable.MPMYPBC)
-                or ti.static(GlobalVariable.MPMZPBC)
-            ):
-                index = ti.Vector([vectorize_id(node_id, gnum)])
-                if ti.static(GlobalVariable.MPMXPBC):
-                    xindex = -index[0] + gnum[0]
-                    if xindex == 0 or xindex == gnum[0]:
-                        temp_index = index
-                        temp_index[0] = xindex
-                        tide_id = linearize(temp_index, gnum)
-                        node[tide_id, body_id].vol += shape_mapping(shape_fn, volume)
-                        node[tide_id, body_id].jacobian += shape_mapping(shape_fn, dil_gradv * volume)
-                if ti.static(GlobalVariable.MPMYPBC):
-                    yindex = -index[1] + gnum[1]
-                    if yindex == 0 or yindex == gnum[1]:
-                        temp_index = index
-                        temp_index[1] = yindex
-                        tide_id = linearize(temp_index, gnum)
-                        node[tide_id, body_id].vol += shape_mapping(shape_fn, volume)
-                        node[tide_id, body_id].jacobian += shape_mapping(shape_fn, dil_gradv * volume)
-                if ti.static(GlobalVariable.MPMZPBC):
-                    zindex = -index[2] + gnum[2]
-                    if zindex == 0 or zindex == gnum[2]:
-                        temp_index = index
-                        temp_index[2] = zindex
-                        tide_id = linearize(temp_index, gnum)
-                        node[tide_id, body_id].vol += shape_mapping(shape_fn, volume)
-                        node[tide_id, body_id].jacobian += shape_mapping(shape_fn, dil_gradv * volume)
-
-
-@ti.kernel
-def kernel_gradient_velocity_projection_correction_2d(
-    total_nodes: int,
-    start_index: int,
-    end_index: int,
-    gnum: ti.types.vector(GlobalVariable.DIMENSION, int),
-    node: ti.template(),
-    particle: ti.template(),
-    material_id: ti.template(),
-    ln_id: ti.template(),
-    shapefn: ti.template(),
-    node_size: ti.template(),
-    mat_props: ti.template(),
-    state_variables: ti.template(),
-    dt: ti.template(),
-):
-    for i in range(start_index, end_index):
-        np = material_id[i]
-        body_id = int(particle[np].bodyID)
-        velocity_gradient = particle[np].velocity_gradient
-        volume = particle[np].vol
-
-        dil_gradv_bar = 0.0
-        offset = np * total_nodes
-        for ln in range(offset, offset + int(node_size[np])):
-            node_id = ln_id[ln]
-            shape_fn = shapefn[ln]
-            dil_gradv_bar += shape_fn * node[node_id, body_id].jacobian
-        velocity_gradient += 1.0 / 2.0 * (dil_gradv_bar - trace(velocity_gradient)) * DELTA2D
-        pressure_av = mat_props.compute_pressure2d(np, state_variables, velocity_gradient, dt)
-        particle[np].stress = mat_props.compute_shear_stress2d(velocity_gradient)
-
-        for ln in range(offset, offset + int(node_size[np])):
-            node_id = ln_id[ln]
-            shape_fn = shapefn[ln]
-            node[node_id, body_id].pressure += shape_fn * pressure_av * volume
-            if (
-                ti.static(GlobalVariable.MPMXPBC)
-                or ti.static(GlobalVariable.MPMYPBC)
-                or ti.static(GlobalVariable.MPMZPBC)
-            ):
-                index = ti.Vector([vectorize_id(node_id, gnum)])
-                if ti.static(GlobalVariable.MPMXPBC):
-                    xindex = -index[0] + gnum[0]
-                    if xindex == 0 or xindex == gnum[0]:
-                        temp_index = index
-                        temp_index[0] = xindex
-                        tide_id = linearize(temp_index, gnum)
-                        node[tide_id, body_id].pressure += shape_fn * pressure_av * volume
-                if ti.static(GlobalVariable.MPMYPBC):
-                    yindex = -index[1] + gnum[1]
-                    if yindex == 0 or yindex == gnum[1]:
-                        temp_index = index
-                        temp_index[1] = yindex
-                        tide_id = linearize(temp_index, gnum)
-                        node[tide_id, body_id].pressure += shape_fn * pressure_av * volume
-
-
-@ti.kernel
-def kernel_gradient_velocity_projection_correction(
-    total_nodes: int,
-    start_index: int,
-    end_index: int,
-    gnum: ti.types.vector(GlobalVariable.DIMENSION, int),
-    node: ti.template(),
-    particle: ti.template(),
-    material_id: ti.template(),
-    ln_id: ti.template(),
-    shapefn: ti.template(),
-    node_size: ti.template(),
-    mat_props: ti.template(),
-    state_variables: ti.template(),
-    dt: ti.template(),
-):
-    for i in range(start_index, end_index):
-        np = material_id[i]
-        body_id = int(particle[np].bodyID)
-        velocity_gradient = particle[np].velocity_gradient
-        volume = particle[np].vol
-
-        dil_gradv_bar = 0.0
-        offset = np * total_nodes
-        for ln in range(offset, offset + int(node_size[np])):
-            node_id = ln_id[ln]
-            shape_fn = shapefn[ln]
-            dil_gradv_bar += shape_fn * node[node_id, body_id].jacobian
-        velocity_gradient += 1.0 / 3.0 * (dil_gradv_bar - trace(velocity_gradient)) * DELTA
-        pressure_av = mat_props.compute_pressure(np, state_variables, velocity_gradient, dt)
-        particle[np].stress = mat_props.compute_shear_stress(velocity_gradient)
-
-        offset = np * total_nodes
-        for ln in range(offset, offset + int(node_size[np])):
-            node_id = ln_id[ln]
-            shape_fn = shapefn[ln]
-            node[node_id, body_id].pressure += shape_fn * pressure_av * volume
-            if (
-                ti.static(GlobalVariable.MPMXPBC)
-                or ti.static(GlobalVariable.MPMYPBC)
-                or ti.static(GlobalVariable.MPMZPBC)
-            ):
-                index = ti.Vector([vectorize_id(node_id, gnum)])
-                if ti.static(GlobalVariable.MPMXPBC):
-                    xindex = -index[0] + gnum[0]
-                    if xindex == 0 or xindex == gnum[0]:
-                        temp_index = index
-                        temp_index[0] = xindex
-                        tide_id = linearize(temp_index, gnum)
-                        node[tide_id, body_id].pressure += shape_fn * pressure_av * volume
-                if ti.static(GlobalVariable.MPMYPBC):
-                    yindex = -index[1] + gnum[1]
-                    if yindex == 0 or yindex == gnum[1]:
-                        temp_index = index
-                        temp_index[1] = yindex
-                        tide_id = linearize(temp_index, gnum)
-                        node[tide_id, body_id].pressure += shape_fn * pressure_av * volume
-                if ti.static(GlobalVariable.MPMZPBC):
-                    zindex = -index[2] + gnum[2]
-                    if zindex == 0 or zindex == gnum[2]:
-                        temp_index = index
-                        temp_index[2] = zindex
-                        tide_id = linearize(temp_index, gnum)
-                        node[tide_id, body_id].pressure += shape_fn * pressure_av * volume
-
-
-@ti.kernel
-def kernel_pressure_correction(
-    total_nodes: int,
-    particle_num: int,
-    node: ti.template(),
-    particle: ti.template(),
-    ln_id: ti.template(),
-    shapefn: ti.template(),
-    node_size: ti.template(),
-):
-    for np in range(particle_num):
-        body_id = int(particle[np].bodyID)
-        offset = np * total_nodes
-        pressure_bar = 0.0
-        for ln in range(offset, offset + int(node_size[np])):
-            node_id = ln_id[ln]
-            shape_fn = shapefn[ln]
-            pressure_bar += shape_fn * node[node_id, body_id].pressure
-        particle[np].stress -= pressure_bar * EYE
 
 
 # ========================================================= #

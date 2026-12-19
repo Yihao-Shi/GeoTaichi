@@ -1,3 +1,4 @@
+from src.utils.TypeDefinition import real
 from src.mpm.Contact import DEMContact
 from src.mpm.Contact import GeoContact
 from src.mpm.structs.GridNode import ImplicitNodes
@@ -91,9 +92,11 @@ class SceneManager(object):
         self.boundary = None
         self.particle = None
         self.iparticle = None
+        self.fbar_error = None
         self.material = None
         self.element = None
         self.node = None
+        self.grid_velocity_old = None
         self.sparse_grid = None
         self.node_slot_bytes = 0
         self.grid = []
@@ -201,9 +204,6 @@ class SceneManager(object):
         self.check_materials(sims)
         if self.particle is None and sims.max_particle_num > 0:
             ptemp = self.find_particle_class(sims)
-            """ if sims.solver_type == "Explicit":
-                if sims.stabilize == 'F-Bar Method':
-                    ptemp.members.update({"jacobian": float}) """
             if sims.configuration == "TLMPM":
                 ptemp.members.update({"stress": mat2x2 if sims.dimension == 2 else mat3x3})
             if sims.particle_shifting is True:
@@ -224,9 +224,8 @@ class SceneManager(object):
                 )
             self.particle = ptemp.field()
             ti.root.dense(ti.i, sims.max_particle_num).place(self.particle)
-            """ if sims.solver_type == "Explicit":
-                if sims.stabilize == 'F-Bar Method':
-                    kernel_initialize_particle_fbar(self.particle) """
+            if sims.stabilize == "F-Bar Method":
+                self.fbar_error = ti.field(ti.i32, shape=())
             self.material.activate_state_variables(sims)
 
     def activate_material(self, sims: Simulation, material_model, parameters):
@@ -528,10 +527,7 @@ class SceneManager(object):
                     self.child = ti.root.dense(ti.ij, (self.element.gridSum, grid_level))
 
             if sims.stabilize == "F-Bar Method":
-                gtemp.members.update({"jacobian": float})
-            if sims.stabilize == "Displacement F-Bar Method":
-                gtemp.members.update({"vol": float})
-                gtemp.members.update({"jacobian": float, "pressure": float})
+                gtemp.members.update({"jacobian": real, "vol": real})
             if sims.pressure_smoothing == True:
                 if "pressure" not in gtemp.members.keys():
                     gtemp.members.update({"pressure": float})
@@ -541,6 +537,12 @@ class SceneManager(object):
             self.node = gtemp.field()
             self.child.place(self.node)
             self.node.fill(0)
+            if (
+                sims.solver_type == "Explicit"
+                and sims.material_type in ("Solid", "Fluid")
+                and sims.mode in ("Normal", "Lightweight")
+            ):
+                self.grid_velocity_old = ti.Vector.field(sims.dimension, real, shape=self.node.shape)
 
             if (
                 (sims.solver_type == "SemiImplicit" or sims.solver_type == "SemiImplicit_u_p")

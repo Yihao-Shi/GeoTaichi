@@ -89,6 +89,3 @@ class ElementBase(object):
 
     def calculate_characteristic_length(self, *args):
         raise NotImplementedError
-
-    def calc_shape_fn_spline_lower_order(self, *args):
-        raise NotImplementedError

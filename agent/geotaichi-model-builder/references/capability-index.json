@@ -1565,7 +1565,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 276,
+              "line": 278,
               "reader": "get_alternative"
             }
           ]
@@ -2181,16 +2181,6 @@
             {
               "source": "src/mpm/mainMPM.py",
               "line": 84,
-              "reader": "get_alternative"
-            }
-          ]
-        },
-        {
-          "name": "jacobian_clamp",
-          "locations": [
-            {
-              "source": "src/mpm/mainMPM.py",
-              "line": 277,
               "reader": "get_alternative"
             }
           ]
@@ -5225,7 +5215,7 @@
       ],
       "summary": {
         "method_count": 45,
-        "configuration_key_count": 358,
+        "configuration_key_count": 357,
         "example_count": 180
       }
     },
@@ -19301,9 +19291,6 @@
       ],
       "iterative_model": [
         "dem/keys/iterative_model"
-      ],
-      "jacobian_clamp": [
-        "mpm/keys/jacobian_clamp"
       ],
       "k0": [
         "mpm/keys/k0"

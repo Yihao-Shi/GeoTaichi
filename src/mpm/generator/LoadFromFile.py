@@ -548,6 +548,10 @@ class BodyReader(Generator):
             if self.sims.neighbor_detection:
                 # Older coupling files omit these derived fields. Pre-calculation rebuilds them.
                 fields.update((name, name) for name in ("free_surface", "mass_density", "normal") if name in data)
+        if getattr(self.sims, "stabilize", None) == "F-Bar Method":
+            if "fbar_volume_change" not in data:
+                raise ValueError("F-Bar restart lacks cumulative volume history; use a new checkpoint")
+            fields["fbar_volume_change"] = "fbar_volume_change"
         values = {}
         for key, name in fields.items():
             if incompressible and key == "coupling" and key not in data:
@@ -560,6 +564,8 @@ class BodyReader(Generator):
             if value.shape[0] != count:
                 raise ValueError(f"Restart field {key} has the wrong particle count")
             values[key] = value
+        if "fbar_volume_change" in values and np.any(values["fbar_volume_change"] <= -1.0):
+            raise ValueError("F-Bar restart requires positive assumed Jacobians")
         if np.any(values["bodyID"] >= scene.is_rigid.shape[0]):
             raise ValueError("Restart body IDs exceed the allocated bodies")
         if np.any(values["mass"] < 0) or np.any(values["volume"] <= 0):
@@ -630,6 +636,8 @@ class BodyReader(Generator):
                 for name in ("free_surface", "mass_density", "normal"):
                     if name in values:
                         field_from_numpy_prefix(getattr(scene.particle, name), values[name])
+            if "fbar_volume_change" in values:
+                field_from_numpy_prefix(scene.particle.fbar_volume_change, values["fbar_volume_change"])
             for field, value in history_uploads:
                 field.from_numpy(value)
             scene.psize = sizes.copy()

@@ -199,6 +199,15 @@ class ULExplicitEngine(Engine):
 
     def compute_grid_velcity(self, sims: Simulation, scene: SceneManager):
         kernel_compute_grid_velocity(scene.mass_cut_off, scene.node)
+        velocity_old = getattr(scene, "grid_velocity_old", None)
+        if velocity_old is not None and sims.alphaPIC < 1.0:
+            kernel_save_grid_velocity(scene.node, velocity_old)
+
+    def prepare_flip_acceleration(self, sims: Simulation, scene: SceneManager):
+        velocity_old = getattr(scene, "grid_velocity_old", None)
+        if velocity_old is not None and sims.alphaPIC < 1.0:
+            # FLIP includes the net impulse from forces, contact and prescribed velocities.
+            kernel_update_flip_acceleration(scene.node, velocity_old, sims.dt)
 
     def compute_stress_strain(self, sims: Simulation, scene: SceneManager):
         for material_id in range(scene.material.mapping.shape[0] - 1):
@@ -228,107 +237,7 @@ class ULExplicitEngine(Engine):
                 scene.material.stateVars,
             )
 
-    def compute_stress_strain_velocity_projection_2d(self, sims: Simulation, scene: SceneManager):
-        scene.node.vol.fill(0)
-        scene.node.jacobian.fill(0)
-        scene.node.pressure.fill(0)
-        scene.element.calc_shape_fn_spline_lower_order(scene.particleNum, scene.particle)
-        kernel_dilatational_velocity_p2g(
-            scene.element.grid_nodes_lower_order,
-            int(scene.particleNum[0]),
-            scene.element.gnum,
-            scene.node,
-            scene.particle,
-            scene.element.LnID,
-            scene.element.shape_fn,
-            scene.element.node_size,
-        )
-        if self.distributed_mpm is not None:
-            self.distributed_mpm.sum_field(scene.node.jacobian)
-            self.distributed_mpm.sum_field(scene.node.vol)
-        kernel_grid_jacobian(scene.volume_cut_off, scene.is_rigid, scene.node)
-        for material_id in range(scene.material.mapping.shape[0] - 1):
-            start_index = scene.material.mapping[material_id]
-            end_index = scene.material.mapping[material_id + 1]
-            kernel_gradient_velocity_projection_correction_2d(
-                scene.element.grid_nodes_lower_order,
-                start_index,
-                end_index,
-                scene.element.gnum,
-                scene.node,
-                scene.particle,
-                scene.material.materialID,
-                scene.element.LnID,
-                scene.element.shape_fn,
-                scene.element.node_size,
-                scene.material.matProps[material_id + 1],
-                scene.material.stateVars,
-                sims.dt,
-            )
-        if self.distributed_mpm is not None:
-            self.distributed_mpm.sum_field(scene.node.pressure)
-        kernel_grid_pressure_volume(scene.volume_cut_off, scene.is_rigid, scene.node)
-        kernel_pressure_correction(
-            scene.element.grid_nodes_lower_order,
-            int(scene.particleNum[0]),
-            scene.node,
-            scene.particle,
-            scene.element.LnID,
-            scene.element.shape_fn,
-            scene.element.node_size,
-        )
-
-    def compute_stress_strain_velocity_projection(self, sims: Simulation, scene: SceneManager):
-        scene.node.vol.fill(0)
-        scene.node.jacobian.fill(0)
-        scene.node.pressure.fill(0)
-        scene.element.calc_shape_fn_spline_lower_order(scene.particleNum, scene.particle)
-        kernel_dilatational_velocity_p2g(
-            scene.element.grid_nodes_lower_order,
-            int(scene.particleNum[0]),
-            scene.element.gnum,
-            scene.node,
-            scene.particle,
-            scene.element.LnID,
-            scene.element.shape_fn,
-            scene.element.node_size,
-        )
-        if self.distributed_mpm is not None:
-            self.distributed_mpm.sum_field(scene.node.jacobian)
-            self.distributed_mpm.sum_field(scene.node.vol)
-        kernel_grid_jacobian(scene.volume_cut_off, scene.is_rigid, scene.node)
-        for material_id in range(scene.material.mapping.shape[0] - 1):
-            start_index = scene.material.mapping[material_id]
-            end_index = scene.material.mapping[material_id + 1]
-            kernel_gradient_velocity_projection_correction(
-                scene.element.grid_nodes_lower_order,
-                start_index,
-                end_index,
-                scene.element.gnum,
-                scene.node,
-                scene.particle,
-                scene.material.materialID,
-                scene.element.LnID,
-                scene.element.shape_fn,
-                scene.element.node_size,
-                scene.material.matProps[material_id + 1],
-                scene.material.stateVars,
-                sims.dt,
-            )
-        if self.distributed_mpm is not None:
-            self.distributed_mpm.sum_field(scene.node.pressure)
-        kernel_grid_pressure_volume(scene.volume_cut_off, scene.is_rigid, scene.node)
-        kernel_pressure_correction(
-            scene.element.grid_nodes_lower_order,
-            int(scene.particleNum[0]),
-            scene.node,
-            scene.particle,
-            scene.element.LnID,
-            scene.element.shape_fn,
-            scene.element.node_size,
-        )
-
-    def update_velocity_gradient_2d(self, sims: Simulation, scene: SceneManager):
+    def update_velocity_gradient_2d(self, sims: Simulation, scene: SceneManager, update_volume=True):
         for material_id in range(scene.material.mapping.shape[0] - 1):
             start_index = scene.material.mapping[material_id]
             end_index = scene.material.mapping[material_id + 1]
@@ -345,9 +254,10 @@ class ULExplicitEngine(Engine):
                 scene.element.LnID,
                 scene.element.dshape_fn,
                 scene.element.node_size,
+                update_volume,
             )
 
-    def update_velocity_gradient(self, sims: Simulation, scene: SceneManager):
+    def update_velocity_gradient(self, sims: Simulation, scene: SceneManager, update_volume=True):
         for material_id in range(scene.material.mapping.shape[0] - 1):
             start_index = scene.material.mapping[material_id]
             end_index = scene.material.mapping[material_id + 1]
@@ -364,6 +274,7 @@ class ULExplicitEngine(Engine):
                 scene.element.LnID,
                 scene.element.dshape_fn,
                 scene.element.node_size,
+                update_volume,
             )
 
     def update_velocity_gradient_bbar_2d(self, sims: Simulation, scene: SceneManager):
@@ -406,7 +317,7 @@ class ULExplicitEngine(Engine):
                 scene.element.node_size,
             )
 
-    def update_velocity_gradient_axisy_2d(self, sims: Simulation, scene: SceneManager):
+    def update_velocity_gradient_axisy_2d(self, sims: Simulation, scene: SceneManager, update_volume=True):
         for material_id in range(scene.material.mapping.shape[0] - 1):
             start_index = scene.material.mapping[material_id]
             end_index = scene.material.mapping[material_id + 1]
@@ -424,6 +335,7 @@ class ULExplicitEngine(Engine):
                 scene.element.shape_fn,
                 scene.element.dshape_fn,
                 scene.element.node_size,
+                update_volume,
             )
 
     def update_velocity_gradient_bbar_axisy_2d(self, sims: Simulation, scene: SceneManager):
@@ -871,6 +783,7 @@ class ULExplicitEngine(Engine):
             sims.timer.end("Adaptive grid")
 
     def compute_particle_kinematics(self, sims: Simulation, scene: SceneManager):
+        self.prepare_flip_acceleration(sims, scene)
         kernel_kinemaitc_g2p(
             scene.element.grid_nodes,
             sims.alphaPIC,
@@ -976,8 +889,6 @@ class ULExplicitEngine(Engine):
         self.compute_velocity_gradient(sims, scene)
         self.compute_stress_strains(sims, scene)
         # Save the transfer matrix from final grid velocities before G2P moves the particles.
-        if sims.stabilize == "Displacement F-Bar Method":
-            self.calculate_interpolation(sims, scene)
         self.compute_affine_velocity_gradient(sims, scene)
         sims.timer.end("Stress update")
         sims.timer.begin("G2P")
@@ -1140,7 +1051,13 @@ class ULExplicitEngine(Engine):
             scene.material.matProps,
             scene.material.stateVars,
             axisymmetric,
+            scene.is_rigid,
+            scene.fbar_error,
         )
+        if sims.stabilize == "F-Bar Method" and scene.fbar_error[None]:
+            raise SimulationStateError(
+                "F-Bar encountered a nonpositive/nonfinite Jacobian, volume or unsupported particle"
+            )
         sims.timer.end("Stress update")
         sims.timer.begin("P2G-2")
         lightweight_p2g(*transfer, True)
@@ -1159,6 +1076,7 @@ class ULExplicitEngine(Engine):
         self.compute_contact_force_(sims, scene)
         sims.timer.end("Contact & Kinematic boundary")
         sims.timer.begin("G2P")
+        self.prepare_flip_acceleration(sims, scene)
         lightweight_g2p(
             particle_num,
             sims.alphaPIC,

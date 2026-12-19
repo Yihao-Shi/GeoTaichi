@@ -37,7 +37,7 @@ class Simulation(object):
         self.alphaPIC = 0.0
         self.velocity_projection_scheme = None
         self.shape_smooth = 0.0
-        self.fbar_fraction = 0.99
+        self.fbar_fraction = 1.0
         self.max_radius = 0.0
         self.coupling = False
         self.neighbor_detection = False
@@ -578,12 +578,14 @@ class Simulation(object):
             raise SimulationStateError(
                 f"KeyWord:: /stabilize: {stabilize}/ is invalid. The valid type are given as follows: {typelist}"
             )
-        self.stabilize = stabilize
+        self.stabilize = "F-Bar Method" if stabilize == "Displacement F-Bar Method" else stabilize
+        GlobalVariable.BBAR = self.stabilize == "B-Bar Method"
+        GlobalVariable.FBAR = self.stabilize == "F-Bar Method"
 
-        if self.stabilize == "B-Bar Method":
-            GlobalVariable.BBAR = True
-        elif self.stabilize == "F-Bar Method":
-            GlobalVariable.FBAR = True
+    def set_fbar_fraction(self, fraction):
+        if not math.isfinite(fraction) or not 0.0 <= fraction <= 1.0:
+            raise ConfigurationError("fbar_fraction must be finite and in [0, 1]")
+        self.fbar_fraction = fraction
 
     def set_pressure_stabilize_technique(self, stabilize):
         typelist = [None, "FIC"]
@@ -1113,6 +1115,10 @@ class Simulation(object):
         raise SimulationStateError(f"{feature} currently requires: {', '.join(requirements)}")
 
     def validate_configuration(self, require_solver_parameters=True):
+        if self.stabilize == "F-Bar Method":
+            if self.solver_type != "Explicit" or self.configuration != "ULMPM" or self.uses_particle_input():
+                self._raise_unsupported("Zhao F-Bar", ["native explicit ULMPM"])
+            self.set_fbar_fraction(self.fbar_fraction)
         if self.mixed:
             if (
                 self.solver_type != "Implicit"
@@ -1222,8 +1228,6 @@ class Simulation(object):
                     requirements.append("moving_least_square=False")
                 if self.gauss_number > 0 or self.isTHB:
                     requirements.append("gauss_number=0 and set_THB=False")
-                if self.stabilize == "Displacement F-Bar Method":
-                    requirements.append("stabilize=None, 'B-Bar Method', or 'F-Bar Method'")
                 if self.contact_detection not in (None, False, "MPMContact"):
                     requirements.append("MPMContact or no contact")
                 if getattr(self, "ptraction_method", "Stable") != "Stable":
@@ -1283,8 +1287,6 @@ class Simulation(object):
                 self._raise_unsupported("BlockScan sparse_grid", ["moving_least_square=False"])
             if self.gauss_number > 0:
                 self._raise_unsupported("BlockScan sparse_grid", ["gauss_number=0"])
-            if self.stabilize == "Displacement F-Bar Method":
-                self._raise_unsupported("BlockScan sparse_grid", ["stabilize=None, 'B-Bar Method', or 'F-Bar Method'"])
             if self.isTHB:
                 self._raise_unsupported("BlockScan sparse_grid", ["set_THB=False"])
             # Contact and axisymmetry are checked when the adaptive/regular element is known.
@@ -1313,7 +1315,7 @@ class Simulation(object):
             if self.material_type == "TwoPhaseSingleLayer":
                 if self.is_2DAxisy:
                     self._raise_unsupported("Explicit TwoPhaseSingleLayer", ["Cartesian 2D or 3D"])
-                if self.stabilize in ("F-Bar Method", "Displacement F-Bar Method"):
+                if self.stabilize == "F-Bar Method":
                     self._raise_unsupported("Explicit TwoPhaseSingleLayer", ["stabilize=None, or 2D B-Bar Method"])
                 if self.dimension == 3 and self.stabilize == "B-Bar Method":
                     self._raise_unsupported("3D Explicit TwoPhaseSingleLayer", ["stabilize=None"])

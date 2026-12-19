@@ -174,8 +174,6 @@ def test_explicit_affine_saves_matrix_after_stress_before_particle_motion(stabil
         mode="Normal", stabilize=stabilize, timer=SimpleNamespace(begin=lambda *a: None, end=lambda *a: None)
     )
     engine.affine_updating(sims, SimpleNamespace())
-    if stabilize == "Displacement F-Bar Method":
-        callbacks.insert(callbacks.index("compute_affine_velocity_gradient"), "calculate_interpolation")
     assert events == callbacks
 
 

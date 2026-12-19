@@ -257,8 +257,6 @@ class AdaptiveHexahedronElement(HexahedronElement8Nodes):
                     unsupported.append("explicit F-Bar Method")
                 if self.bridging_domain:
                     unsupported.append("BridgingDomain disabled for F-Bar Method")
-            elif sims.stabilize == "Displacement F-Bar Method":
-                unsupported.append("standard F-Bar Method for AdaptiveGrid")
             else:
                 unsupported.append("stabilization disabled except F-Bar Method")
         if sims.gauss_number > 0:

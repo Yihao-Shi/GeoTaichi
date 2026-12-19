@@ -17,6 +17,7 @@ class ParticleCoupling:  # memory usage: 108B
     coupling: ti.u8
     m: real
     vol: real
+    fbar_volume_change: real  # cumulative Jbar - 1
     rad: real
     x: vec3f
     verletDisp: vec3f
@@ -49,6 +50,7 @@ class ParticleCoupling:  # memory usage: 108B
         self.x = float(position)
         self.v = float(velocity)
         self.vol = float(volume)
+        self.fbar_volume_change = 0.0
         self.stress = float(stress)
         self.velocity_gradient = float(velocity_gradient)
         self.fix_v = ti.cast(fix_v, ti.u8)
@@ -61,6 +63,7 @@ class ParticleCoupling:  # memory usage: 108B
         self.bodyID = ti.u8(body_id)
         self.materialID = ti.u8(material_id)
         self.vol = float(particle_volume)
+        self.fbar_volume_change = 0.0
         self.rad = 0.5 * float((particle_volume) ** (1.0 / 3.0))
         self.m = float(particle_volume * density)
         self.x = float(position)

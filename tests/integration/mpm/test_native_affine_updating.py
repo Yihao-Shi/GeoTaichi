@@ -92,6 +92,8 @@ def test_native_affine_uniform_translation(
     mpm.add_boundary_condition()
     mpm.select_save_data(particle=True, grid=False, object=False)
     count = int(mpm.scene.particleNum[0])
+    if solver_type == "Explicit":
+        assert mpm.scene.grid_velocity_old is not None  # alphaPIC can change after setup.
     gradient = np.array([[0.7, 0.2], [-0.1, 0.3]]) if affine_field else np.zeros((2, 2))
     initial_volume = mpm.scene.particle.vol.to_numpy()[:count].copy()
     if affine_field:
