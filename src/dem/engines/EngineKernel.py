@@ -866,7 +866,7 @@ def engine_consol_ss(dt: ti.template(), servo: ti.template(), wall: ti.template(
 
     zforce = 0.5 * (servo[1].get_geometry_force(wall)[2] - servo[0].get_geometry_force(wall)[2])
     xforce = 0.5 * (servo[3].get_geometry_force(wall)[0] - servo[2].get_geometry_force(wall)[0])
-    yforce = 0.5 * (servo[6].get_geometry_force(wall)[1] - servo[5].get_geometry_force(wall)[1])
+    yforce = 0.5 * (servo[5].get_geometry_force(wall)[1] - servo[4].get_geometry_force(wall)[1])
 
     servo[0].update_area(width * depth)
     servo[1].update_area(width * depth)
@@ -928,7 +928,7 @@ def engine_shear_ss(dt: ti.template(), servo: ti.template(), wall: ti.template()
     width, depth, height = engine_update_box_size(servo, wall)
 
     xforce = 0.5 * (servo[3].get_geometry_force(wall)[0] - servo[2].get_geometry_force(wall)[0])
-    yforce = 0.5 * (servo[6].get_geometry_force(wall)[1] - servo[5].get_geometry_force(wall)[1])
+    yforce = 0.5 * (servo[5].get_geometry_force(wall)[1] - servo[4].get_geometry_force(wall)[1])
 
     servo[2].update_area(height * depth)
     servo[3].update_area(height * depth)
