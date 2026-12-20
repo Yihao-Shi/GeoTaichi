@@ -464,6 +464,9 @@ def main() -> int:
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--dt", type=float, default=DT)
     parser.add_argument(
+        "--fbar", action="store_true", help="Enable nodally averaged F-bar for the explicit TET4 sphere."
+    )
+    parser.add_argument(
         "--mesh-generator",
         choices=("gmsh", "delaunay"),
         default="gmsh",
@@ -705,6 +708,7 @@ def main() -> int:
             "SaveInterval": OUTPUT_INTERVAL,
             "SavePath": str(output / "native"),
             "damping": FEM_DAMPING,
+            "fbar": args.fbar,
         },
         log=False,
     )
@@ -1116,6 +1120,7 @@ def main() -> int:
             "density": DENSITY,
             "young_modulus": YOUNG,
             "poisson_ratio": POISSON,
+            "fbar": args.fbar,
             "effective_modulus": YOUNG / (1.0 - POISSON * POISSON),
             "initial_gap": INITIAL_GAP,
             "target_indentation": TARGET_INDENTATION,

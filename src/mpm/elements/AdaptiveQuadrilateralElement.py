@@ -259,8 +259,6 @@ class AdaptiveQuadrilateralElement(QuadrilateralElement4Nodes):
                     unsupported.append("non-axisymmetric F-Bar Method")
                 if self.bridging_domain:
                     unsupported.append("BridgingDomain disabled for F-Bar Method")
-            elif sims.stabilize == "Displacement F-Bar Method":
-                unsupported.append("standard F-Bar Method for AdaptiveGrid")
             else:
                 unsupported.append("stabilization disabled except B-Bar Method or F-Bar Method")
         if sims.gauss_number > 0:
@@ -488,6 +486,7 @@ class AdaptiveQuadrilateralElement(QuadrilateralElement4Nodes):
                 shape_function_z,
                 grad_shape_function_r,
                 grad_shape_function_z,
+                self.bspline_boundary,
             )
             return
         if self.bridging_domain:
@@ -522,6 +521,7 @@ class AdaptiveQuadrilateralElement(QuadrilateralElement4Nodes):
                 shape_function_z,
                 grad_shape_function_r,
                 grad_shape_function_z,
+                self.bspline_boundary,
             )
             return
         if self.strong_hanging_constraint:
@@ -597,6 +597,7 @@ class AdaptiveQuadrilateralElement(QuadrilateralElement4Nodes):
             shape_function_z,
             grad_shape_function_r,
             grad_shape_function_z,
+            self.bspline_boundary,
         )
         if self.strong_hanging_constraint and int(self.hanging_shape_overflow[None]) != 0:
             raise CapacityError(

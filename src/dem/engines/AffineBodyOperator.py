@@ -21,7 +21,6 @@ from src.physics_model.contact_model.ipc.Utilities import (
 )
 
 import os
-import time
 import numpy as np
 import taichi as ti
 from src.utils.TimeIntegration import newmark_acceleration, newmark_parameters, newmark_prediction, newmark_velocity
@@ -87,12 +86,6 @@ class TaichiAffineBodyOperator(object):
         if key not in aliases:
             raise error_type("AffineBody friction_mode must be 'lagged' or " "'fully_implicit'")
         return aliases[key]
-
-    @staticmethod
-    def _coordination_value(value, default=16):
-        if isinstance(value, (list, tuple, np.ndarray)):
-            return max(int(v) for v in value) if len(value) > 0 else int(default)
-        return int(value) if value is not None else int(default)
 
     @staticmethod
     def _property_value(properties, names, default):
@@ -391,6 +384,7 @@ class TaichiAffineBodyOperator(object):
         self.external_generalized_force = ti.Vector.field(3, dtype=float, shape=max(self.control_num, 1))
         joint_capacity = max(self.joint_num, 1)
         self.joint_body = ti.Vector.field(2, dtype=ti.i32, shape=joint_capacity)
+        self.joint_kind = ti.field(dtype=ti.i32, shape=joint_capacity)
         self.joint_anchor_weight = ti.Vector.field(4, dtype=float, shape=(joint_capacity, 2))
         self.joint_axis_weight = ti.Vector.field(4, dtype=float, shape=(joint_capacity, 2))
         self.joint_u_weight = ti.Vector.field(4, dtype=float, shape=(joint_capacity, 2))
@@ -470,9 +464,9 @@ class TaichiAffineBodyOperator(object):
         self._allocate_friction_contact_fields("adjoint_friction_contact")
         self.friction_scale = ti.field(dtype=float, shape=1)
         self.friction_scale[0] = 1.0
-        hash_triplet_capacity = self._estimate_hash_triplet_capacity(sims)
+        hash_triplet_capacity = self._estimate_hash_triplet_capacity()
         self.max_hash_triplets = int(os.environ.get("GT_AFFINE_MAX_HASH_TRIPLETS", str(hash_triplet_capacity)))
-        coo_capacity = 9 * self._estimate_hash_triplet_capacity(sims, safety_factor=1.0, minimum_capacity=1)
+        coo_capacity = 9 * self._estimate_hash_triplet_capacity(coo=True)
         self.max_coo_entries = int(os.environ.get("GT_AFFINE_MAX_COO_ENTRIES", str(max(coo_capacity, 1))))
         if self.max_coo_entries <= 0:
             raise ValueError("AffineBody COO capacity must be positive")
@@ -488,7 +482,7 @@ class TaichiAffineBodyOperator(object):
         # The contact-damping operator is frozen for one Newton solve, so it
         # must persist across matrix resets.  Keep only its upper 3x3 block
         # triplets; the old dense dof-by-dof field wasted quadratic memory.
-        self.contact_damping_capacity = self._estimate_contact_damping_capacity(sims)
+        self.contact_damping_capacity = self._estimate_contact_damping_capacity()
         self.contact_damping_count = ti.field(dtype=ti.i32, shape=())
         self.contact_damping_overflow = ti.field(dtype=ti.i32, shape=())
         self.contact_damping_block_i = ti.field(dtype=ti.i32, shape=self.contact_damping_capacity)
@@ -524,6 +518,50 @@ class TaichiAffineBodyOperator(object):
             raise ValueError("AffineBody joint target angle must be finite")
         self.joint_target_angle[joint_id] = np.deg2rad(target_angle)
 
+    @ti.kernel
+    def set_joint_target_angles(self, ids: ti.types.ndarray(), angles: ti.types.ndarray()):
+        for index in range(ids.shape[0]):
+            self.joint_target_angle[ids[index]] = angles[index] * (np.pi / 180.0)
+
+    def get_joint_states(self):
+        values = np.empty((self.joint_num, 5), dtype=np.float64)
+        if self.joint_num:
+            self._measure_joint_states(values)
+        if not np.isfinite(values).all():
+            raise SimulationStateError("AffineBody joint state is nonfinite")
+        result = dict(zip(("angle", "angular_velocity", "target_angle", "anchor_error", "axis_error"), values.T))
+        result["joint_type"] = np.array(["Revolute", "Fixed", "Spherical"])[self.joint_kind_np[: self.joint_num]]
+        return result
+
+    @ti.kernel
+    def _measure_joint_states(self, values: ti.types.ndarray()):
+        for joint in range(self.joint_num):
+            angle = self._joint_angle_compact(joint, self.y)
+            speed = 0.0
+            anchor = ti.Vector.zero(float, 3)
+            axis = ti.Vector.zero(float, 3)
+            for local in range(8):
+                side, control = local // 4, local % 4
+                body = self.joint_body[joint][side]
+                if body >= 0:
+                    speed += self._joint_angle_gradient_compact(joint, local, self.y).dot(
+                        self.velocity_y[body * 4 + control]
+                    )
+                    sign = 1.0 if side == 0 else -1.0
+                    anchor += sign * self.joint_anchor_weight[joint, side][control] * self.y[body * 4 + control]
+                    axis += sign * self.joint_axis_weight[joint, side][control] * self.y[body * 4 + control]
+            if self.joint_body[joint][1] < 0:
+                anchor -= self.joint_world_anchor[joint]
+                axis -= self.joint_world_axis[joint]
+            values[joint, 0] = angle * (180.0 / np.pi)
+            values[joint, 1] = speed * (180.0 / np.pi)
+            values[joint, 2] = self.joint_target_angle[joint] * (180.0 / np.pi)
+            values[joint, 3] = anchor.norm()
+            values[joint, 4] = axis.norm()
+            if self.joint_kind[joint] != 0:
+                values[joint, 0] = 0.0
+                values[joint, 1] = 0.0
+
     def _allocate_friction_contact_fields(self, prefix):
         fields = {
             "bodies": ti.Vector.field(4, ti.i32),
@@ -532,6 +570,7 @@ class TaichiAffineBodyOperator(object):
             "normal": ti.Vector.field(3, float),
             "hat_rel": ti.Vector.field(3, float),
             "coeff": ti.field(float),
+            "wall": ti.field(ti.i32),
         }
         capacity = self.friction_contact_capacity
         self.friction_contact_paged = ti.lang.impl.current_cfg().arch in (ti.cpu, ti.cuda)
@@ -546,7 +585,7 @@ class TaichiAffineBodyOperator(object):
         for name, field in fields.items():
             setattr(self, f"{prefix}_{name}", field)
 
-    def _estimate_contact_damping_capacity(self, sims):
+    def _estimate_contact_damping_capacity(self):
         """Bound frozen upper 3x3 blocks from configured contact resources."""
         if self.contact_damping_stiffness <= 0.0 or self.levelset_contact:
             return 1
@@ -557,21 +596,17 @@ class TaichiAffineBodyOperator(object):
             self.body_num * max(self.body_num - 1, 0) // 2,
             mesh_candidates,
         )
-        wall_coord = TaichiAffineBodyOperator._coordination_value(sims.wall_coordination_number, self.wall_num)
-        wall_candidates = self.vertex_num * min(max(wall_coord, 0), self.wall_num) if self.wall_num > 0 else 0
+        wall_candidates = self.vertex_num * self.wall_num
         # One projected body pair has 8 affine controls (36 upper blocks);
         # one point-wall stencil has 4 controls (10 upper blocks).
         return max(36 * active_body_pairs + 10 * wall_candidates, 1)
 
     def _estimate_hash_triplet_capacity(
         self,
-        sims,
         *,
         vf_candidate_capacity=None,
         ee_candidate_capacity=None,
-        full_symmetric_input=None,
-        safety_factor=None,
-        minimum_capacity=None,
+        coo=False,
     ):
         """Estimate raw 3x3 block scatters before reduction.
 
@@ -588,16 +623,15 @@ class TaichiAffineBodyOperator(object):
             int(self.neighbor.edge_candidate_capacity if ee_candidate_capacity is None else ee_candidate_capacity),
             0,
         )
-        wall_coord = TaichiAffineBodyOperator._coordination_value(sims.wall_coordination_number, self.wall_num)
-        wall_candidates = self.vertex_num * min(max(wall_coord, 0), self.wall_num) if self.wall_num > 0 else 0
+        # Wall kernels visit every vertex/wall combination.
+        wall_candidates = self.vertex_num * self.wall_num
 
-        # Friction is emitted per four-site stencil (16 affine controls).
-        # One projected body-pair barrier reserves an 8x8 block segment plus
-        # an equally sized in-array Jacobi workspace. A wall point maps to
-        # four controls.
-        four_site_scatter = int(getattr(sims, "affine_contact_block_capacity", 256))
-        if four_site_scatter <= 0:
-            raise ValueError("AffineBody contact block capacity must be positive")
+        # Each of the four sites scatters to four controls. Equal controls
+        # bypass HashTriplet's raw buffer: PT has site multiplicities 1+3,
+        # EE has 2+2. COO still writes every block, including the diagonal.
+        pt_scatter = 16**2 if coo else 16**2 - 4 * (1**2 + 3**2)
+        ee_scatter = 16**2 if coo else 16**2 - 4 * (2**2 + 2**2)
+        # A body pair reserves its 8x8 barrier plus the Jacobi workspace.
         body_pair_scatter = 2 * (2 * 4) ** 2
         one_point_scatter = 4 * 4
         mesh_candidates = vf_candidates + ee_candidates if self.body_num > 1 else 0
@@ -605,8 +639,17 @@ class TaichiAffineBodyOperator(object):
             self.body_num * max(self.body_num - 1, 0) // 2,
             mesh_candidates,
         )
-        mesh_hessian_triplets = active_body_pair_bound * body_pair_scatter + mesh_candidates * four_site_scatter
-        wall_hessian_triplets = 2 * one_point_scatter
+        mesh_hessian_triplets = active_body_pair_bound * body_pair_scatter
+        wall_hessian_triplets = wall_candidates * one_point_scatter
+        if not coo and not self.fully_implicit and not self.levelset_contact:
+            # Lagged friction reuses one segment per body pair, and one
+            # four-control segment per body for all of its wall contacts.
+            mesh_hessian_triplets += active_body_pair_bound * 8 * 7
+            wall_hessian_triplets += min(self.body_num, wall_candidates) * 4 * 3
+        else:
+            if self.body_num > 1:
+                mesh_hessian_triplets += vf_candidates * pt_scatter + ee_candidates * ee_scatter
+            wall_hessian_triplets += wall_candidates * one_point_scatter
         base_triplets_per_body = 52
         levelset_hessian_triplets = 2 * (8 * 8)
         base_triplets = self.body_num * base_triplets_per_body
@@ -624,26 +667,16 @@ class TaichiAffineBodyOperator(object):
         if self.contact_damping_stiffness > 0.0:
             # COO and nonsymmetric HashTriplet store both triangles.  The
             # frozen cache itself stores only the upper triangle.
-            damping_triplets = 2 * self._estimate_contact_damping_capacity(sims)
+            damping_triplets = 2 * self._estimate_contact_damping_capacity()
         estimated = (
             base_triplets
             + joint_triplets
             + mesh_hessian_triplets
-            + wall_candidates * wall_hessian_triplets
+            + wall_hessian_triplets
             + levelset_candidates * levelset_hessian_triplets
             + damping_triplets
         )
-        safety = (
-            float(os.environ.get("GT_AFFINE_HASH_TRIPLET_SAFETY", "1.25"))
-            if safety_factor is None
-            else float(safety_factor)
-        )
-        minimum = 256 if minimum_capacity is None else int(minimum_capacity)
-        if not np.isfinite(safety) or safety < 1.0:
-            raise ValueError("affine HashTriplet safety factor must be finite and >= 1")
-        if minimum <= 0:
-            raise ValueError("affine HashTriplet minimum capacity must be positive")
-        return max(minimum, int(np.ceil(safety * estimated)))
+        return max(estimated, 1)
 
     def bind_coo_matrix(self, coo_matrix):
         if int(coo_matrix.capacity) < self.max_coo_entries:
@@ -929,6 +962,7 @@ class TaichiAffineBodyOperator(object):
         self.joint_num = len(joints)
         capacity = max(self.joint_num, 1)
         self.joint_body_np = np.full((capacity, 2), -1, dtype=np.int32)
+        self.joint_kind_np = np.zeros(capacity, dtype=np.int32)
         self.joint_anchor_weight_np = np.zeros((capacity, 2, 4), dtype=np.float64)
         self.joint_axis_weight_np = np.zeros((capacity, 2, 4), dtype=np.float64)
         self.joint_u_weight_np = np.zeros((capacity, 2, 4), dtype=np.float64)
@@ -972,8 +1006,10 @@ class TaichiAffineBodyOperator(object):
                 raise TypeError("AffineBody joint must be a dictionary")
             joint_type = str(get(spec, ("JointType", "joint_type", "Type"), "Revolute"))
             joint_type = joint_type.strip().replace("_", "").replace("-", "").lower()
-            if joint_type not in ("revolute", "hinge"):
-                raise ValueError("AffineBody currently supports only Revolute joints")
+            kinds = {"revolute": 0, "hinge": 0, "fixed": 1, "spherical": 2, "ball": 2}
+            if joint_type not in kinds:
+                raise ValueError("AffineBody supports Revolute, Fixed, and Spherical joints")
+            self.joint_kind_np[joint_id] = kinds[joint_type]
             body_a = int(get(spec, ("BodyID1", "body_id1", "ParentBodyID")))
             body_b = int(get(spec, ("BodyID2", "body_id2", "ChildBodyID"), -1))
             if body_a < 0 or body_a >= self.body_num:
@@ -982,7 +1018,10 @@ class TaichiAffineBodyOperator(object):
                 raise ValueError(f"AffineBody joint {joint_id} BodyID2 is invalid")
 
             anchor = np.asarray(get(spec, ("WorldAnchor", "world_anchor", "Anchor")), dtype=np.float64).reshape(3)
-            axis = np.asarray(get(spec, ("WorldAxis", "world_axis", "Axis")), dtype=np.float64).reshape(3)
+            axis = np.asarray(
+                get(spec, ("WorldAxis", "world_axis", "Axis"), [0.0, 0.0, 1.0] if kinds[joint_type] else missing),
+                dtype=np.float64,
+            ).reshape(3)
             if not np.all(np.isfinite(anchor)) or not np.all(np.isfinite(axis)):
                 raise ValueError(f"AffineBody joint {joint_id} anchor and axis must be finite")
             axis_norm = float(np.linalg.norm(axis))
@@ -1004,6 +1043,10 @@ class TaichiAffineBodyOperator(object):
             limit_stiffness = float(
                 get(spec, ("LimitStiffness", "limit_stiffness"), base_stiffness if limits is not None else 0.0)
             )
+            if kinds[joint_type] and (
+                motor_stiffness != 0.0 or damping != 0.0 or limits is not None or target_angle != 0.0
+            ):
+                raise ValueError("Motor targets, angle limits, and angular damping require a Revolute joint")
             values = np.array(
                 [
                     base_stiffness,
@@ -1120,6 +1163,7 @@ class TaichiAffineBodyOperator(object):
         self.body_material.from_numpy(body_material_np)
         if self.joint_num > 0:
             self.joint_body.from_numpy(self.joint_body_np)
+            self.joint_kind.from_numpy(self.joint_kind_np)
             self.joint_anchor_weight.from_numpy(self.joint_anchor_weight_np)
             self.joint_axis_weight.from_numpy(self.joint_axis_weight_np)
             self.joint_u_weight.from_numpy(self.joint_u_weight_np)
@@ -2213,6 +2257,8 @@ class TaichiAffineBodyOperator(object):
                         adjoint[component] = self.linear_x[12 * body + 3 * control + component]
                     derivative += adjoint.dot(self._joint_linear_weight(joint_id, 2, angle, local) * residual)
             self.joint_damping_vjp[joint_id] = -self.dt_device[None] * derivative
+            if self.joint_kind[joint_id] != 0:
+                self.joint_damping_vjp[joint_id] = 0.0
 
     def differentiate_step_parameters(self):
         self._differentiate_gravity_parameter()
@@ -2244,15 +2290,29 @@ class TaichiAffineBodyOperator(object):
                 need_matrix,
                 matrix_target,
             )
-            self._scatter_joint_linear_term(
-                joint_id,
-                1,
-                0.0,
-                axis_target,
-                self.scale_device[None] * self.joint_axis_stiffness[joint_id],
-                need_matrix,
-                matrix_target,
-            )
+            if self.joint_kind[joint_id] != 2:
+                self._scatter_joint_linear_term(
+                    joint_id,
+                    1,
+                    0.0,
+                    axis_target,
+                    self.scale_device[None] * self.joint_axis_stiffness[joint_id],
+                    need_matrix,
+                    matrix_target,
+                )
+            if self.joint_kind[joint_id] == 1:
+                target = ti.Vector.zero(float, 3)
+                if body_b < 0:
+                    target = self.joint_world_u[joint_id]
+                self._scatter_joint_linear_term(
+                    joint_id,
+                    2,
+                    0.0,
+                    target,
+                    self.scale_device[None] * self.joint_axis_stiffness[joint_id],
+                    need_matrix,
+                    matrix_target,
+                )
 
     @ti.kernel
     def _assemble_joint_motors(self, need_matrix: ti.template(), matrix_target: ti.template()):
@@ -3232,7 +3292,7 @@ class TaichiAffineBodyOperator(object):
 
     @ti.func
     def _store_lagged_friction_contact(
-        self, bodies, vertices, weights, normal, hat_rel, coeff, count_only: ti.template()
+        self, bodies, vertices, weights, normal, hat_rel, coeff, wall, count_only: ti.template()
     ):
         contact = ti.atomic_add(self.friction_contact_count[0], 1)
         if contact < self.friction_contact_capacity:
@@ -3243,6 +3303,7 @@ class TaichiAffineBodyOperator(object):
                 self.friction_contact_normal[contact] = normal
                 self.friction_contact_hat_rel[contact] = hat_rel
                 self.friction_contact_coeff[contact] = coeff
+                self.friction_contact_wall[contact] = wall
         else:
             self.friction_contact_overflow[0] = 1
 
@@ -3261,6 +3322,7 @@ class TaichiAffineBodyOperator(object):
             self.adjoint_friction_contact_normal[contact] = self.friction_contact_normal[contact]
             self.adjoint_friction_contact_hat_rel[contact] = self.friction_contact_hat_rel[contact]
             self.adjoint_friction_contact_coeff[contact] = self.friction_contact_coeff[contact]
+            self.adjoint_friction_contact_wall[contact] = self.friction_contact_wall[contact]
 
     @ti.kernel
     def device_restore_lagged_friction_for_adjoint(self):
@@ -3278,6 +3340,7 @@ class TaichiAffineBodyOperator(object):
             self.friction_contact_normal[contact] = self.adjoint_friction_contact_normal[contact]
             self.friction_contact_hat_rel[contact] = self.adjoint_friction_contact_hat_rel[contact]
             self.friction_contact_coeff[contact] = self.adjoint_friction_contact_coeff[contact]
+            self.friction_contact_wall[contact] = self.adjoint_friction_contact_wall[contact]
 
     @ti.kernel
     def _initialize_lagged_mesh_friction(
@@ -3324,7 +3387,9 @@ class TaichiAffineBodyOperator(object):
                     )
                     normal_force = ti.max(-2.0 * db * distance, 0.0)
                     coeff = mu * normal_force * 0.25 * self.node_area[vertex_id] * self.scale_device[None]
-                    self._store_lagged_friction_contact(bodies, vertices, weights, normal, hat_rel, coeff, count_only)
+                    self._store_lagged_friction_contact(
+                        bodies, vertices, weights, normal, hat_rel, coeff, -1, count_only
+                    )
 
         for candidate_id in range(edge_candidate_count[None]):
             edge_i = candidate_edge0[candidate_id]
@@ -3373,7 +3438,9 @@ class TaichiAffineBodyOperator(object):
                         * (self.edge_area[edge_i] + self.edge_area[edge_j])
                         * self.scale_device[None]
                     )
-                    self._store_lagged_friction_contact(bodies, vertices, weights, normal, hat_rel, coeff, count_only)
+                    self._store_lagged_friction_contact(
+                        bodies, vertices, weights, normal, hat_rel, coeff, -1, count_only
+                    )
 
     @ti.kernel
     def _initialize_lagged_wall_friction(self, count_only: ti.template()):
@@ -3434,6 +3501,7 @@ class TaichiAffineBodyOperator(object):
                     normal,
                     self.friction_reference_vertex(vertex_id) + self.wall_step_displacement[wall_id],
                     mu * normal_force * self.scale_device[None],
+                    wall_id,
                     count_only,
                 )
 
@@ -4242,8 +4310,7 @@ class TaichiAffineBodyOperator(object):
     def _assemble_fully_implicit_friction(self, need_matrix, assemble_type=MATRIX_COO):
         """Scatter current PT/EE/wall friction residual and Jacobian.
 
-        This is the stable entry point shared by standalone AffineBody and
-        SoftAffine.  The caller must already have reconstructed current/hat
+        The caller must already have reconstructed current/hat
         vertices and refreshed the current broad-phase candidates.
         """
         self._assemble_fully_implicit_pt_friction(
@@ -4288,7 +4355,6 @@ class TaichiAffineBodyOperator(object):
                 storage_target = MATRIX_COO
             else:
                 raise SimulationStateError("Affine contact damping needs a bound COO or HashTriplet " "workspace")
-        tick = time.time()
         self.body_pair_point_type_count.fill(0)
         self.body_pair_edge_type_count.fill(0)
         self._reset_active_body_pairs()
@@ -4328,11 +4394,6 @@ class TaichiAffineBodyOperator(object):
                     int(storage_target),
                     int(matrix_target),
                 )
-        if bool(int(os.environ.get("GT_SOFT_AFFINE_PROFILE", "0"))):
-            ti.sync()
-            now = time.time()
-            print(f"[SoftAffineIPC] affine_collect_barrier_hessian: {now - tick:.6f}s", flush=True)
-            tick = now
         if project_pd is None:
             project_pd = not self.fully_implicit
         self._project_body_pair_segments(
@@ -4340,9 +4401,6 @@ class TaichiAffineBodyOperator(object):
             int(matrix_target),
             bool(project_pd),
         )
-        if bool(int(os.environ.get("GT_SOFT_AFFINE_PROFILE", "0"))):
-            ti.sync()
-            print(f"[SoftAffineIPC] affine_project_barrier_hessian: {time.time() - tick:.6f}s", flush=True)
 
     @ti.kernel
     def _prepare_body_pair_barrier_segments(
@@ -5732,13 +5790,87 @@ class TaichiAffineBodyOperator(object):
             edge_contact,
         )
 
+    @ti.func
+    def _wall_friction_cache_vjp(self, contact, cache_positions):
+        wall = self.friction_contact_wall[contact]
+        vertex = self.friction_contact_vertices[contact][0]
+        body = self.node2body[vertex]
+        adjoint = ti.Vector.zero(float, 3)
+        for control, component in ti.ndrange(4, 3):
+            adjoint[component] += self.basis[vertex, control] * self.linear_x[12 * body + 3 * control + component]
+        value = ti.Vector.zero(float, 12)
+        dhat, kappa = self._pw_dhat(body, wall), self._pw_kappa(body, wall)
+        if self.wall_type[wall] == 0:
+            normal = self.wall_normal[wall]
+            gap = (cache_positions[vertex] - self.wall_point[wall]).dot(normal)
+            _, _, second = self._ipc_barrier_gap(gap, dhat, kappa)
+            projection = ti.Matrix.identity(float, 3) - normal.outer_product(normal)
+            velocity = projection @ ((self.x[vertex] - self.friction_contact_hat_rel[contact]) / self.dt_device[None])
+            unit_force = ipc_friction_f1_over_speed(velocity.norm(), self.epsv) * velocity
+            scale = self.friction_scale[0] * self._pw_mu(body, wall) * self.node_area[vertex] * self.scale_device[None]
+            for component in ti.static(range(3)):
+                value[component] = scale * second * adjoint.dot(unit_force) * normal[component]
+        else:
+            distance2, gradient, hessian, _ = point_triangle_distance_grad_hess(
+                cache_positions[vertex], self.wall_v0[wall], self.wall_v1[wall], self.wall_v2[wall]
+            )
+            positions, references, seed = (
+                ti.Vector.zero(float, 12),
+                ti.Vector.zero(float, 12),
+                ti.Vector.zero(float, 12),
+            )
+            for component in ti.static(range(3)):
+                positions[component] = self.x[vertex][component]
+                references[component] = self.friction_contact_hat_rel[contact][component]
+                seed[component] = adjoint[component]
+                positions[3 + component], references[3 + component] = (
+                    self.wall_v0[wall][component],
+                    self.wall_v0[wall][component],
+                )
+                positions[6 + component], references[6 + component] = (
+                    self.wall_v1[wall][component],
+                    self.wall_v1[wall][component],
+                )
+                positions[9 + component], references[9 + component] = (
+                    self.wall_v2[wall][component],
+                    self.wall_v2[wall][component],
+                )
+            _, first, _ = ipc_barrier_distance2_terms(distance2, dhat * dhat, kappa)
+            normal_force = -2.0 * ti.sqrt(ti.max(distance2, 1e-300)) * first
+            coefficient = self.friction_scale[0] * self.friction_contact_coeff[contact]
+            coefficient_gradient = ti.Vector.zero(float, 12)
+            if normal_force > 0.0:
+                coefficient_gradient = (
+                    coefficient
+                    / normal_force
+                    * ipc_barrier_force_magnitude_gradient(distance2, gradient, dhat, 0.0, kappa, 0)
+                )
+            full = -ipc_lagged_friction_cache_vjp(
+                positions,
+                references,
+                seed,
+                distance2,
+                gradient,
+                hessian,
+                coefficient,
+                coefficient_gradient,
+                self.dt_device[None],
+                self.epsv,
+                False,
+            )
+            for component in ti.static(range(3)):
+                value[component] = full[component]
+        return value
+
     @ti.kernel
     def device_propagate_mesh_friction_cache(self, cache_positions: ti.template(), rhs: ti.template()):
         for contact in range(self.friction_contact_count[0]):
             bodies = self.friction_contact_bodies[contact]
             vertices = self.friction_contact_vertices[contact]
             value = ti.Vector.zero(float, 12)
-            if bodies[0] == bodies[1]:
+            if self.friction_contact_wall[contact] >= 0:
+                value = self._wall_friction_cache_vjp(contact, cache_positions)
+            elif bodies[0] == bodies[1]:
                 value = self._mesh_friction_cache_vjp(contact, cache_positions, True)
             else:
                 value = self._mesh_friction_cache_vjp(contact, cache_positions, False)

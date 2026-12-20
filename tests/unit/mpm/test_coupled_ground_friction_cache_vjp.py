@@ -32,14 +32,16 @@ def _force_contraction(ipc: ti.template(), point: ti.types.vector(3, ti.f64)) ->
 
 def test_coupled_ground_cache_and_zero_coefficient_vjp():
     from src.mpm.generator.Ground import Ground
-    from src.mpm.soft_particle.IPCMPM import IPCMPM
+    from src.mpm.engines.IPCOperator import IPCOperator
     from src.physics_model.contact_model.ipc.Barrier import Barrier
     from src.physics_model.contact_model.ipc.Friction import Friction
 
     ti.reset()
     ti.init(arch=ti.cpu, default_fp=ti.f64, offline_cache=False, cpu_max_num_threads=1)
-    ipc = object.__new__(IPCMPM)
+    ipc = object.__new__(IPCOperator)
     mpm = SimpleNamespace(dt=0.001)
+    mpm.TIdt = ti.field(ti.f64, shape=())
+    mpm.TIdt[None] = mpm.dt
     ipc.mpm = mpm
     ipc.ground = Ground()
     ipc.ground.append([0, 0, 0], [0, 0, 1])

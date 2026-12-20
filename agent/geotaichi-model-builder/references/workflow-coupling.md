@@ -1,5 +1,9 @@
 # MPDEM, CFDEM, and Coupled Workflow Profile
 
+For ordinary examples, define the complete model directly in one Python script;
+keep evaluation separate and do not create JSON configuration or README sidecars.
+Contract-driven assets below are for explicitly requested SolverJob integration.
+
 ## Contents
 
 1. Ownership
@@ -40,7 +44,8 @@ must be fully configured before allocation/build/run. Check whether a facade
 call forwards to both sub-solvers or belongs only to the coupling layer. Avoid
 duplicated allocation or setup.
 
-Use `assets/mpdem_model_template.py` for a new Lagrangian MPDEM model. The
+For an explicitly requested SolverJob bundle, use `assets/mpdem_model_template.py`
+for Lagrangian MPDEM. Ordinary examples define their setup directly in Python. The
 older `assets/coupled_model_template.py` remains a generic compatibility
 scaffold and must not be treated as evidence that MPDEM and CFDEM dictionaries
 are interchangeable.
@@ -92,8 +97,8 @@ The coupled facade can detect a DEM-owned LSMPM soft/rigid scene and route to
 its dedicated runner. This query is orchestration, not configuration. Build the
 DEM LSMPM scene correctly, keep the ordinary MPM allocation empty where the
 route requires it, install recorder/output through the public workflow, and use
-the critical-timestep check. Mixed soft--AffineBody IPC has separate implicit
-solver/contact ownership and backend restrictions.
+the critical-timestep check. Soft-particle motion and contact use the explicit
+LSMPM route.
 
 ## 6. Validation
 
@@ -187,8 +192,10 @@ Validation must exercise both broad phases, equal-and-opposite transfer,
 history across rebuild, material-id/body-id property lookup, overflow, and the
 minimum MPM/FEM/contact timestep.
 
-For implicit IPC, configure both children as implicit, select
-`mpm_backend="Direct"` with `configuration="ULMPM"`, and choose Neo-Hookean
+For implicit IPC, set `contact_coordination_number` in `memory_allocate`.
+The IPC budget is the number of selected FEM boundary facets times the
+coordination number, rounded up. Configure both children as implicit, select
+particle-coordinate MPM input with `configuration="ULMPM"`, and choose Neo-Hookean
 elasticity, finite-strain Drucker--Prager, or associated
 finite-strain von Mises on the MPM side. Then call
 `choose_contact_model("BarrierIPC", dhat=..., kappa=...,
@@ -219,11 +226,21 @@ For constant-angle DP, von Mises or MCC continuum Direct MPM--ABD, use
 call `trajectory.backward({...})`. MPM seeds use particle `position`, `velocity`,
 `acceleration` and plastic state names; ABD seeds use `affine_position` and
 `affine_velocity`, shaped `(4 * body_count, 3)`. This fixed-step mesh BarrierIPC
-path requires retries disabled and ABD `newmark=[1, 0.5, 1]`. It reverses every
+path requires retries disabled, `friction_relaxation=1.0` and ABD `newmark=[1, 0.5, 1]`. It reverses every
 executed friction outer solve and differentiates the normal, closest weights
 and normal-load cache refresh across frames, at fixed contact branches and
 iteration counts. See the
 [trajectory API and limits](../../../src/mpdem/README.md#continuum-mpm--abd-trajectory-adjoints).
+For forward runs with driven joints, `coupling.run(preintegration_function=drive)`
+calls `drive(system)` before each attempted step. Compute targets from
+`system.mpm.time + system.mpm.dt` so bounded timestep retries use the correct
+endpoint; callback side effects are not rolled back. Postprocessing sees only
+accepted states. This callback does not add variable-timestep adjoint support.
+In postprocessing, `modify_parameters(SimulationTime=duration, Timestep=...)`
+sets the next Direct MPM--ABD step and synchronizes its child timestep settings.
+Converged forward plastic runs may select `friction_relaxation` in `(0, 1]`;
+values below one use a CCD-limited backstep before refreshing friction and are
+explicitly unsupported by the trajectory-adjoint API.
 Von Mises accepts optional `HardeningModulus`. These plastic models require
 Direct ULMPM and cannot be combined with standalone child IPC. Continuum
 Direct MPM--ABD uses physical residual Newton/BiCGSTAB for associated and
@@ -252,11 +269,10 @@ The DEM-style explicit branch remains 3D only.
 
 All lagged-friction routes retain frozen data through a complete inner solve,
 refresh once, and evaluate an unapplied, unclamped correction probe. Direct MPM
-uses the shared `src/mpm/engines/direct/Convergence.py` measure in native IPC,
+uses the shared `src/mpm/engines/Convergence.py` measure in native IPC,
 FEM--MPM, IGA--MPM, and MPM--ABD: particle motion, grid-spacing-scaled gradient,
 and axisymmetric hoop increment. FEM measures physical nodes; ABD measures
-physical surface vertices. SoftParticle--ABD also measures soft-point gradients
-with world-space template scaling. Force-based routes retain their first force
+physical surface vertices. Force-based routes retain their first force
 reference across friction refreshes, resetting it per attempt. Nonassociated DP
 requires force, correction, prescribed motion, and contact convergence together,
 including after friction refresh; terminal inexact corrections need strict

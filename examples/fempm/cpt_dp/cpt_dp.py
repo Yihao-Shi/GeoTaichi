@@ -377,7 +377,6 @@ def configure_direct_axisymmetric_mpm(
     grid_size = realized_grid_size(resolution_scale)
     mpm.set_configuration(
         dimension=2,
-        mpm_backend="Direct",
         solver_type="Implicit",
         configuration="ULMPM",
         domain=list(DOMAIN),
@@ -428,7 +427,7 @@ def configure_direct_axisymmetric_mpm(
     )
     mpm.add_engine()
     particle_ids, surface_area = axisymmetric_surface_pressure_particles(body.bodies["cpt_soil"]["points"], grid_size)
-    mpm.enginer.init_particle_pressure(particle_ids, [0.0, -SURFACE_PRESSURE], surface_area)
+    mpm.enginer.particle_scene.init_particle_pressure(particle_ids, [0.0, -SURFACE_PRESSURE], surface_area)
     return grid_size, particle_count
 
 
@@ -681,10 +680,10 @@ def main():
     model.memory_allocate(
         {
             "max_particle_number": particle_count,
-            "contact_coordination_number": 4 if implicit else 8,
-            "max_contact_pairs": max(32_768, 4 * particle_count),
-            "max_point_triangle_pairs": 1 if implicit else max(32_768, 4 * particle_count),
-            "max_point_edge_pairs": max(32_768, 4 * particle_count) if implicit else 1,
+            "contact_coordination_number": (
+                max(32_768, 4 * particle_count) / len(model.surface_faces) if implicit else 8
+            ),
+            **({} if implicit else {"max_contact_pairs": max(32_768, 4 * particle_count)}),
             "max_facet_cell_pairs": 1 if implicit else 8_192,
         }
     )
@@ -707,9 +706,9 @@ def main():
         history = []
         model.add_essentials()
         initial_deformation = axisymmetric_initial_deformation_gradient(
-            model.mpm.enginer.particle.x.to_numpy()[:particle_count]
+            model.mpm.enginer.particle_scene.particle.x.to_numpy()[:particle_count]
         )
-        model.mpm.enginer.F0.from_numpy(initial_deformation)
+        model.mpm.enginer.particle_scene.F0.from_numpy(initial_deformation)
 
         def sample_cpt(engine):
             reaction = engine.fem.state.reaction.to_numpy()

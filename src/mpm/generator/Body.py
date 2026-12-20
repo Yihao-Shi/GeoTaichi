@@ -109,7 +109,7 @@ class Body:
             self.bodies[name].update({"boundary_ids": np.asarray(boundary_ids, dtype=np.int32)})
         if surface_measure is not None:
             # Validation and the per-particle/per-boundary selection are kept
-            # in MPMSolver.build_surface_node(), where the final boundary IDs
+            # in ParticleScene.build_surface_node(), where the final boundary IDs
             # are known.  Preserve the original array here without silently
             # collapsing a one-element vector to a scalar.
             self.bodies[name]["surface_measure"] = np.asarray(surface_measure, dtype=np.float64)

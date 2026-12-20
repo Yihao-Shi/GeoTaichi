@@ -272,7 +272,7 @@ class Simulation(object):
         self.validate_configuration()
         direct_affine_ipc = (
             dsims.scheme == "AffineBody"
-            and msims.is_direct_backend()
+            and msims.uses_particle_input()
             and msims.solver_type == "Implicit"
             and msims.ipc_contact
         )

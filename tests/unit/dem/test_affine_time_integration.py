@@ -18,6 +18,7 @@ def build_body(
     friction_mode="lagged",
     viscous_friction=0.0,
     joint_damping=None,
+    joint=None,
 ):
     from geotaichi import DEM, polyhedron
 
@@ -49,8 +50,8 @@ def build_body(
             surface_node_number=16,
             body_coordination_number=2,
             wall_coordination_number=1,
-            max_point_triangle_pairs=128,
-            max_edge_edge_pairs=512,
+            point_triangle_coordination_number=128 / (16 if pair else 8),
+            edge_edge_coordination_number=512 / (16 if pair else 8),
         ),
         log=False,
     )
@@ -87,6 +88,8 @@ def build_body(
                 Damping=joint_damping,
             )
         )
+    if joint is not None:
+        dem.add_joint(joint)
     dem.add_essentials()
     dem.enginer.initialize(dem.sims, dem.scene)
     return dem

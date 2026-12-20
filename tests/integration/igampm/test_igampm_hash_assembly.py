@@ -31,12 +31,12 @@ def _assert_same_vector(label, raw, reduced, atol=1.0e-8):
 
 def _check_mpm_ul_assembly(output_path):
     from src.mpm.generator.Body import Body
-    from src.mpm.engines.direct.ImplicitULMPM import ImplicitULMPM
+    from src.mpm.engines.ULFiniteStrainOperator import ULFiniteStrainOperator
     from src.mpm.boundaries.BoundaryCondition import DirichletBoundary
 
     body = Body()
     body.add_rectangle([0.11, 0.11], [0.31, 0.31], 0.1, ppc=1)
-    mpm = ImplicitULMPM(
+    mpm = ULFiniteStrainOperator(
         domain=[0.4, 0.4],
         dx=0.1,
         dt=1.0e-3,
@@ -96,8 +96,8 @@ def _check_mpm_ul_assembly(output_path):
     reduced = mpm.hash_matrix.to_scipy(mpm.active_dof // config.DIM).tocsr()
     reduced_rhs = mpm.rhs.to_numpy()[: mpm.active_dof]
 
-    _assert_same_matrix("ImplicitULMPM block hash assembly", raw, reduced)
-    _assert_same_vector("ImplicitULMPM block hash rhs", raw_rhs, reduced_rhs)
+    _assert_same_matrix("ULFiniteStrainOperator block hash assembly", raw, reduced)
+    _assert_same_vector("ULFiniteStrainOperator block hash rhs", raw_rhs, reduced_rhs)
 
 
 def _check_iga_assembly(output_path):

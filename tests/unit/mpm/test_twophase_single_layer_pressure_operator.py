@@ -42,6 +42,22 @@ from src.mpm.structs.ParticleCloudTwoPhase2D import ParticleCloudTwoPhase2D
 pytestmark = [pytest.mark.unit, pytest.mark.mpm, pytest.mark.assembly, pytest.mark.cpu]
 
 
+def test_axisymmetric_particle_pressure_retains_signed_history(taichi_runtime):
+    from src.mpm.structs.ParticleCloudTwoPhase2DAxisy import ParticleCloudTwoPhase2DAxisy
+
+    particle = ParticleCloudTwoPhase2DAxisy.field(shape=1)
+    particle.pressure[0] = -10000.0
+
+    @ti.kernel
+    def update(beta: float, increment: float):
+        particle[0]._update_particle_pressure(beta, increment)
+
+    update(0.5, -20000.0)
+    assert particle.pressure[0] == pytest.approx(-25000.0)
+    update(1.0, 30000.0)
+    assert particle.pressure[0] == pytest.approx(5000.0)
+
+
 @ti.kernel
 def update_single_point_twophase_particle(dt: ti.template(), particle: ti.template()):
     particle[0]._update_particle_state(

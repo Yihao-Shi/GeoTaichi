@@ -41,8 +41,21 @@ PCG uses device Cholesky, while exact-adjoint BiCGSTAB uses pivoted device LU.
 The complete mixed-contact matrix and the configured convergence tests remain
 unchanged; this preconditioner does not decouple the physical solve.
 
+FEM--ABD shares the ABD Revolute/Fixed/Spherical joint model. Its supported
+`differentiable(steps)` tape records motor targets per step, restores current
+targets after backward replay, and returns time-indexed target gradients in
+radians and degrees. See the [joint/control contract](../dem/README.md#robot-control-and-differentiable-trajectories)
+for units, shapes and the independent-command derivative convention.
+
 Thus “soft particle” describes a contact role, not a new bulk element. Its
 bulk response is still determined by the FEM row selected above.
+
+`FEDEM.set_solver({... , "fbar": True})` forwards the optional, default-off
+[nodal F-bar correction](../fem/README.md#nodal-f-bar-for-nearly-incompressible-tetrahedra)
+to explicit 3D Neo-Hookean TET4 bodies. The Hertz example exposes it as
+`--fbar`. Implicit AffineBody IPC and other FEM formulations reject this option.
+Checkpoints record `fem_fbar` and require the same switch when restored;
+checkpoints written before this option are treated as F-bar off.
 
 ## Package layout
 
@@ -63,470 +76,352 @@ bulk response is still determined by the FEM row selected above.
 
 ## FEDEM coupling theory log
 
-### 1. Deforming FEM interface
+### 1. Interface balance and child continua
 
-For an oriented FEM boundary triangle with current vertices
-$`\boldsymbol{x}_0,\boldsymbol{x}_1,\boldsymbol{x}_2`$, define
-
-```math
-\boldsymbol{a}
-=
-(\boldsymbol{x}_1-\boldsymbol{x}_0)
-\times
-(\boldsymbol{x}_2-\boldsymbol{x}_0),
-```
+Each child retains its mass balance, constitutive law and bulk discretization:
+[FEM](../fem/README.md), [MPM](../mpm/README.md) and
+[rigid/affine DEM](../dem/README.md). Coupling adds interface traction and its
+reaction, not a second bulk material. Contact is unilateral, with the normal
+pointing from the target surface towards the contacting sample. Initial gaps
+must satisfy the selected penalty or strictly feasible IPC model. Prescribed
+boundary motion is applied consistently with the child’s time discretization.
 
 ```math
-A_f=\frac{1}{2}\|\boldsymbol{a}\|,
-\qquad
-\boldsymbol{n}_f=\frac{\boldsymbol{a}}{\|\boldsymbol{a}\|}.
+\boldsymbol t_A+\boldsymbol t_B=\boldsymbol0 \tag{FEDEM-1}
 ```
 
-The current lumped surface measure of FEM node $`i`$ is
+Here $`\boldsymbol t_A,\boldsymbol t_B`$ are the two interface tractions in one spatial frame, per common interface measure. Integrating with compatible interpolation gives discrete action–reaction; external walls instead supply an external reaction.
+
+<a id="2-explicit-spheretriangle-discretization"></a>
+
+### 2. Explicit sphere–triangle geometry and force transfer
+
+A finite-radius sample contacts the current FEM boundary. Deforming faces
+must remain nondegenerate and consistently oriented. The face-plane model
+below uses overlap area to account for a finite triangle; it is different
+from closest-feature point IPC.
 
 ```math
-A_i=\frac{1}{3}\sum_{f\ni i}A_f.
+\boldsymbol n_f=\frac{(\boldsymbol x_1-\boldsymbol x_0)\times(\boldsymbol x_2-\boldsymbol x_0)}{\|(\boldsymbol x_1-\boldsymbol x_0)\times(\boldsymbol x_2-\boldsymbol x_0)\|} \tag{FEDEM-2}
 ```
 
-This measure converts a contact traction scale into a nodal force for
-node--wall and node--level-set coupling. Point--triangle and edge--edge IPC
-instead use the primitive measures associated with their closest-feature
-stencils. The scalar force laws are maintained in the
-[shared contact-model theory](../physics_model/contact_model/README.md).
-
-### 2. Explicit sphere--triangle coupling
-
-Let a DEM sphere have center $`\boldsymbol{x}_p`$, radius $`R_p`$, translational
-velocity $`\boldsymbol{v}_p`$, and angular velocity
-$`\boldsymbol{\omega}_p`$. For a FEM face with centroid
+Here $`\boldsymbol x_0,\boldsymbol x_1,\boldsymbol x_2`$ are current FEM face vertices and $`\boldsymbol n_f`$ its outward unit normal. The face area is half the denominator.
 
 ```math
-\boldsymbol{x}_f
-=\frac{\boldsymbol{x}_0+\boldsymbol{x}_1+\boldsymbol{x}_2}{3},
+d=(\boldsymbol x_p-\boldsymbol x_f)\cdot\boldsymbol n_f \tag{FEDEM-3}
 ```
 
-the oriented plane distance, gap, and projected sphere center are
+Here $`\boldsymbol x_p`$ is sample center and $`\boldsymbol x_f`$ the face centroid; $`d`$ is signed center-to-plane distance.
 
 ```math
-d=(\boldsymbol{x}_p-\boldsymbol{x}_f)\cdot\boldsymbol{n}_f,
-\qquad
-g=d-R_p,
+g=d-R_p \tag{FEDEM-4}
 ```
+
+Here $`R_p`$ is sample radius and $`g`$ surface gap, negative in penalty penetration. MPM samples have no independent rigid contact rotation; DEM spheres do.
 
 ```math
-\boldsymbol{x}_q
-=\boldsymbol{x}_p-d\boldsymbol{n}_f.
+\boldsymbol x_q=\boldsymbol x_p-d\boldsymbol n_f \tag{FEDEM-5}
 ```
 
-When $`0<d<R_p`$, the sphere--plane intersection circle has radius
+Here $`\boldsymbol x_q`$ is the projection onto the supporting face plane. Its barycentric coordinates are used for FEM reaction distribution when the projection is interior.
 
 ```math
-r_c=\sqrt{R_p^2-d^2}.
+r_c=\sqrt{R_p^2-d^2}\quad(0<d<R_p) \tag{FEDEM-6}
 ```
 
-Let $`\mathcal{D}(\boldsymbol{x}_q,r_c)`$ be its disk in the face plane. The
-finite-face contact fraction is
+Here $`r_c`$ is sphere–plane intersection-disk radius. This geometric branch is only defined in its stated range.
 
 ```math
-\chi
-=\frac{
-\mathrm{area}
-\left[
-\mathcal{D}(\boldsymbol{x}_q,r_c)
-\cap
-\triangle(\boldsymbol{x}_0,\boldsymbol{x}_1,\boldsymbol{x}_2)
-\right]
-}{
-\pi r_c^2
-}.
+\chi=\frac{\operatorname{area}(\mathcal D(\boldsymbol x_q,r_c)\cap\triangle_f)}{\pi r_c^2} \tag{FEDEM-7}
 ```
 
-The symmetric contact point and relative contact velocity are
+Here $`\mathcal D`$ is the disk in the face plane and $`\triangle_f`$ the finite triangle. $`\chi\in[0,1]`$ multiplies the scalar contact-law resultant; it is a geometric overlap fraction.
+
+The overlap fraction scales the selected force law. Before evaluating its relative velocity, locate the contact point on the normal segment and the FEM reaction weights:
 
 ```math
-\boldsymbol{x}_c
-=\boldsymbol{x}_q+\frac{g}{2}\boldsymbol{n}_f,
+\boldsymbol x_c=\boldsymbol x_q+\tfrac12g\boldsymbol n_f \tag{FEDEMX-1}
 ```
+
+Here $`\boldsymbol x_q`$ projected sphere center, $`g`$ signed surface gap and $`\boldsymbol n_f`$ face normal. This common point determines the rigid force arm where the sample has rotation.
 
 ```math
-\boldsymbol{v}_{rel}
-=
-\boldsymbol{v}_p
-+\boldsymbol{\omega}_p
-\times(\boldsymbol{x}_c-\boldsymbol{x}_p)
--\frac{\boldsymbol{v}_0+\boldsymbol{v}_1+\boldsymbol{v}_2}{3}.
+\lambda_a=\frac{\operatorname{area}\triangle(\boldsymbol x_q,\boldsymbol x_b,\boldsymbol x_c)}{A_f} \tag{FEDEMX-2}
 ```
 
-Let the shared Linear or Hertz--Mindlin law return
-$`\boldsymbol{F}_n+\boldsymbol{F}_t`$. The force applied to the sphere is
+Here $`a,b,c`$ are distinct face-vertex labels and $`A_f`$ current triangle area; the vertex with label $`c`$ in this formula is unrelated to the contact-point subscript. Cyclic permutation gives all three area coordinates. They sum to one for an interior projection.
 
 ```math
-\boldsymbol{F}_p
-=\chi(\boldsymbol{F}_n+\boldsymbol{F}_t).
+\boldsymbol v_{rel}=\boldsymbol v_p+\boldsymbol\omega_p\times(\boldsymbol x_c-\boldsymbol x_p)-\tfrac13\sum_{a=0}^2\boldsymbol v_a \tag{FEDEM-8}
 ```
 
-For an interior projection, define the area coordinates
+Here $`\boldsymbol x_c`$ is the selected common contact point, $`\boldsymbol v_a`$ FEM vertex velocity and $`\boldsymbol v_p,\boldsymbol\omega_p`$ sample translational/angular velocity. Set the angular term to zero for an MPM point. This explicit branch uses face-centroid velocity, not barycentric velocity.
 
 ```math
-\lambda_0
-=\frac{
-\mathrm{area}
-\triangle(\boldsymbol{x}_q,\boldsymbol{x}_1,\boldsymbol{x}_2)
-}{A_f},
+\boldsymbol F_p=\chi(\boldsymbol F_n+\boldsymbol F_t) \tag{FEDEM-9}
 ```
+
+Here $`\boldsymbol F_n,\boldsymbol F_t`$ are the shared normal and tangential law forces on the sample, evaluated from gap and relative velocity. Their closures and history return are derived in the [contact-law theory](../physics_model/contact_model/README.md).
 
 ```math
-\lambda_1
-=\frac{
-\mathrm{area}
-\triangle(\boldsymbol{x}_q,\boldsymbol{x}_0,\boldsymbol{x}_2)
-}{A_f},
-\qquad
-\lambda_2
-=\frac{
-\mathrm{area}
-\triangle(\boldsymbol{x}_q,\boldsymbol{x}_0,\boldsymbol{x}_1)
-}{A_f}.
+\boldsymbol f_a^F=-\lambda_a\boldsymbol F_p \tag{FEDEM-10}
 ```
 
-Then $`\lambda_0+\lambda_1+\lambda_2=1`$ and the FEM reactions are
+Here $`\lambda_a`$ is the projected point’s triangle area coordinate and $`\boldsymbol f_a^F`$ the FEM reaction. For an interior projection the weights sum to one, so reactions sum to the opposite sample force. Exterior disk overlap uses the implemented absolute-area extension without renormalization; that extension does not have the same partition-of-unity guarantee.
 
 ```math
-\boldsymbol{f}_a^F=-\lambda_a\boldsymbol{F}_p,
-\qquad
-\sum_{a=0}^{2}\boldsymbol{f}_a^F=-\boldsymbol{F}_p.
+\boldsymbol\tau_p=(\boldsymbol x_c-\boldsymbol x_p)\times\boldsymbol F_p \tag{FEDEM-11}
 ```
 
-The rigid-particle torque is
+Here $`\boldsymbol\tau_p`$ is DEM sphere torque about its center. Using the contact arm is necessary even when the FEM child has only translational nodes.
+
+Sum the transferred forces to check the interface resultant:
 
 ```math
-\boldsymbol{\tau}_p
-=(\boldsymbol{x}_c-\boldsymbol{x}_p)
-\times\boldsymbol{F}_p.
+\sum_i\boldsymbol f_i^{sample}+\sum_a\boldsymbol f_a^F=\boldsymbol0 \tag{FEDEMX-3}
 ```
 
-Thus an interior contact transfers equal and opposite linear momentum and the
-finite contact arm supplies the particle moment. If the projected center lies
-outside the triangle while the intersection disk still overlaps it, absolute
-subtriangle areas extend these weights without renormalization; this is a
-finite-face edge convention rather than barycentric interpolation.
+Here the sample force is either deposited to MPM grid nodes or retained on a rigid child. This identity follows from the two interpolation partitions for interior projections; the exterior absolute-area extension has the limitation stated above.
 
-### 3. FEM--LSDEM signed-distance coupling
+<a id="3-fem--lsdem-signed-distance-coupling"></a>
 
-Let an LSDEM rigid body have center $`\boldsymbol{c}`$, rotation
-$`\boldsymbol{R}`$, and body-frame signed-distance interpolant
-$`\phi(\boldsymbol{X})`$. For FEM node $`\boldsymbol{x}_i`$,
+### 3. Explicit FEM node against a rigid level set
+
+For a rigid level-set target, transform each FEM boundary node into the body frame. Differentiate the inverse rigid map to obtain the raw spatial SDF gradient; normal damping and friction use its normalized direction, while elastic energy differentiation retains its magnitude.
 
 ```math
-\boldsymbol{X}_i
-=\boldsymbol{R}^T(\boldsymbol{x}_i-\boldsymbol{c}),
-\qquad
-g_i=\phi(\boldsymbol{X}_i).
+\boldsymbol X_i=R^T(\boldsymbol x_i-\boldsymbol c) \tag{FD-1}
 ```
 
-The spatial gradient and outward unit normal are
+Here $`R,\boldsymbol c`$ rigid target frame/center and $`\boldsymbol x_i`$ FEM node. Gap is the target interpolant evaluated at this material coordinate.
 
 ```math
-\boldsymbol{g}_i
-=\boldsymbol{R}\nabla_{\!X}\phi(\boldsymbol{X}_i),
-\qquad
-\boldsymbol{n}_i
-=\frac{\boldsymbol{g}_i}{\|\boldsymbol{g}_i\|}.
+\nabla_xg_i=R\nabla_X\phi(\boldsymbol X_i) \tag{FD-2}
 ```
 
-The rigid velocity is evaluated at the same FEM node:
+Here $`\phi`$ negative-inside body SDF and $`\nabla_xg_i`$ its raw spatial derivative. Normalize only to form the contact direction, retaining raw magnitude in an energy force.
 
 ```math
-\boldsymbol{v}_r(\boldsymbol{x}_i)
-=\boldsymbol{v}_c
-+\boldsymbol{\omega}
-\times(\boldsymbol{x}_i-\boldsymbol{c}),
+\boldsymbol v_r(\boldsymbol x_i)=\boldsymbol v_c+\boldsymbol\omega\times(\boldsymbol x_i-\boldsymbol c) \tag{FD-3}
 ```
+
+Here $`\boldsymbol v_c,\boldsymbol\omega`$ rigid translation/angular velocity. Relative velocity subtracts this value from FEM node velocity at the same point.
+
+Lump the current boundary area to each node and use the participating masses to obtain the relative damping mass. Applying the area-scaled normal law gives force on the FEM node; its opposite acts on the rigid body at the same point:
 
 ```math
-\boldsymbol{v}_{rel}
-=\boldsymbol{v}_i-\boldsymbol{v}_r(\boldsymbol{x}_i).
+A_i=\tfrac13\sum_{f\ni i}A_f \tag{FEDEM-12}
 ```
 
-With FEM nodal mass $`m_i`$ and rigid mass $`m_r`$, the pair effective mass is
+Here $`A_i`$ is lumped current boundary-node area and $`A_f`$ adjacent current triangle area. It converts the contact traction scale to force.
 
 ```math
-m^*
-=\left(\frac{1}{m_i}+\frac{1}{m_r}\right)^{-1}.
+m^*=(m_i^{-1}+m_r^{-1})^{-1} \tag{FD-4}
 ```
 
-For the conservative linear normal energy
+Here $`m_i`$ FEM nodal mass and $`m_r`$ rigid contact mass. This sample-mass convention is distinct from a deformable multi-node relative-coordinate effective mass.
 
 ```math
-U_i
-=\frac{1}{2}A_i k_n
-\langle-g_i\rangle_+^2,
+\boldsymbol F_i^n=-A_i k_n g_i\nabla_xg_i\quad(g_i<0) \tag{FEDEM-13}
 ```
 
-the exact spatial force contains the raw SDF gradient:
+Here $`g_i`$ is interpolated signed gap, $`k_n`$ normal traction stiffness and $`\nabla_xg_i`$ raw spatial SDF gradient. Differentiating $`A_ik_n\langle-g_i\rangle_+^2/2`$ with area frozen during this local force evaluation gives this force. The rigid body receives opposite force and its moment about the body center.
 
 ```math
-\boldsymbol{F}_i^n
-=-\frac{\partial U_i}{\partial\boldsymbol{x}_i}
-=-A_i k_ng_i\boldsymbol{g}_i
-\quad\text{for}\quad g_i<0.
+\boldsymbol\tau_r=(\boldsymbol x_i-\boldsymbol c)\times(-\boldsymbol F_i) \tag{FD-5}
 ```
 
-Keeping $`\|\boldsymbol{g}_i\|`$ is essential when trilinear interpolation is
-not an exact signed-distance field. Damping, Hertz--Mindlin contact, the
-energy-conserving Barrier law, and Coulomb return use the same gap, normal,
-effective mass, and nodal measure.
+Here $`\boldsymbol F_i`$ complete force on FEM node. Applying its opposite at the same spatial point gives the rigid reaction and correct moment about its center.
 
-The rigid body receives
+<a id="soft-particle-contact"></a>
+
+<a id="explicit-deformable--deformable-stencil"></a>
+
+### 4. Explicit deformable–deformable boundary contact
+
+A soft particle is an ordinary TET4 or HEX8 FEM volume with an extracted
+triangular boundary. Bulk mass, constitutive history and material admissibility
+remain those of FEM. Contact supplies boundary force; it does not replace the
+bulk with a rigid sphere or a second level-set continuum.
+
+Closest point–triangle/edge–edge geometry defines signed interpolation weights
+with zero sum. Weights are fixed during each local force evaluation, while
+geometry and history are refreshed at the owning explicit step.
 
 ```math
-\boldsymbol{F}_r=-\boldsymbol{F}_i,
-\qquad
-\boldsymbol{\tau}_r
-=(\boldsymbol{x}_i-\boldsymbol{c})
-\times\boldsymbol{F}_r.
+\boldsymbol r=\sum_iw_i\boldsymbol x_i \tag{SP-1}
 ```
 
-Because both forces act at $`\boldsymbol{x}_i`$, this exchange preserves
-discrete action--reaction, contact power, and angular momentum before damping
-and frictional dissipation are added.
-
-### 4. Fully coupled AffineBody--FEM Barrier IPC
-
-Configure each child with `newmark=[alpha, beta, gamma]`: FEM through
-`set_solver`, ABD through `set_affine_body_parameters`. Both retain their
-original device state and engine. The coupled system divides the ABD
-incremental residual and tangent by `2*alpha*beta*dt²`, putting them in
-physical force units alongside FEM and mixed IPC. Initial ABD acceleration
-includes the mixed contact force; accepted acceleration participates in rollback.
-Lagged friction is available with either integrator; the existing restriction
-to lagged friction in this coupled route remains. The energy line search
-uses the FEM Armijo policy with relative f64 reduction-roundoff handling
-only when the predicted decrease is also unresolved. Newton and linear
-convergence tolerances are unchanged by this roundoff allowance.
-
-The AffineBody child uses four vector controls per body. Its kinematics and
-incremental potential are defined in the
-[shared affine-body theory](../dem/README.md#5-affine-body-mechanics-and-ipc).
-For affine surface vertex $`v`$,
+Here $`\boldsymbol x_i`$ are current stencil vertices, $`w_i`$ signed closest-feature weights and $`\boldsymbol r`$ relative closest-point vector. Its nonzero norm is geometric separation and its normalized direction is the contact normal.
 
 ```math
-\boldsymbol{x}_v^A
-=\sum_{a=0}^{3}w_{va}\boldsymbol{y}_a,
-\qquad
-\sum_{a=0}^{3}w_{va}=1.
+\delta=h-\|\boldsymbol r\| \tag{SP-4}
 ```
 
-FEM surface nodes remain direct unknowns,
+Here $`h`$ contact thickness and $`\delta`$ geometric overlap, positive for active penetration. This thickness is not the bulk element size.
 
 ```math
-\boldsymbol{x}_i^F=\boldsymbol{q}_i^F.
+\boldsymbol v_{rel}=\sum_iw_i\boldsymbol v_i \tag{SP-2}
 ```
 
-Collect the generalized unknowns as
+Here $`\boldsymbol v_i`$ are nodal velocities and $`\boldsymbol v_{rel}`$ the corresponding work-conjugate relative velocity. The same signed weights must distribute the returned force.
+
+Apply a scalar contact impulse $`J`$ along a fixed unit direction $`\boldsymbol n`$. Scattering it with the signed weights changes each velocity by $`w_iJ\boldsymbol n/m_i`$. Substituting those changes into (SP-2) gives:
 
 ```math
-\boldsymbol{q}
-=
-\left(
-\boldsymbol{y},
-\boldsymbol{x}^F
-\right).
+\Delta v_{rel,n}=\sum_iw_i\boldsymbol n\cdot\Delta\boldsymbol v_i=J\sum_iw_i^2/m_i \tag{SP-D1}
 ```
 
-For one point--triangle or edge--edge stencil, let
-$`\boldsymbol{z}_s`$ be its four geometric sites. Each site is a linear map of
-the global unknowns,
+Here $`\Delta v_{rel,n}`$ is the relative normal-velocity change due only to that impulse and $`m_i>0`$ the participating lumped masses. Define effective mass by $`\Delta v_{rel,n}=J/m^*`$ and equate coefficients to obtain (SP-3). Weights and normal are frozen for this local impulse calculation.
 
 ```math
-\boldsymbol{z}_s
-=\sum_A B_{sA}\boldsymbol{q}_A.
+m^*=\left(\sum_iw_i^2/m_i\right)^{-1} \tag{SP-3}
 ```
 
-For a FEM node, the only nonzero support is $`B_{sA}=\boldsymbol{I}`$. For an
-AffineBody vertex, its four supports are
-$`B_{sA}=w_{va}\boldsymbol{I}`$. Let the local contact energy have site
-gradient and Hessian blocks
+Here $`m_i>0`$ are participating lumped masses and $`m^*`$ relative-coordinate effective mass. Apply a scalar impulse through the signed weights, calculate the resulting relative-velocity change, and invert its coefficient to derive this formula.
 
 ```math
-\boldsymbol{g}_s
-=\frac{\partial E_c}{\partial\boldsymbol{z}_s},
-\qquad
-\boldsymbol{H}_{st}
-=\frac{\partial^2E_c}
-{\partial\boldsymbol{z}_s\partial\boldsymbol{z}_t}.
+K_n=A_ck_n \tag{SP-5}
 ```
 
-Because every support map is linear, the exact global pullback is
+Here $`A_c`$ geometric contact measure, $`k_n`$ traction stiffness and $`K_n`$ force stiffness. Tangential force stiffness uses the corresponding tangential traction coefficient and the same measure.
+
+Evaluate the [shared contact law](../physics_model/contact_model/README.md) with that gap, relative velocity, effective mass and contact measure. Scatter the returned force through the same signed weights; this is the adjoint of relative-velocity interpolation:
 
 ```math
-\boldsymbol{r}_A^c
-=\sum_sB_{sA}^T\boldsymbol{g}_s,
+\boldsymbol f_i=w_i\boldsymbol F \tag{SP-6}
 ```
+
+Here $`\boldsymbol F`$ complete contact-law force in the relative coordinate and $`\boldsymbol f_i`$ nodal force. Zero weight sum proves action–reaction; substituting the relative-velocity interpolation proves equality of nodal and contact power.
+
+The [shared contact laws](../physics_model/contact_model/README.md) specify
+normal energy/damping, tangential history and Coulomb return. Surface geometry
+selects the stencil; the law returns its force; the signed transfer inserts it
+into the FEM force balance. The FEM explicit integrator then advances velocity
+and position under both bulk and area-scaled contact stability limits. Store
+contact history once per physical step, retain surviving pairs across search
+updates, and evaluate output from the accepted endpoint.
+
+<a id="4-fully-coupled-affinebody--fem-barrier-ipc"></a>
+
+### 5. Implicit geometry, interface energy and spatial pullback
+
+For implicit contact, point–triangle/edge–edge geometry in three dimensions or finite-edge geometry in two dimensions defines the closest feature. During a Newton step the geometric sites depend affinely on the coupled unknowns:
 
 ```math
-\boldsymbol{K}_{AB}^c
-=\sum_s\sum_t
-B_{sA}^T\boldsymbol{H}_{st}B_{tB}.
+\boldsymbol z=\boldsymbol z_0+\boldsymbol B\boldsymbol q \tag{FEDEM-14}
 ```
 
-No second derivative of the affine support map appears. The scalar
-finite-clearance Barrier IPC, edge--edge mollifier, and regularized friction
-are defined in the
-[shared IPC theory](../physics_model/contact_model/README.md#incremental-potential-contact).
-
-With a frozen friction frame $`\widehat{\boldsymbol{q}}`$, the fully coupled
-incremental potential is
+Here $`\boldsymbol q`$ collects child nodal/control displacements and $`\boldsymbol z`$ the contact primitive sites. FEM nodes have identity support, MPM samples have frozen grid weights and affine-body vertices have four fixed affine weights. $`\boldsymbol B`$ is their block interpolation map, fixed within the step.
 
 ```math
-\Pi_{AF}(\boldsymbol{y},\boldsymbol{x}^F)
-=\Pi_A(\boldsymbol{y})
-+\Pi_F(\boldsymbol{x}^F)
-+\sum_c E_c(\boldsymbol{y},\boldsymbol{x}^F)
-+D_f(\boldsymbol{y},\boldsymbol{x}^F;\widehat{\boldsymbol{q}}).
+s=d^2-d_{min}^2 \tag{FEDEM-15}
 ```
 
-After placing AffineBody controls before FEM nodal blocks, the coupled Newton
-system is
+Here $`d`$ is exact closest-feature distance and $`d_{min}\geq0`$ prescribed complete clearance. This branch uses shifted squared distance; its activation value is computed with the same shift.
 
 ```math
-\left(
-\boldsymbol{K}_{AA}+\boldsymbol{K}_{AA}^c
-\right)\Delta\boldsymbol{y}
-+\boldsymbol{K}_{AF}^c\Delta\boldsymbol{x}^F
-=-\left(\boldsymbol{r}_A+\boldsymbol{r}_A^c\right),
+\widehat s=(d_{min}+\widehat d)^2-d_{min}^2 \tag{FEDEM-16}
 ```
+
+Here $`\widehat d>0`$ is activation thickness beyond clearance and $`\widehat s`$ the scalar barrier activation. The [shared barrier](../physics_model/contact_model/README.md#incremental-potential-contact) specifies its derivatives and normalization.
 
 ```math
-\boldsymbol{K}_{FA}^c\Delta\boldsymbol{y}
-+\left(
-\boldsymbol{K}_{FF}+\boldsymbol{K}_{FF}^c
-\right)\Delta\boldsymbol{x}^F
-=-\left(\boldsymbol{r}_F+\boldsymbol{r}_F^c\right).
+E_c=\omega_c\widehat d\,b(s) \tag{FEDEM-17}
 ```
 
-The off-diagonal blocks are the direct AffineBody--FEM coupling; dropping
-them would produce a staggered force exchange rather than one IPC solve.
+Here $`\omega_c`$ is the consumer’s geometric contact measure and $`b`$ the configured scalar barrier. Its coefficient must have the units required for $`E_c`$ to be an energy; do not multiply a unit-normalized law by an additional area or thickness twice.
 
-Partition of unity gives the virtual-work identity
+Differentiate the local energy and pull its first and second derivatives back through the site map:
+
+At fixed attempted-step support, $`\delta\boldsymbol z=\boldsymbol B\delta\boldsymbol q`$ and $`\delta\boldsymbol B=0`$. Insert this variation into $`\delta E_c=(\nabla_zE_c)^T\delta\boldsymbol z`$ and read off the coefficient of arbitrary free $`\delta\boldsymbol q`$ to get the residual below. Differentiate once more to obtain its tangent; no second derivative of the affine site map remains.
 
 ```math
-\sum_a
-\boldsymbol{r}_a^c\cdot\delta\boldsymbol{y}_a
-+\sum_i
-\boldsymbol{r}_i^c\cdot\delta\boldsymbol{x}_i^F
-=\sum_s
-\boldsymbol{g}_s\cdot\delta\boldsymbol{z}_s.
+\boldsymbol r^c=\boldsymbol B^T\nabla_zE_c \tag{FEDEM-18}
 ```
 
-It also preserves common translation as a null mode and transfers the local
-contact action--reaction exactly to AffineBody controls and FEM nodes.
-
-For a Newton direction, three feasibility limits are combined:
+Here $`\boldsymbol r^c`$ is contact energy-gradient contribution in coupled coordinates. Substitute the site map into the first variation to obtain this pullback; the physical force has the opposite sign.
 
 ```math
-\alpha_{max}
-=\min\left(
-1,
-\alpha_A,
-\alpha_F,
-\alpha_c
-\right),
+\boldsymbol K^c=\boldsymbol B^T\boldsymbol H_c\boldsymbol B \tag{FEDEM-19}
 ```
 
-where $`\alpha_A`$ limits AffineBody self-contact and deformation,
-$`\alpha_F`$ prevents FEM element inversion, and $`\alpha_c`$ is mixed PT/EE
-continuous collision detection. Swept AffineBody vertices obey
+Here $`\boldsymbol H_c=\nabla_z^2E_c`$ is the exact or selected PSD-projected full local Hessian. Differentiating the previous pullback gives this tangent because the site map is affine. Mixed child blocks are retained.
+
+The same map must transfer trial motion and virtual work. This guarantees work-conjugate forces; projecting a contact Hessian, when selected, acts on the full local operator before assembly so mixed child response is retained:
 
 ```math
-\boldsymbol{x}_v^A(\alpha)
-=\sum_a w_{va}
-\left(
-\boldsymbol{y}_a+\alpha\Delta\boldsymbol{y}_a
-\right),
+(\boldsymbol r^c)^T\delta\boldsymbol q=(\nabla_zE_c)^T\delta\boldsymbol z \tag{FEDEMW-1}
 ```
 
-while FEM nodes follow
+Here $`\delta\boldsymbol z=B\delta\boldsymbol q`$ is the variation of contact sites and $`\boldsymbol r^c=B^T\nabla_zE_c`$ its global pullback. Substitute the site variation to prove equality of local and global virtual work.
 
 ```math
-\boldsymbol{x}_i^F(\alpha)
-=\boldsymbol{x}_i^F+\alpha\Delta\boldsymbol{x}_i^F.
+\boldsymbol z(\eta)=\boldsymbol z_0+B(\boldsymbol q+\eta\Delta\boldsymbol q) \tag{FEDEMW-2}
 ```
 
-### 5. Friction, convergence, and accepted state
+Here $`\eta\in[0,1]`$ trial fraction and $`\Delta\boldsymbol q`$ Newton direction. FEM nodes, frozen-weight MPM points and affine vertices all follow this same induced linear trajectory during CCD.
 
-Lagged Coulomb friction freezes closest-feature weights, normals, and normal
-forces during one Newton solve. After the solve, the contact frame is
-refreshed and the unapplied coupled correction is measured in velocity units:
+### 6. Time discretization and coupled acceptance
+
+Each child supplies its own inertial predictor and bulk residual. All blocks
+are expressed in physical force units; a time-scaled affine incremental
+potential is divided by its inertia scale before composition.
+
+When both bulk models and the frozen-friction inner problem admit potentials, sum their consistently scaled terms and differentiate to obtain the coupled Newton system. Otherwise compose the physical residual and algorithmic tangent directly:
 
 ```math
-\varepsilon_f
-=\frac{\|\Delta\boldsymbol{q}_{unapplied}\|_{\infty}}{\Delta t}.
+\Pi(\boldsymbol q)=\Pi_A(\boldsymbol q_A)+\Pi_B(\boldsymbol q_B)+\sum_cE_c(\boldsymbol q)+D_f(\boldsymbol q;\widehat{\boldsymbol q}) \tag{FEDEMW-3}
 ```
 
-Here the norm measures physical ABD surface and FEM nodal displacement, rather
-than affine-control coefficients. Inner Newton and the refreshed probe use this
-same norm, and the first force reference persists across the attempted step's
-friction refreshes. A small nonzero force does not bypass the updated probe.
-The outer fixed point is accepted only when
-$`\varepsilon_f\leq\varepsilon_{tol}`$. A failed Newton solve, line search,
-friction fixed point, or time step restores both children to their accepted
-state. Affine controls, FEM positions, velocities, accelerations, and contact
-history are committed together.
-
-## Soft-particle contact
-
-A soft particle is an ordinary TET4 or HEX8 deformable FEM body whose contact
-surface is its extracted triangular boundary. Its bulk constitutive response,
-mass, and deformation gradient remain classical FEM; FEDEM owns the contact
-interpretation and coupled workflows documented here.
-
-### Explicit deformable--deformable stencil
-
-For a point--triangle or edge--edge stencil with signed interpolation weights
-$`w_i`$, define
+Here $`\Pi_A,\Pi_B`$ are force-unit-compatible child inertial/material potentials and $`D_f`$ lagged-frame friction. Their stationarity yields the coupled Newton system below only where the material/interface response has this potential.
 
 ```math
-\boldsymbol{r}=\sum_iw_i\boldsymbol{x}_i,
-\qquad
-\boldsymbol{n}=\frac{\boldsymbol{r}}{\|\boldsymbol{r}\|},
-\qquad
-\boldsymbol{v}_{rel}=\sum_iw_i\boldsymbol{v}_i.
+\begin{bmatrix}\boldsymbol K_{AA}+\boldsymbol K_{AA}^c&\boldsymbol K_{AB}^c\\\boldsymbol K_{BA}^c&\boldsymbol K_{BB}+\boldsymbol K_{BB}^c\end{bmatrix}\begin{bmatrix}\Delta\boldsymbol q_A\\\Delta\boldsymbol q_B\end{bmatrix}=-\begin{bmatrix}\boldsymbol r_A+\boldsymbol r_A^c\\\boldsymbol r_B+\boldsymbol r_B^c\end{bmatrix} \tag{FEDEM-20}
 ```
 
-With lumped nodal masses, its effective mass is
+Here $`A,B`$ denote the two child systems, $`\boldsymbol r_A,\boldsymbol r_B`$ their bulk/inertial residuals and $`\boldsymbol K_{AB}^c`$ mixed contact blocks from the pullback. Linearizing both force balances together yields this system. Essential conditions constrain the actual child unknowns.
+
+Limit the common trial by both material domains and mixed collision clearance. For nonconservative force balance use a free-component residual merit, rather than an artificial elastic energy:
 
 ```math
-m^*=\left(\sum_i\frac{w_i^2}{m_i}\right)^{-1}.
+\eta_{max}=\min(1,\eta_A,\eta_B,\eta_c) \tag{FEDEM-21}
 ```
 
-For contact thickness $`h`$, geometric gap $`g`$, and contact measure $`A_c`$,
+Here $`\eta_A,\eta_B`$ limit child material/orientation admissibility and $`\eta_c`$ mixed-contact continuous collision clearance along the same trial trajectory. The line search only evaluates steps within this bound.
+
+Refresh lagged friction after the inner solve and measure the remaining physical motion in velocity units:
 
 ```math
-\delta=h-g,
-\qquad
-K_n=A_ck_n,
-\qquad
-K_t=A_ck_t.
+\varepsilon_f=\|\Delta\boldsymbol x_{probe}\|_\infty/\Delta t \tag{FEDEM-22}
 ```
 
-The [Linear and Hertz--Mindlin laws](../physics_model/contact_model/README.md#discrete-contact-kinematics-and-dem-laws)
-and the [energy-conserving Barrier law](../physics_model/contact_model/README.md#explicit-finite-clearance-logarithmic-barrier-law)
-are defined in the shared contact-model theory.
-If their resultant is $`\boldsymbol{F}=f_n\boldsymbol{n}+\boldsymbol{F}_t`$,
-nodal transfer is
+Here $`\Delta\boldsymbol x_{probe}`$ is the unapplied correction represented as physical child/contact-site motion after refreshing a lagged friction frame. $`\varepsilon_f`$ has velocity units; affine coefficient norms alone do not measure physical motion.
 
-```math
-\boldsymbol{f}_i=w_i\boldsymbol{F},
-\qquad
-\sum_i\boldsymbol{f}_i=\boldsymbol{0}.
-```
+Lagged Coulomb friction freezes normal force, closest-feature weights and
+frame during an inner solve, then recomputes the frame and checks equilibrium
+again. Both force balance and physical correction must converge. Plastic trial
+updates always start from accepted history; nonassociated material force is
+not replaced by the derivative of an artificial elastic energy. A failed
+inner solve, friction refresh or feasible search restores both children and
+interface history before retrying.
 
-Thus the contact stencil obeys action--reaction independently of the bulk FEM
-material. Sliding and damping dissipate energy; the conservative normal law
-stores and returns its contact potential.
+### Computational sequence and equation correspondence
 
-### Deformable--deformable setup
+| Branch / owning stage | Read and evaluate | Write and next consumer |
+| --- | --- | --- |
+| Explicit 1: `reset_message`, `update_verlet_tables` | Prepare current FEM load/boundary data, clear transient forces, update deforming FEM faces, and rebuild/refit DEM and cross-interface candidate/history tables. | Current sphere–triangle or FEM-node–SDF queries; same-body deformable contact retains its own valid stencils. |
+| Explicit 2: `system_resolve` | Resolve DEM internal contacts, then FEM–DEM/LSDEM contact, then FEM–FEM soft contact. Sphere geometry/force uses (FEDEM-2)–(FEDEM-11), (FEDEMX-1)–(FEDEMX-2); SDF queries use (FD-1)–(FD-5), (FEDEM-12)–(FEDEM-13); soft pairs use (SP-1)–(SP-6). | Child force/torque/reaction accumulators and once-advanced contact histories. The interface force is area-weighted before it enters either child balance. |
+| Explicit 3: `integration` | First call the DEM integrator with the resolved loads; then update FEM constitutive state, assemble its internal force and perform its explicit nodal update. | Both endpoint states and prescribed FEM motion; inspect the FEM Jacobian and sample endpoint equilibrium. The FEM diagnostic reassembly is not a second material increment. |
+| Affine IPC 1: `_step_once` | Save FEM and affine accepted states, initialize any needed accepted acceleration, build both inertial predictors and begin the step's contact/friction reference. | Fixed accepted history and trial FEM/control displacements. Prescribed motion is applied consistently at the attempted endpoint. |
+| Affine IPC 2: `assemble_system` | Assemble affine rigidity/joint/inertia, FEM bulk/inertia and the local map (FEDEM-14). Contact computes shifted barrier (FEDEM-15)–(FEDEM-17), gradient/Hessian (FEDEM-18)–(FEDEM-19). | Full diagonal and mixed blocks in one force-scaled system (FEDEM-20); apply both children's constraints after composition. |
+| Affine IPC 3: solve / line search | Solve the shared correction, limit material/self-/mixed-contact motion by (FEDEM-21), evaluate the common trial trajectory (FEDEMW-2), and reassemble actual physical force. | Accepted nonlinear iterate or shorter trial. Use potential composition (FEDEMW-3) only when the selected response has that potential. |
+| Affine IPC 4: refresh / accept | `solve_lagged_friction_fixed_point` refreshes load/frame and probes (FEDEM-22). On common force/motion convergence, finalize FEM Newmark motion and accept affine controls/history; servo feedback uses the accepted reactions. | A single accepted endpoint. Failure restores both children and interface history before retrying. |
+
+Virtual work (FEDEMW-1) explains the transpose force map, but does not remove
+the need to evaluate the actual local gap and material state at each trial.
+
+## Soft-particle contact setup
 
 The deformable bodies are configured on the FEM child before any optional
 FEDEM construction. Multiple compatible meshes can be appended with
@@ -721,6 +616,9 @@ thresholds when both are explicitly supplied. Setting only the absolute keyword
 selects absolute-only stopping; no extra relative-zero keyword is required.
 Current and swept contact candidates are rebuilt for every
 Newton/CCD query, so this implicit route does not use a Verlet multiplier.
+The mixed raw source reserves at most 132 non-diagonal blocks per PT term and
+82 per EE term. Barrier and friction have separate contributions; equal-control
+and equal-node terms accumulate directly into the diagonal.
 
 The implicit branch also accepts `enable_step_retry` (default `False`),
 `step_retry_max_retries` (default `2`), `step_retry_reduction` (default `0.5`),
@@ -742,17 +640,22 @@ the Newton correction, so the wall translates without rotating or deforming.
 gradient is reduced to the wall resultant
 
 ```math
-\mathbf F_b=\sum_{a=0}^{3}\mathbf f_{b,a}^{\mathrm{IPC}},\qquad
-p_b=\frac{\max(0,-\mathbf F_b\cdot\mathbf n_b)}{A_b},
+\boldsymbol F_b=\sum_{a=0}^3\boldsymbol f_{b,a}^{IPC} \tag{SERVO-1}
 ```
 
-where $`\mathbf n_b`$ points from the wall into the specimen. After an accepted
-fully implicit step, the next prescribed normal velocity is
+Here $`b`$ prescribed affine platen, $`a`$ its four controls and $`\boldsymbol f_{b,a}^{IPC}`$ physical contact force on each control. The sum is platen resultant.
 
 ```math
-\mathbf v_b=\mathbf n_b\,\mathrm{clip}\!\left[
-g\frac{p^\star-p_b}{p^\star},-v_{\max},v_{\max}\right].
+p_b=\max(0,-\boldsymbol F_b\cdot\boldsymbol n_b)/A_b \tag{SERVO-2}
 ```
+
+Here $`\boldsymbol n_b`$ points from platen into specimen, $`A_b>0`$ loaded area and $`p_b`$ measured compressive pressure. The sign converts the opposing reaction into positive compression.
+
+```math
+\boldsymbol v_b=\boldsymbol n_b\operatorname{clip}[g(p^\star-p_b)/p^\star,-v_{max},v_{max}] \tag{SERVO-3}
+```
+
+Here $`p^\star>0`$ target pressure, $`g`$ velocity gain and $`v_{max}`$ speed cap. The accepted endpoint pressure determines the next step’s prescribed normal velocity.
 
 Thus contact and material response remain in the converged IPC system; the
 controller changes only the next wall boundary value. The accepted pressure

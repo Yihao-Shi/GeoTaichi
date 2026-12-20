@@ -7,6 +7,14 @@ It must preserve the user's physical problem while moving one candidate through
 capability discovery, static review, execution, evidence scoring, and repair.
 The canonical scoring rules are `physics-validation-rubric.json`.
 
+## Ordinary example layout
+
+Keep the physical model in one Python script, with inputs defined directly in
+Python. Keep postprocessing and acceptance checks in a separate evaluation
+script. Do not add configuration/contract/evidence JSON or an example README.
+The contract below is a planning checklist in that workflow; machine scoring
+and its JSON exchange apply only to explicitly requested SolverJob/MCP bundles.
+
 ## State machine
 
 ```text
@@ -31,7 +39,7 @@ natural-language intent
 - `prepare_handoff`: freeze artifacts and evidence.
 
 Use `geotaichi_score_physics` when only contract/evidence scoring is required.
-Without MCP, run:
+For an explicitly requested machine-scoring bundle without MCP, run:
 
 ```bash
 python agent/geotaichi-model-builder/scripts/score_physics.py \

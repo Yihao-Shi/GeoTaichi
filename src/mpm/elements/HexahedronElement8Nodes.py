@@ -36,8 +36,6 @@ class HexahedronElement8Nodes(ElementBase):
         self.cellSum = 0
         self.grid_nodes = 8
         self.influenced_node = 2
-        self.grid_nodes_lower_order = 8
-        self.influenced_node_lower_order = 2
         self.influenced_dofs = 24
         self.cell_volume = 0.0
         self.cell_active = None
@@ -53,7 +51,6 @@ class HexahedronElement8Nodes(ElementBase):
         self.node_size = None
         self.calculate = None
         self.calLength = None
-        self.calLength_lower_order = None
 
         self.shape_function = None
         self.grad_shape_function = None
@@ -93,8 +90,6 @@ class HexahedronElement8Nodes(ElementBase):
             self.calLength = ParticleCPDI.field(shape=sims.max_particle_num)
         else:
             self.calLength = ti.Vector.field(3, float, shape=sims.max_body_num)
-            if sims.stabilize == "Displacement F-Bar Method":
-                self.calLength_lower_order = ti.Vector.field(3, float, shape=sims.max_body_num)
 
     def element_initialize(self, sims: Simulation, local_coordiates=False):
         self.choose_shape_function(sims)
@@ -117,7 +112,8 @@ class HexahedronElement8Nodes(ElementBase):
                 self.gauss_point = GaussPointInRectangle(gauss_point=sims.gauss_number)
                 self.gauss_point.create_gauss_point()
             if sims.mode == "Normal" and self.need_shape_cache(sims):
-                self.set_essential_field(is_bbar, sims.max_particle_num, sims.shape_function, sims.mls)
+                # MLS changes force assembly, but stress and contact still use shape gradients.
+                self.set_essential_field(is_bbar, sims.max_particle_num, sims.shape_function, mls=False)
 
         if sims.solver_type == "Implicit":
             if sims.discretization == "FEM":
@@ -181,12 +177,6 @@ class HexahedronElement8Nodes(ElementBase):
 
             self.shape_function = shape_bspline_q
             self.grad_shape_function = g_shape_bspline_q
-            if sims.stabilize == "Displacement F-Bar Method":
-                self.influenced_node_lower_order = 2
-                self.grid_nodes_lower_order = 8
-                self.lower_shape_function = shape_linear
-                self.lower_grad_shape_function = g_shape_linear
-
         elif sims.shape_function == "CubicBSpline":
             self.influenced_node = 4
             self.grid_nodes = 64
@@ -194,12 +184,6 @@ class HexahedronElement8Nodes(ElementBase):
 
             self.shape_function = shape_bspline_c
             self.grad_shape_function = g_shape_bspline_c
-            if sims.stabilize == "Displacement F-Bar Method":
-                self.influenced_node_lower_order = 3
-                self.grid_nodes_lower_order = 27
-                self.lower_shape_function = shape_bspline_q
-                self.lower_grad_shape_function = g_shape_bspline_q
-
         else:
             raise KeyError(f"The shape function type {sims.shape_function} is not exist!")
 
@@ -261,14 +245,13 @@ class HexahedronElement8Nodes(ElementBase):
             set_particle_characteristic_length_gimp(particleNum, sims.shape_smooth, self.calLength, particle, psize)
         elif sims.shape_function == "QuadBSpline":
             self.calLength.fill(0.5 * self.grid_size)
-            if sims.stabilize == "Displacement F-Bar Method":
-                self.calLength_lower_order.fill(vec3f(0.0, 0.0, 0.0))
         elif sims.shape_function == "CubicBSpline":
             self.calLength.fill(self.grid_size)
-            if sims.stabilize == "Displacement F-Bar Method":
-                self.calLength_lower_order.fill(0.5 * self.grid_size)
         elif sims.shape_function == "GIMP":
-            set_particle_characteristic_length_gimp(particleNum, 1.0, self.calLength, particle, psize)
+            if psize.shape == (1, 3):
+                self.calLength.fill(vec3f(psize[0]))
+            else:
+                set_particle_characteristic_length_gimp(particleNum, 1.0, self.calLength, particle, psize)
         elif sims.shape_function == "CPDI1" or sims.shape_function == "CPDI2":
             set_particle_characteristic_length_cpdi(particleNum, self.calLength, particle, psize)
 
@@ -448,25 +431,6 @@ class HexahedronElement8Nodes(ElementBase):
             self.dshape_fn,
             self.shape_function,
             self.grad_shape_function,
-            self.boundary_type,
-        )
-
-    def calc_shape_fn_spline_lower_order(self, particleNum, particle):
-        global_update_spline(
-            self.grid_nodes_lower_order,
-            self.influenced_node_lower_order,
-            self.grid_size,
-            self.igrid_size,
-            self.gnum,
-            particleNum[0],
-            particle,
-            self.calLength_lower_order,
-            self.node_size,
-            self.LnID,
-            self.shape_fn,
-            self.dshape_fn,
-            self.lower_shape_function,
-            self.lower_grad_shape_function,
             self.boundary_type,
         )
 

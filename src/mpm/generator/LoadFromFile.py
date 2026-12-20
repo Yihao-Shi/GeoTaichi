@@ -509,11 +509,22 @@ class BodyReader(Generator):
         saved_time = float(data["t_current"])
         if not np.isfinite(saved_time) or saved_time < 0:
             raise ValueError("Restart time must be finite and non-negative")
+        step = data["current_step"].item() if "current_step" in data else template.get("CurrentStep")
+        if step is not None and (not np.isfinite(step) or int(step) != step or step < 0):
+            raise ValueError("Restart current_step must be a non-negative integer")
+        if "current_step" in data and template.get("CurrentStep") not in (None, step):
+            raise ValueError("The requested current_step does not match the checkpoint")
         dim = self.sims.dimension
         sizes = np.asarray(data["psize"], dtype=float)
-        if sizes.shape == (dim,):
-            sizes = np.broadcast_to(sizes, (count, dim)).copy()
-        if sizes.shape != (count, dim) or not np.isfinite(sizes).all() or np.any(sizes <= 0):
+        if sizes.shape in ((dim,), (1, dim)):
+            compact_gimp = (
+                dim == 3
+                and self.sims.shape_function == "GIMP"
+                and not self.sims.neighbor_detection
+                and not getattr(scene.element, "adaptive", False)
+            )
+            sizes = sizes.reshape(1, dim) if compact_gimp else np.broadcast_to(sizes, (count, dim))
+        if sizes.shape not in ((1, dim), (count, dim)) or not np.isfinite(sizes).all() or np.any(sizes <= 0):
             raise ValueError("Restart psize must be positive with shape (particles, dimension)")
         incompressible = "pressure" in data and "stress" not in data
         fields = {
@@ -535,7 +546,12 @@ class BodyReader(Generator):
             if self.sims.coupling:
                 fields.update(coupling="coupling", radius="rad")
             if self.sims.neighbor_detection:
-                fields.update(free_surface="free_surface", mass_density="mass_density", normal="normal")
+                # Older coupling files omit these derived fields. Pre-calculation rebuilds them.
+                fields.update((name, name) for name in ("free_surface", "mass_density", "normal") if name in data)
+        if getattr(self.sims, "stabilize", None) == "F-Bar Method":
+            if "fbar_volume_change" not in data:
+                raise ValueError("F-Bar restart lacks cumulative volume history; use a new checkpoint")
+            fields["fbar_volume_change"] = "fbar_volume_change"
         values = {}
         for key, name in fields.items():
             if incompressible and key == "coupling" and key not in data:
@@ -548,6 +564,8 @@ class BodyReader(Generator):
             if value.shape[0] != count:
                 raise ValueError(f"Restart field {key} has the wrong particle count")
             values[key] = value
+        if "fbar_volume_change" in values and np.any(values["fbar_volume_change"] <= -1.0):
+            raise ValueError("F-Bar restart requires positive assumed Jacobians")
         if np.any(values["bodyID"] >= scene.is_rigid.shape[0]):
             raise ValueError("Restart body IDs exceed the allocated bodies")
         if np.any(values["mass"] < 0) or np.any(values["volume"] <= 0):
@@ -615,10 +633,11 @@ class BodyReader(Generator):
                 )
                 if self.sims.coupling:
                     kernel_rebulid_particle_coupling(count, scene.particle, values["coupling"], values["radius"])
-                if self.sims.neighbor_detection:
-                    kernel_rebulid_particle_neighbor_detection(
-                        count, scene.particle, values["free_surface"], values["mass_density"], values["normal"]
-                    )
+                for name in ("free_surface", "mass_density", "normal"):
+                    if name in values:
+                        field_from_numpy_prefix(getattr(scene.particle, name), values[name])
+            if "fbar_volume_change" in values:
+                field_from_numpy_prefix(scene.particle.fbar_volume_change, values["fbar_volume_change"])
             for field, value in history_uploads:
                 field.from_numpy(value)
             scene.psize = sizes.copy()
@@ -630,6 +649,8 @@ class BodyReader(Generator):
             if self.sims.is_continue:
                 self.sims.current_time = saved_time
                 self.sims.CurrentTime[None] = saved_time
+                if step is not None:
+                    self.sims.current_step = int(step)
         print("Insert particle Number: ", count)
 
     def add_npz_body(self, scene: SceneManager, template):

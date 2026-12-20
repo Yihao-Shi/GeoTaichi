@@ -1,3 +1,4 @@
+from src.utils.TypeDefinition import real
 from src.mpm.Contact import DEMContact
 from src.mpm.Contact import GeoContact
 from src.mpm.structs.GridNode import ImplicitNodes
@@ -35,7 +36,6 @@ from src.mpm.structs.ParticleCloudTwoPhase import ParticleCloudTwoPhase
 from src.mpm.structs.ParticleCloudTwoPhase2D import ParticleCloudTwoPhase2D
 from src.mpm.structs.ParticleCloud2DAxisy import ParticleCloud2DAxisy
 from src.mpm.structs.ParticleCloudTwoPhase2DAxisy import ParticleCloudTwoPhase2DAxisy
-from src.mpm.structs.Particle import LargeScaleParticle
 from src.mpm.structs.ParticleCoupling import ParticleCoupling
 from src.mpm.structs.ImplicitParticle import ImplicitParticle
 from src.mpm.structs.ImplicitParticle2D import ImplicitParticle2D
@@ -92,9 +92,11 @@ class SceneManager(object):
         self.boundary = None
         self.particle = None
         self.iparticle = None
+        self.fbar_error = None
         self.material = None
         self.element = None
         self.node = None
+        self.grid_velocity_old = None
         self.sparse_grid = None
         self.node_slot_bytes = 0
         self.grid = []
@@ -166,9 +168,7 @@ class SceneManager(object):
                     elif sims.is_2DAxisy:
                         ptemp = ParticleCloud2DAxisy
                 elif sims.dimension == 3:
-                    if sims.solver_type == "G2P2G":
-                        ptemp = LargeScaleParticle
-                    elif sims.material_type == "TwoPhaseSingleLayer":
+                    if sims.material_type == "TwoPhaseSingleLayer":
                         ptemp = ParticleCloudTwoPhase
                     else:
                         ptemp = ParticleCloud
@@ -204,9 +204,6 @@ class SceneManager(object):
         self.check_materials(sims)
         if self.particle is None and sims.max_particle_num > 0:
             ptemp = self.find_particle_class(sims)
-            """ if sims.solver_type == "Explicit":
-                if sims.stabilize == 'F-Bar Method':
-                    ptemp.members.update({"jacobian": float}) """
             if sims.configuration == "TLMPM":
                 ptemp.members.update({"stress": mat2x2 if sims.dimension == 2 else mat3x3})
             if sims.particle_shifting is True:
@@ -227,9 +224,8 @@ class SceneManager(object):
                 )
             self.particle = ptemp.field()
             ti.root.dense(ti.i, sims.max_particle_num).place(self.particle)
-            """ if sims.solver_type == "Explicit":
-                if sims.stabilize == 'F-Bar Method':
-                    kernel_initialize_particle_fbar(self.particle) """
+            if sims.stabilize == "F-Bar Method":
+                self.fbar_error = ti.field(ti.i32, shape=())
             self.material.activate_state_variables(sims)
 
     def activate_material(self, sims: Simulation, material_model, parameters):
@@ -328,12 +324,14 @@ class SceneManager(object):
         return adaptive_grid
 
     def activate_element(self, sims: Simulation, element):
+        if sims.sparse_grid and sims.mode == "Lightweight" and element.get("AdaptiveGrid"):
+            raise SimulationStateError("Lightweight BlockScan sparse_grid requires a regular element grid.")
         if sims.sparse_grid and sims.contact_detection and not element.get("AdaptiveGrid"):
             if sims.solver_type != "Explicit" or sims.material_type != "Solid":
                 raise ConfigurationError(
                     "Ordinary BlockScan contact requires solver_type='Explicit' and material_type='Solid'"
                 )
-        if sims.sparse_grid and sims.is_2DAxisy and not element.get("AdaptiveGrid"):
+        if sims.sparse_grid and sims.is_2DAxisy and sims.mode == "Normal" and not element.get("AdaptiveGrid"):
             if (
                 sims.solver_type != "Explicit"
                 or sims.shape_function != "GIMP"
@@ -529,10 +527,7 @@ class SceneManager(object):
                     self.child = ti.root.dense(ti.ij, (self.element.gridSum, grid_level))
 
             if sims.stabilize == "F-Bar Method":
-                gtemp.members.update({"jacobian": float})
-            if sims.stabilize == "Displacement F-Bar Method":
-                gtemp.members.update({"vol": float})
-                gtemp.members.update({"jacobian": float, "pressure": float})
+                gtemp.members.update({"jacobian": real, "vol": real})
             if sims.pressure_smoothing == True:
                 if "pressure" not in gtemp.members.keys():
                     gtemp.members.update({"pressure": float})
@@ -542,6 +537,12 @@ class SceneManager(object):
             self.node = gtemp.field()
             self.child.place(self.node)
             self.node.fill(0)
+            if (
+                sims.solver_type == "Explicit"
+                and sims.material_type in ("Solid", "Fluid")
+                and sims.mode in ("Normal", "Lightweight")
+            ):
+                self.grid_velocity_old = ti.Vector.field(sims.dimension, real, shape=self.node.shape)
 
             if (
                 (sims.solver_type == "SemiImplicit" or sims.solver_type == "SemiImplicit_u_p")
@@ -569,17 +570,6 @@ class SceneManager(object):
                 )
                 self.free_particle_list = ti.field(dtype=int)
                 ti.root.dense(ti.i, int(sims.max_particle_num)).place(self.free_particle_list)
-
-            if sims.mapping == "G2P2G" and sims.velocity_projection_scheme != "Affine":
-                self.grandparent = [self.grandparent]
-                self.parent = [self.parent]
-                self.child = [self.child]
-                output_grid = self.find_grid_class(sims, grid_level)
-                if sims.sparse_grid:
-                    raise SimulationStateError("BlockScan sparse_grid does not support mapping='G2P2G' yet.")
-                else:
-                    self.child = ti.root.dense(ti.ij, (self.element.gridSum, grid_level))
-                self.grid = [self.node, self.child[1].place(output_grid)]
         self.element.calculate_basis_function(sims, grid_level)
         self.print_grid_message(sims, grid_level, cut_off)
 

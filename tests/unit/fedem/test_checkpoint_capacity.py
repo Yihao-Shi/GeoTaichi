@@ -10,7 +10,10 @@ from src.fedem.Checkpoint import (
     _restore_object,
     _restore_scalar_state,
     _scalar_state,
+    _validate_metadata,
 )
+
+import src.fedem.Checkpoint as checkpoint
 
 
 class _ArrayField:
@@ -29,9 +32,7 @@ class _ZeroInitializedCapacityField:
         self.shape = tuple(shape)
         self.dtype = dtype
         numpy_dtype = np.float64 if dtype == ti.f64 else np.int32
-        self.values = np.zeros(
-            self.shape + tuple(components), dtype=numpy_dtype
-        )
+        self.values = np.zeros(self.shape + tuple(components), dtype=numpy_dtype)
 
     def to_numpy(self):
         raise AssertionError("expanded contact restore must not stage GPU data")
@@ -100,23 +101,17 @@ def test_checkpoint_array_can_restore_into_larger_capacity_prefix():
 
 
 def test_expanded_soft_contact_restore_avoids_device_staging_copy():
-    field = _ZeroInitializedCapacityField(
-        shape=(5,), components=(2,), dtype=ti.i32
-    )
+    field = _ZeroInitializedCapacityField(shape=(5,), components=(2,), dtype=ti.i32)
     saved = np.arange(6, dtype=np.int32).reshape(3, 2)
 
     _restore_array(field, saved, "fem.soft_contact/ee_stencil")
 
     np.testing.assert_array_equal(field.values[:3], saved)
-    np.testing.assert_array_equal(
-        field.values[3:], np.zeros((2, 2), dtype=np.int32)
-    )
+    np.testing.assert_array_equal(field.values[3:], np.zeros((2, 2), dtype=np.int32))
 
 
 def test_exact_shape_restore_avoids_device_staging_copy():
-    field = _ZeroInitializedCapacityField(
-        shape=(3,), components=(2,), dtype=ti.i32
-    )
+    field = _ZeroInitializedCapacityField(shape=(3,), components=(2,), dtype=ti.i32)
     saved = np.arange(6, dtype=np.int32).reshape(3, 2)
 
     _restore_array(field, saved, "fem.state/connectivity")
@@ -156,19 +151,11 @@ def test_checkpoint_does_not_capture_derived_element_hessian():
 
 @pytest.mark.parametrize("allocate_hessian", [False, True])
 def test_checkpoint_ignores_legacy_element_hessian(allocate_hessian):
-    archive = {
-        "state/fem.assembler/cell_hessian": np.ones(
-            (8, 12, 12), dtype=np.float64
-        )
-    }
-    manifest = {
-        "fem.assembler/cell_hessian": {"kind": "field"}
-    }
+    archive = {"state/fem.assembler/cell_hessian": np.ones((8, 12, 12), dtype=np.float64)}
+    manifest = {"fem.assembler/cell_hessian": {"kind": "field"}}
     assembler = SimpleNamespace(allocate_hessian=allocate_hessian)
 
-    _restore_object(
-        archive, manifest, "fem.assembler", assembler
-    )
+    _restore_object(archive, manifest, "fem.assembler", assembler)
 
 
 def test_checkpoint_round_trips_removed_wall_contact_energy():
@@ -209,3 +196,32 @@ def test_checkpoint_rejects_cross_contacts_without_cross_neighbor():
 
     with pytest.raises(ValueError, match="no FEM--LSDEM neighbor module"):
         _restore_scalar_state(coupling, state)
+
+
+@pytest.mark.parametrize(
+    "enabled,saved", [(False, None), (False, False), (False, True), (True, None), (True, False), (True, True)]
+)
+def test_checkpoint_rejects_changed_fbar_mode(monkeypatch, enabled, saved):
+    coupling = SimpleNamespace(
+        fem=SimpleNamespace(engine=SimpleNamespace(fbar=enabled, state=SimpleNamespace(numpy_type=np.float64))),
+        dem=SimpleNamespace(sims=SimpleNamespace(scheme="LSDEM"), scene=SimpleNamespace()),
+        contactor=SimpleNamespace(model=object()),
+        sims=SimpleNamespace(search="BVH", max_contact_pairs=16),
+    )
+    monkeypatch.setattr(checkpoint, "_topology_fingerprint", lambda _: "unchanged-mesh")
+    metadata = {
+        "topology_sha256": "unchanged-mesh",
+        "precision": "float64",
+        "fem_solver": "SimpleNamespace",
+        "dem_scheme": "LSDEM",
+        "coupling_search": "BVH",
+        "contact_model": "object",
+        "max_contact_pairs": 16,
+    }
+    if saved is not None:
+        metadata["fem_fbar"] = saved
+    if enabled == bool(saved):
+        _validate_metadata(coupling, metadata)
+    else:
+        with pytest.raises(ValueError, match="fem_fbar"):
+            _validate_metadata(coupling, metadata)

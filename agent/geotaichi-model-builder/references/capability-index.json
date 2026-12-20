@@ -13,7 +13,7 @@
   "categories": {
     "mpm": {
       "facade": "MPM",
-      "description": "Material point continuum solid, fluid, porous, and direct-backend workflows.",
+      "description": "Material point continuum solid, fluid, porous, and finite-strain workflows with automatic engine selection.",
       "facade_source": "src/mpm/mainMPM.py",
       "reference": "references/workflow-mpm.md",
       "related": [
@@ -27,161 +27,161 @@
           "name": "add_body",
           "signature": "add_body(self, body)",
           "source": "src/mpm/mainMPM.py",
-          "line": 519,
+          "line": 541,
           "doc": ""
         },
         {
           "name": "add_body_from_file",
           "signature": "add_body_from_file(self, body)",
           "source": "src/mpm/mainMPM.py",
-          "line": 545,
+          "line": 568,
           "doc": ""
         },
         {
           "name": "add_boundary_condition",
           "signature": "add_boundary_condition(self, boundary=None, dirichlet=None, neumann=None)",
           "source": "src/mpm/mainMPM.py",
-          "line": 577,
+          "line": 601,
           "doc": ""
         },
         {
           "name": "add_contact",
           "signature": "add_contact(self, contact_type, **contact_phys)",
           "source": "src/mpm/mainMPM.py",
-          "line": 481,
+          "line": 499,
           "doc": ""
         },
         {
           "name": "add_element",
           "signature": "add_element(self, element)",
           "source": "src/mpm/mainMPM.py",
-          "line": 505,
+          "line": 525,
           "doc": ""
         },
         {
           "name": "add_engine",
           "signature": "add_engine(self)",
           "source": "src/mpm/mainMPM.py",
-          "line": 874,
+          "line": 956,
           "doc": ""
         },
         {
           "name": "add_essentials",
           "signature": "add_essentials(self, **kwargs)",
           "source": "src/mpm/mainMPM.py",
-          "line": 958,
+          "line": 1040,
           "doc": ""
         },
         {
           "name": "add_ground",
           "signature": "add_ground(self, ground)",
           "source": "src/mpm/mainMPM.py",
-          "line": 526,
+          "line": 552,
           "doc": ""
         },
         {
           "name": "add_material",
           "signature": "add_material(self, model=None, material=None, **kwargs)",
           "source": "src/mpm/mainMPM.py",
-          "line": 499,
+          "line": 517,
           "doc": ""
         },
         {
           "name": "add_particle_traction",
           "signature": "add_particle_traction(self, traction)",
           "source": "src/mpm/mainMPM.py",
-          "line": 592,
+          "line": 622,
           "doc": ""
         },
         {
           "name": "add_polygons",
           "signature": "add_polygons(self, body)",
           "source": "src/mpm/mainMPM.py",
-          "line": 549,
+          "line": 572,
           "doc": ""
         },
         {
           "name": "add_postfunctions",
           "signature": "add_postfunctions(self, **functions)",
           "source": "src/mpm/mainMPM.py",
-          "line": 936,
+          "line": 1018,
           "doc": ""
         },
         {
           "name": "add_recorder",
           "signature": "add_recorder(self)",
           "source": "src/mpm/mainMPM.py",
-          "line": 925,
+          "line": 1007,
           "doc": ""
         },
         {
           "name": "add_region",
           "signature": "add_region(self, region)",
           "source": "src/mpm/mainMPM.py",
-          "line": 512,
+          "line": 534,
           "doc": ""
         },
         {
           "name": "add_solver",
           "signature": "add_solver(self, **kwargs)",
           "source": "src/mpm/mainMPM.py",
-          "line": 929,
+          "line": 1011,
           "doc": ""
         },
         {
           "name": "add_spatial_grid",
           "signature": "add_spatial_grid(self)",
           "source": "src/mpm/mainMPM.py",
-          "line": 868,
+          "line": 950,
           "doc": ""
         },
         {
           "name": "add_virtual_stress_field",
           "signature": "add_virtual_stress_field(self, field, region_name=None, function=None)",
           "source": "src/mpm/mainMPM.py",
-          "line": 597,
+          "line": 627,
           "doc": ""
         },
         {
           "name": "check_critical_timestep",
-          "signature": "check_critical_timestep(self)",
+          "signature": "check_critical_timestep(self, reduce_timestep=None)",
           "source": "src/mpm/mainMPM.py",
-          "line": 1028,
+          "line": 1134,
           "doc": ""
         },
         {
           "name": "choose_coupling_region",
           "signature": "choose_coupling_region(self, region_name=None, function=None)",
           "source": "src/mpm/mainMPM.py",
-          "line": 620,
+          "line": 650,
           "doc": ""
         },
         {
           "name": "clean_boundary_condition",
           "signature": "clean_boundary_condition(self, boundary)",
           "source": "src/mpm/mainMPM.py",
-          "line": 608,
+          "line": 638,
           "doc": ""
         },
         {
           "name": "create_body",
           "signature": "create_body(self)",
           "source": "src/mpm/mainMPM.py",
-          "line": 531,
+          "line": 556,
           "doc": ""
         },
         {
           "name": "create_ground",
           "signature": "create_ground(self)",
           "source": "src/mpm/mainMPM.py",
-          "line": 538,
+          "line": 562,
           "doc": ""
         },
         {
           "name": "delete_particles",
           "signature": "delete_particles(self, bodyID=None, region_name=None, function=None)",
           "source": "src/mpm/mainMPM.py",
-          "line": 1050,
+          "line": 1155,
           "doc": ""
         },
         {
@@ -195,147 +195,147 @@
           "name": "differentiable",
           "signature": "differentiable(self, steps=None)",
           "source": "src/mpm/mainMPM.py",
-          "line": 939,
+          "line": 1021,
           "doc": "Create a fixed-step tape for Direct ULMPM BarrierIPC."
         },
         {
           "name": "memory_allocate",
           "signature": "memory_allocate(self, memory, log=True)",
           "source": "src/mpm/mainMPM.py",
-          "line": 314,
+          "line": 329,
           "doc": ""
         },
         {
           "name": "modify_parameters",
           "signature": "modify_parameters(self, **kwargs)",
           "source": "src/mpm/mainMPM.py",
-          "line": 628,
+          "line": 658,
           "doc": ""
         },
         {
           "name": "postprocessing",
           "signature": "postprocessing(self, start_file=0, end_file=-1, read_path=None, write_path=None, **kwargs)",
           "source": "src/mpm/mainMPM.py",
-          "line": 1064,
+          "line": 1169,
           "doc": ""
         },
         {
           "name": "print_basic_simulation_info",
           "signature": "print_basic_simulation_info(self)",
           "source": "src/mpm/mainMPM.py",
-          "line": 340,
+          "line": 355,
           "doc": ""
         },
         {
           "name": "print_memory_info",
           "signature": "print_memory_info(self)",
           "source": "src/mpm/mainMPM.py",
-          "line": 420,
+          "line": 438,
           "doc": ""
         },
         {
           "name": "print_neighbor_search_info",
           "signature": "print_neighbor_search_info(self)",
           "source": "src/mpm/mainMPM.py",
-          "line": 444,
+          "line": 462,
           "doc": ""
         },
         {
           "name": "print_simulation_info",
           "signature": "print_simulation_info(self)",
           "source": "src/mpm/mainMPM.py",
-          "line": 354,
+          "line": 368,
           "doc": ""
         },
         {
           "name": "print_solver_info",
           "signature": "print_solver_info(self)",
           "source": "src/mpm/mainMPM.py",
-          "line": 395,
+          "line": 411,
           "doc": ""
         },
         {
           "name": "read_restart",
           "signature": "read_restart(self, file_number, file_path, is_continue=True, *, particle_size=None, current_step=None, **kwargs)",
           "source": "src/mpm/mainMPM.py",
-          "line": 552,
-          "doc": "Restore a snapshot; legacy two-phase files need original sizes and the saved step count."
+          "line": 575,
+          "doc": "Restore a snapshot. Supply current_step when the checkpoint lacks it."
         },
         {
           "name": "run",
-          "signature": "run(self, visualize=False, **kwargs)",
+          "signature": "run(self, visualize=False, *, distributed=False, **kwargs)",
           "source": "src/mpm/mainMPM.py",
-          "line": 1003,
+          "line": 1094,
           "doc": ""
         },
         {
           "name": "save_data",
           "signature": "save_data(self)",
           "source": "src/mpm/mainMPM.py",
-          "line": 1059,
+          "line": 1164,
           "doc": ""
         },
         {
           "name": "select_save_data",
           "signature": "select_save_data(self, particle=True, grid=False, object=True)",
           "source": "src/mpm/mainMPM.py",
-          "line": 615,
+          "line": 645,
           "doc": ""
         },
         {
           "name": "set_configuration",
           "signature": "set_configuration(self, log=True, **kwargs)",
           "source": "src/mpm/mainMPM.py",
-          "line": 58,
+          "line": 59,
           "doc": ""
         },
         {
           "name": "set_fbar_parameters",
           "signature": "set_fbar_parameters(self, **kwargs)",
           "source": "src/mpm/mainMPM.py",
-          "line": 262,
+          "line": 275,
           "doc": ""
         },
         {
           "name": "set_implicit_solver_parameters",
           "signature": "set_implicit_solver_parameters(self, **implicit_parameters)",
           "source": "src/mpm/mainMPM.py",
-          "line": 168,
+          "line": 175,
           "doc": ""
         },
         {
           "name": "set_semi_implicit_solver_parameters",
           "signature": "set_semi_implicit_solver_parameters(self, semi_implicit_parameters)",
           "source": "src/mpm/mainMPM.py",
-          "line": 231,
+          "line": 244,
           "doc": ""
         },
         {
           "name": "set_solver",
           "signature": "set_solver(self, solver, log=True)",
           "source": "src/mpm/mainMPM.py",
-          "line": 266,
+          "line": 279,
           "doc": ""
         },
         {
           "name": "set_window",
           "signature": "set_window(self, window)",
           "source": "src/mpm/mainMPM.py",
-          "line": 955,
+          "line": 1037,
           "doc": ""
         },
         {
           "name": "update_particle_properties",
           "signature": "update_particle_properties(self, property_name, value, override=True, bodyID=None, region_name=None, function=None)",
           "source": "src/mpm/mainMPM.py",
-          "line": 1037,
+          "line": 1142,
           "doc": ""
         },
         {
           "name": "write_boundary_condition",
           "signature": "write_boundary_condition(self, output_path='OutputData')",
           "source": "src/mpm/mainMPM.py",
-          "line": 612,
+          "line": 642,
           "doc": ""
         }
       ],
@@ -355,12 +355,12 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 307,
+              "line": 322,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 636,
+              "line": 666,
               "reader": "get_essential"
             }
           ]
@@ -385,7 +385,7 @@
             },
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 647,
+              "line": 677,
               "reader": "get_essential"
             }
           ]
@@ -405,12 +405,12 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 207,
+              "line": 215,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 237,
+              "line": 250,
               "reader": "get_alternative"
             }
           ]
@@ -445,7 +445,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 91,
+              "line": 92,
               "reader": "get_alternative"
             }
           ]
@@ -455,7 +455,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 80,
+              "line": 81,
               "reader": "get_alternative"
             }
           ]
@@ -465,22 +465,12 @@
           "locations": [
             {
               "source": "src/mpm/Simulation.py",
-              "line": 195,
+              "line": 196,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpm/Simulation.py",
-              "line": 654,
-              "reader": "get_alternative"
-            }
-          ]
-        },
-        {
-          "name": "backend",
-          "locations": [
-            {
-              "source": "src/mpm/mainMPM.py",
-              "line": 68,
+              "line": 643,
               "reader": "get_alternative"
             }
           ]
@@ -495,7 +485,7 @@
             },
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 645,
+              "line": 675,
               "reader": "get_essential"
             }
           ]
@@ -505,7 +495,7 @@
           "locations": [
             {
               "source": "src/mpm/Simulation.py",
-              "line": 900,
+              "line": 885,
               "reader": "get_alternative"
             }
           ]
@@ -530,7 +520,7 @@
           "locations": [
             {
               "source": "src/mpm/Simulation.py",
-              "line": 662,
+              "line": 651,
               "reader": "get_alternative"
             }
           ]
@@ -555,12 +545,12 @@
             },
             {
               "source": "src/mpm/generator/LoadFromFile.py",
-              "line": 647,
+              "line": 660,
               "reader": "get_essential"
             },
             {
               "source": "src/mpm/generator/LoadFromFile.py",
-              "line": 722,
+              "line": 735,
               "reader": "get_essential"
             }
           ]
@@ -660,12 +650,12 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 227,
+              "line": 240,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 258,
+              "line": 271,
               "reader": "get_alternative"
             }
           ]
@@ -695,17 +685,17 @@
           "locations": [
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 190,
+              "line": 194,
               "reader": "get_essential"
             },
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 838,
+              "line": 842,
               "reader": "get_essential"
             },
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 870,
+              "line": 880,
               "reader": "get_essential"
             }
           ]
@@ -755,7 +745,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 187,
+              "line": 194,
               "reader": "get_alternative"
             }
           ]
@@ -765,7 +755,7 @@
           "locations": [
             {
               "source": "src/mpm/Simulation.py",
-              "line": 894,
+              "line": 879,
               "reader": "get_alternative"
             }
           ]
@@ -775,7 +765,7 @@
           "locations": [
             {
               "source": "src/mpm/Simulation.py",
-              "line": 667,
+              "line": 656,
               "reader": "get_alternative"
             }
           ]
@@ -795,12 +785,12 @@
           "locations": [
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 155,
+              "line": 159,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 232,
+              "line": 236,
               "reader": "get_alternative"
             }
           ]
@@ -825,12 +815,12 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 306,
+              "line": 321,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 634,
+              "line": 664,
               "reader": "get_essential"
             }
           ]
@@ -911,6 +901,16 @@
           ]
         },
         {
+          "name": "cohesion",
+          "locations": [
+            {
+              "source": "src/physics_model/constitutive_model/finite_strain/DruckerPrager.py",
+              "line": 510,
+              "reader": "get"
+            }
+          ]
+        },
+        {
           "name": "configuration",
           "locations": [
             {
@@ -925,7 +925,7 @@
           "locations": [
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 743,
+              "line": 747,
               "reader": "get_essential"
             }
           ]
@@ -935,7 +935,7 @@
           "locations": [
             {
               "source": "src/mpm/generator/LoadFromFile.py",
-              "line": 699,
+              "line": 712,
               "reader": "get_alternative"
             }
           ]
@@ -965,7 +965,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 569,
+              "line": 592,
               "reader": "get"
             }
           ]
@@ -975,7 +975,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 969,
+              "line": 1054,
               "reader": "get_alternative"
             }
           ]
@@ -1001,6 +1001,16 @@
           ]
         },
         {
+          "name": "density",
+          "locations": [
+            {
+              "source": "src/physics_model/constitutive_model/finite_strain/DruckerPrager.py",
+              "line": 507,
+              "reader": "get"
+            }
+          ]
+        },
+        {
           "name": "Density",
           "locations": [
             {
@@ -1020,12 +1030,12 @@
             },
             {
               "source": "src/mpm/generator/LoadFromFile.py",
-              "line": 652,
+              "line": 665,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpm/generator/LoadFromFile.py",
-              "line": 727,
+              "line": 740,
               "reader": "get_alternative"
             },
             {
@@ -1191,11 +1201,21 @@
           ]
         },
         {
+          "name": "dilation_angle",
+          "locations": [
+            {
+              "source": "src/physics_model/constitutive_model/finite_strain/DruckerPrager.py",
+              "line": 512,
+              "reader": "get"
+            }
+          ]
+        },
+        {
           "name": "dimension",
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 59,
+              "line": 71,
               "reader": "get_optional"
             }
           ]
@@ -1215,7 +1235,7 @@
           "locations": [
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 537,
+              "line": 541,
               "reader": "get_alternative"
             }
           ]
@@ -1225,7 +1245,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 193,
+              "line": 200,
               "reader": "get_alternative"
             }
           ]
@@ -1235,7 +1255,7 @@
           "locations": [
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 531,
+              "line": 535,
               "reader": "get_alternative"
             }
           ]
@@ -1245,7 +1265,7 @@
           "locations": [
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 532,
+              "line": 536,
               "reader": "get_alternative"
             }
           ]
@@ -1255,7 +1275,7 @@
           "locations": [
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 533,
+              "line": 537,
               "reader": "get_alternative"
             }
           ]
@@ -1265,7 +1285,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 333,
+              "line": 348,
               "reader": "get_alternative"
             }
           ]
@@ -1275,17 +1295,12 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 106,
+              "line": 107,
               "reader": "get_optional"
             },
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 110,
-              "reader": "get_essential"
-            },
-            {
-              "source": "src/mpm/mainMPM.py",
-              "line": 659,
+              "line": 705,
               "reader": "get_optional"
             }
           ]
@@ -1340,7 +1355,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 667,
+              "line": 713,
               "reader": "get_optional"
             }
           ]
@@ -1350,7 +1365,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 740,
+              "line": 790,
               "reader": "get_optional"
             }
           ]
@@ -1415,7 +1430,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 736,
+              "line": 786,
               "reader": "get_optional"
             }
           ]
@@ -1445,7 +1460,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 278,
+              "line": 293,
               "reader": "get_alternative"
             }
           ]
@@ -1455,12 +1470,12 @@
           "locations": [
             {
               "source": "src/mpm/Simulation.py",
-              "line": 196,
+              "line": 197,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpm/Simulation.py",
-              "line": 649,
+              "line": 638,
               "reader": "get_alternative"
             }
           ]
@@ -1470,12 +1485,12 @@
           "locations": [
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 837,
+              "line": 841,
               "reader": "get_essential"
             },
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 873,
+              "line": 883,
               "reader": "get_essential"
             },
             {
@@ -1500,7 +1515,7 @@
           "locations": [
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 507,
+              "line": 511,
               "reader": "get_alternative"
             }
           ]
@@ -1510,7 +1525,7 @@
           "locations": [
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 503,
+              "line": 507,
               "reader": "get_alternative"
             }
           ]
@@ -1520,7 +1535,7 @@
           "locations": [
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 504,
+              "line": 508,
               "reader": "get_alternative"
             }
           ]
@@ -1530,7 +1545,7 @@
           "locations": [
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 505,
+              "line": 509,
               "reader": "get_alternative"
             }
           ]
@@ -1550,7 +1565,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 263,
+              "line": 278,
               "reader": "get_alternative"
             }
           ]
@@ -1565,7 +1580,7 @@
             },
             {
               "source": "src/mpm/generator/LoadFromFile.py",
-              "line": 636,
+              "line": 649,
               "reader": "get_essential"
             }
           ]
@@ -1615,12 +1630,12 @@
             },
             {
               "source": "src/mpm/generator/LoadFromFile.py",
-              "line": 666,
+              "line": 679,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpm/generator/LoadFromFile.py",
-              "line": 739,
+              "line": 752,
               "reader": "get_alternative"
             }
           ]
@@ -1650,7 +1665,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 966,
+              "line": 1051,
               "reader": "get_alternative"
             }
           ]
@@ -1690,7 +1705,7 @@
           "locations": [
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 661,
+              "line": 665,
               "reader": "get_alternative"
             }
           ]
@@ -1750,7 +1765,7 @@
           "locations": [
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 473,
+              "line": 477,
               "reader": "get_essential"
             },
             {
@@ -1771,11 +1786,21 @@
           ]
         },
         {
+          "name": "friction_angle",
+          "locations": [
+            {
+              "source": "src/physics_model/constitutive_model/finite_strain/DruckerPrager.py",
+              "line": 511,
+              "reader": "get"
+            }
+          ]
+        },
+        {
           "name": "function",
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 934,
+              "line": 1016,
               "reader": "get_alternative"
             }
           ]
@@ -1796,22 +1821,22 @@
           ]
         },
         {
-          "name": "Gamma",
-          "locations": [
-            {
-              "source": "src/physics_model/constitutive_model/infinitesimal_strain/NorSandModel.py",
-              "line": 98,
-              "reader": "get_essential"
-            }
-          ]
-        },
-        {
           "name": "gamma",
           "locations": [
             {
               "source": "src/physics_model/constitutive_model/strain_rate/Bingham.py",
               "line": 27,
               "reader": "get_alternative"
+            }
+          ]
+        },
+        {
+          "name": "Gamma",
+          "locations": [
+            {
+              "source": "src/physics_model/constitutive_model/infinitesimal_strain/NorSandModel.py",
+              "line": 98,
+              "reader": "get_essential"
             }
           ]
         },
@@ -1866,26 +1891,6 @@
           ]
         },
         {
-          "name": "gravity",
-          "locations": [
-            {
-              "source": "src/mpm/mainMPM.py",
-              "line": 113,
-              "reader": "get_alternative"
-            },
-            {
-              "source": "src/mpm/mainMPM.py",
-              "line": 643,
-              "reader": "get_essential"
-            },
-            {
-              "source": "src/mpm/mainMPM.py",
-              "line": 662,
-              "reader": "get_optional"
-            }
-          ]
-        },
-        {
           "name": "Gravity",
           "locations": [
             {
@@ -1896,11 +1901,31 @@
           ]
         },
         {
+          "name": "gravity",
+          "locations": [
+            {
+              "source": "src/mpm/mainMPM.py",
+              "line": 113,
+              "reader": "get_alternative"
+            },
+            {
+              "source": "src/mpm/mainMPM.py",
+              "line": 673,
+              "reader": "get_essential"
+            },
+            {
+              "source": "src/mpm/mainMPM.py",
+              "line": 708,
+              "reader": "get_optional"
+            }
+          ]
+        },
+        {
           "name": "gravity_field",
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 962,
+              "line": 1047,
               "reader": "get_alternative"
             }
           ]
@@ -1910,7 +1935,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 738,
+              "line": 788,
               "reader": "get_optional"
             }
           ]
@@ -1985,7 +2010,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 982,
+              "line": 1067,
               "reader": "get_alternative"
             }
           ]
@@ -1995,7 +2020,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 985,
+              "line": 1070,
               "reader": "get_alternative"
             }
           ]
@@ -2005,7 +2030,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 985,
+              "line": 1070,
               "reader": "get_alternative"
             }
           ]
@@ -2055,17 +2080,17 @@
             },
             {
               "source": "src/mpm/generator/LoadFromFile.py",
-              "line": 665,
+              "line": 678,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpm/generator/LoadFromFile.py",
-              "line": 738,
+              "line": 751,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpm/generator/LoadFromFile.py",
-              "line": 811,
+              "line": 824,
               "reader": "get_alternative"
             },
             {
@@ -2095,7 +2120,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 190,
+              "line": 197,
               "reader": "get_alternative"
             }
           ]
@@ -2115,7 +2140,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 678,
+              "line": 724,
               "reader": "get_optional"
             }
           ]
@@ -2125,7 +2150,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 73,
+              "line": 76,
               "reader": "get_alternative"
             }
           ]
@@ -2135,7 +2160,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 73,
+              "line": 76,
               "reader": "get_alternative"
             }
           ]
@@ -2145,7 +2170,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 86,
+              "line": 87,
               "reader": "get_alternative"
             }
           ]
@@ -2155,17 +2180,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 83,
-              "reader": "get_alternative"
-            }
-          ]
-        },
-        {
-          "name": "jacobian_clamp",
-          "locations": [
-            {
-              "source": "src/mpm/mainMPM.py",
-              "line": 264,
+              "line": 84,
               "reader": "get_alternative"
             }
           ]
@@ -2255,12 +2270,12 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 173,
+              "line": 180,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 236,
+              "line": 249,
               "reader": "get_alternative"
             }
           ]
@@ -2270,7 +2285,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 175,
+              "line": 182,
               "reader": "get_alternative"
             }
           ]
@@ -2280,7 +2295,7 @@
           "locations": [
             {
               "source": "src/mpm/Simulation.py",
-              "line": 895,
+              "line": 880,
               "reader": "get_alternative"
             }
           ]
@@ -2290,7 +2305,7 @@
           "locations": [
             {
               "source": "src/mpm/Simulation.py",
-              "line": 896,
+              "line": 881,
               "reader": "get_alternative"
             }
           ]
@@ -2340,7 +2355,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 979,
+              "line": 1064,
               "reader": "get_alternative"
             }
           ]
@@ -2358,6 +2373,11 @@
         {
           "name": "material_parameters",
           "locations": [
+            {
+              "source": "src/physics_model/constitutive_model/finite_strain/DruckerPrager.py",
+              "line": 482,
+              "reader": "get"
+            },
             {
               "source": "src/physics_model/constitutive_model/finite_strain/FiniteStrainModel.py",
               "line": 31,
@@ -2405,12 +2425,12 @@
             },
             {
               "source": "src/mpm/generator/LoadFromFile.py",
-              "line": 655,
+              "line": 668,
               "reader": "get_essential"
             },
             {
               "source": "src/mpm/generator/LoadFromFile.py",
-              "line": 730,
+              "line": 743,
               "reader": "get_essential"
             },
             {
@@ -2475,7 +2495,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 209,
+              "line": 220,
               "reader": "get_alternative"
             }
           ]
@@ -2485,7 +2505,7 @@
           "locations": [
             {
               "source": "src/mpm/Simulation.py",
-              "line": 913,
+              "line": 898,
               "reader": "get_alternative"
             }
           ]
@@ -2495,7 +2515,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 330,
+              "line": 345,
               "reader": "get_alternative"
             }
           ]
@@ -2505,7 +2525,7 @@
           "locations": [
             {
               "source": "src/mpm/Simulation.py",
-              "line": 918,
+              "line": 903,
               "reader": "get_alternative"
             }
           ]
@@ -2515,7 +2535,7 @@
           "locations": [
             {
               "source": "src/mpm/Simulation.py",
-              "line": 912,
+              "line": 897,
               "reader": "get_alternative"
             }
           ]
@@ -2525,17 +2545,17 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 206,
+              "line": 213,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 216,
+              "line": 227,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 235,
+              "line": 248,
               "reader": "get_alternative"
             }
           ]
@@ -2545,12 +2565,12 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 317,
+              "line": 332,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 328,
+              "line": 343,
               "reader": "get_alternative"
             }
           ]
@@ -2560,7 +2580,7 @@
           "locations": [
             {
               "source": "src/mpm/Simulation.py",
-              "line": 919,
+              "line": 904,
               "reader": "get_alternative"
             }
           ]
@@ -2570,12 +2590,12 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 320,
+              "line": 335,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 329,
+              "line": 344,
               "reader": "get_alternative"
             }
           ]
@@ -2585,7 +2605,7 @@
           "locations": [
             {
               "source": "src/mpm/Simulation.py",
-              "line": 916,
+              "line": 901,
               "reader": "get_alternative"
             }
           ]
@@ -2595,7 +2615,7 @@
           "locations": [
             {
               "source": "src/mpm/Simulation.py",
-              "line": 911,
+              "line": 896,
               "reader": "get_alternative"
             }
           ]
@@ -2605,7 +2625,7 @@
           "locations": [
             {
               "source": "src/mpm/Simulation.py",
-              "line": 914,
+              "line": 899,
               "reader": "get_alternative"
             }
           ]
@@ -2615,7 +2635,7 @@
           "locations": [
             {
               "source": "src/mpm/Simulation.py",
-              "line": 910,
+              "line": 895,
               "reader": "get_alternative"
             }
           ]
@@ -2625,7 +2645,7 @@
           "locations": [
             {
               "source": "src/mpm/Simulation.py",
-              "line": 673,
+              "line": 662,
               "reader": "get_alternative"
             }
           ]
@@ -2781,11 +2801,21 @@
           ]
         },
         {
+          "name": "mixed",
+          "locations": [
+            {
+              "source": "src/mpm/mainMPM.py",
+              "line": 60,
+              "reader": "get"
+            }
+          ]
+        },
+        {
           "name": "mode",
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 94,
+              "line": 95,
               "reader": "get_alternative"
             }
           ]
@@ -2810,7 +2840,7 @@
           "locations": [
             {
               "source": "src/mpm/Simulation.py",
-              "line": 905,
+              "line": 890,
               "reader": "get_alternative"
             }
           ]
@@ -2821,16 +2851,6 @@
             {
               "source": "src/mpm/mainMPM.py",
               "line": 127,
-              "reader": "get_alternative"
-            }
-          ]
-        },
-        {
-          "name": "mpm_backend",
-          "locations": [
-            {
-              "source": "src/mpm/mainMPM.py",
-              "line": 64,
               "reader": "get_alternative"
             }
           ]
@@ -2850,12 +2870,12 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 225,
+              "line": 238,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 256,
+              "line": 269,
               "reader": "get_alternative"
             }
           ]
@@ -2930,7 +2950,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 204,
+              "line": 211,
               "reader": "get_alternative"
             }
           ]
@@ -2950,12 +2970,12 @@
           "locations": [
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 846,
+              "line": 850,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 871,
+              "line": 881,
               "reader": "get_alternative"
             }
           ]
@@ -2965,28 +2985,33 @@
           "locations": [
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 158,
+              "line": 162,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 209,
+              "line": 213,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 252,
+              "line": 256,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 455,
+              "line": 459,
               "reader": "get_essential"
             },
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 474,
+              "line": 478,
               "reader": "get_essential"
+            },
+            {
+              "source": "src/mpm/boundaries/BoundaryConstraint.py",
+              "line": 1149,
+              "reader": "get_alternative"
             }
           ]
         },
@@ -3010,7 +3035,7 @@
             },
             {
               "source": "src/mpm/generator/LoadFromFile.py",
-              "line": 748,
+              "line": 761,
               "reader": "get_alternative"
             }
           ]
@@ -3045,7 +3070,7 @@
           "locations": [
             {
               "source": "src/mpm/generator/LoadFromFile.py",
-              "line": 744,
+              "line": 757,
               "reader": "get_alternative"
             }
           ]
@@ -3060,12 +3085,12 @@
             },
             {
               "source": "src/mpm/generator/LoadFromFile.py",
-              "line": 662,
+              "line": 675,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpm/generator/LoadFromFile.py",
-              "line": 745,
+              "line": 758,
               "reader": "get_alternative"
             }
           ]
@@ -3075,12 +3100,12 @@
           "locations": [
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 652,
+              "line": 656,
               "reader": "get_essential"
             },
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 663,
+              "line": 667,
               "reader": "get_essential"
             }
           ]
@@ -3090,7 +3115,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 676,
+              "line": 722,
               "reader": "get_optional"
             }
           ]
@@ -3160,7 +3185,7 @@
           "locations": [
             {
               "source": "src/mpm/Simulation.py",
-              "line": 899,
+              "line": 884,
               "reader": "get_alternative"
             }
           ]
@@ -3175,7 +3200,7 @@
             },
             {
               "source": "src/mpm/generator/LoadFromFile.py",
-              "line": 718,
+              "line": 731,
               "reader": "get_alternative"
             }
           ]
@@ -3210,7 +3235,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 568,
+              "line": 591,
               "reader": "get"
             }
           ]
@@ -3235,12 +3260,12 @@
             },
             {
               "source": "src/mpm/generator/LoadFromFile.py",
-              "line": 661,
+              "line": 674,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpm/generator/LoadFromFile.py",
-              "line": 736,
+              "line": 749,
               "reader": "get_alternative"
             }
           ]
@@ -3250,7 +3275,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 688,
+              "line": 734,
               "reader": "get_optional"
             }
           ]
@@ -3320,7 +3345,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 654,
+              "line": 700,
               "reader": "get_optional"
             }
           ]
@@ -3330,7 +3355,7 @@
           "locations": [
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 252,
+              "line": 256,
               "reader": "get_alternative"
             }
           ]
@@ -3340,7 +3365,7 @@
           "locations": [
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 251,
+              "line": 255,
               "reader": "get_alternative"
             }
           ]
@@ -3385,7 +3410,7 @@
           "locations": [
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 251,
+              "line": 255,
               "reader": "get_alternative"
             }
           ]
@@ -3395,8 +3420,18 @@
           "locations": [
             {
               "source": "src/mpm/Simulation.py",
-              "line": 901,
+              "line": 886,
               "reader": "get_alternative"
+            }
+          ]
+        },
+        {
+          "name": "poisson_ratio",
+          "locations": [
+            {
+              "source": "src/physics_model/constitutive_model/finite_strain/DruckerPrager.py",
+              "line": 509,
+              "reader": "get"
             }
           ]
         },
@@ -3510,7 +3545,7 @@
           "locations": [
             {
               "source": "src/mpm/generator/LoadFromFile.py",
-              "line": 671,
+              "line": 684,
               "reader": "get_essential"
             }
           ]
@@ -3520,7 +3555,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 1009,
+              "line": 1045,
               "reader": "get_alternative"
             }
           ]
@@ -3530,12 +3565,12 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 226,
+              "line": 239,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 257,
+              "line": 270,
               "reader": "get_alternative"
             }
           ]
@@ -3545,7 +3580,7 @@
           "locations": [
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 630,
+              "line": 634,
               "reader": "get_essential"
             }
           ]
@@ -3555,7 +3590,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 251,
+              "line": 264,
               "reader": "get_alternative"
             }
           ]
@@ -3565,7 +3600,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 248,
+              "line": 261,
               "reader": "get_alternative"
             }
           ]
@@ -3595,7 +3630,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 238,
+              "line": 251,
               "reader": "get_alternative"
             }
           ]
@@ -3605,7 +3640,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 240,
+              "line": 253,
               "reader": "get_alternative"
             }
           ]
@@ -3615,7 +3650,7 @@
           "locations": [
             {
               "source": "src/mpm/generator/LoadFromFile.py",
-              "line": 672,
+              "line": 685,
               "reader": "get_essential"
             }
           ]
@@ -3625,7 +3660,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 202,
+              "line": 209,
               "reader": "get_alternative"
             }
           ]
@@ -3685,7 +3720,7 @@
           "locations": [
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 642,
+              "line": 646,
               "reader": "get_alternative"
             }
           ]
@@ -3695,7 +3730,7 @@
           "locations": [
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 638,
+              "line": 642,
               "reader": "get_alternative"
             },
             {
@@ -3720,7 +3755,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 932,
+              "line": 1014,
               "reader": "get_alternative"
             }
           ]
@@ -3730,17 +3765,17 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 195,
+              "line": 202,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 213,
+              "line": 224,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 234,
+              "line": 247,
               "reader": "get_alternative"
             }
           ]
@@ -3885,7 +3920,7 @@
           "locations": [
             {
               "source": "src/mpm/generator/LoadFromFile.py",
-              "line": 640,
+              "line": 653,
               "reader": "get_alternative"
             }
           ]
@@ -3910,12 +3945,12 @@
             },
             {
               "source": "src/mpm/generator/LoadFromFile.py",
-              "line": 649,
+              "line": 662,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpm/generator/LoadFromFile.py",
-              "line": 724,
+              "line": 737,
               "reader": "get_alternative"
             }
           ]
@@ -3945,17 +3980,17 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 308,
+              "line": 323,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 638,
+              "line": 668,
               "reader": "get_essential"
             },
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 681,
+              "line": 727,
               "reader": "get_optional"
             }
           ]
@@ -3965,17 +4000,17 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 309,
+              "line": 324,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 640,
+              "line": 670,
               "reader": "get_essential"
             },
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 686,
+              "line": 732,
               "reader": "get_optional"
             }
           ]
@@ -3985,7 +4020,7 @@
           "locations": [
             {
               "source": "src/mpm/generator/LoadFromFile.py",
-              "line": 743,
+              "line": 756,
               "reader": "get_alternative"
             },
             {
@@ -4030,7 +4065,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 745,
+              "line": 795,
               "reader": "get_optional"
             }
           ]
@@ -4040,12 +4075,17 @@
           "locations": [
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 456,
+              "line": 460,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 475,
+              "line": 479,
+              "reader": "get_alternative"
+            },
+            {
+              "source": "src/mpm/boundaries/BoundaryConstraint.py",
+              "line": 1152,
               "reader": "get_alternative"
             }
           ]
@@ -4055,17 +4095,17 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 305,
+              "line": 320,
               "reader": "get_essential"
             },
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 630,
+              "line": 660,
               "reader": "get_essential"
             },
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 670,
+              "line": 716,
               "reader": "get_optional"
             }
           ]
@@ -4075,7 +4115,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 95,
+              "line": 96,
               "reader": "get_optional"
             }
           ]
@@ -4085,7 +4125,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 101,
+              "line": 102,
               "reader": "get_alternative"
             }
           ]
@@ -4095,7 +4135,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 97,
+              "line": 98,
               "reader": "get_optional"
             }
           ]
@@ -4135,7 +4175,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 970,
+              "line": 1055,
               "reader": "get_alternative"
             }
           ]
@@ -4145,12 +4185,12 @@
           "locations": [
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 155,
+              "line": 159,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 233,
+              "line": 237,
               "reader": "get_alternative"
             }
           ]
@@ -4161,16 +4201,6 @@
             {
               "source": "src/physics_model/constitutive_model/Solid.py",
               "line": 96,
-              "reader": "get_alternative"
-            }
-          ]
-        },
-        {
-          "name": "solver_backend",
-          "locations": [
-            {
-              "source": "src/mpm/mainMPM.py",
-              "line": 67,
               "reader": "get_alternative"
             }
           ]
@@ -4210,12 +4240,12 @@
           "locations": [
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 836,
+              "line": 840,
               "reader": "get_essential"
             },
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 872,
+              "line": 882,
               "reader": "get_alternative"
             },
             {
@@ -4230,7 +4260,7 @@
           "locations": [
             {
               "source": "src/mpm/generator/LoadFromFile.py",
-              "line": 700,
+              "line": 713,
               "reader": "get_alternative"
             }
           ]
@@ -4240,7 +4270,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 76,
+              "line": 78,
               "reader": "get_alternative"
             }
           ]
@@ -4265,7 +4295,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 671,
+              "line": 717,
               "reader": "get_optional"
             }
           ]
@@ -4275,7 +4305,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 279,
+              "line": 294,
               "reader": "get_alternative"
             }
           ]
@@ -4285,7 +4315,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 281,
+              "line": 296,
               "reader": "get_alternative"
             }
           ]
@@ -4295,7 +4325,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 280,
+              "line": 295,
               "reader": "get_alternative"
             }
           ]
@@ -4331,21 +4361,21 @@
           ]
         },
         {
-          "name": "subloading",
-          "locations": [
-            {
-              "source": "src/physics_model/constitutive_model/infinitesimal_strain/ModifiedCamClay.py",
-              "line": 65,
-              "reader": "get_alternative"
-            }
-          ]
-        },
-        {
           "name": "Subloading",
           "locations": [
             {
               "source": "src/physics_model/constitutive_model/infinitesimal_strain/ModifiedCamClay.py",
               "line": 66,
+              "reader": "get_alternative"
+            }
+          ]
+        },
+        {
+          "name": "subloading",
+          "locations": [
+            {
+              "source": "src/physics_model/constitutive_model/infinitesimal_strain/ModifiedCamClay.py",
+              "line": 65,
               "reader": "get_alternative"
             }
           ]
@@ -4395,7 +4425,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 197,
+              "line": 204,
               "reader": "get_alternative"
             }
           ]
@@ -4500,17 +4530,17 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 304,
+              "line": 319,
               "reader": "get_essential"
             },
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 632,
+              "line": 662,
               "reader": "get_essential"
             },
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 665,
+              "line": 711,
               "reader": "get_optional"
             }
           ]
@@ -4550,22 +4580,22 @@
             },
             {
               "source": "src/mpm/generator/LoadFromFile.py",
-              "line": 575,
+              "line": 587,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpm/generator/LoadFromFile.py",
-              "line": 697,
+              "line": 710,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpm/generator/LoadFromFile.py",
-              "line": 737,
+              "line": 750,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpm/generator/LoadFromFile.py",
-              "line": 785,
+              "line": 798,
               "reader": "get_alternative"
             }
           ]
@@ -4595,7 +4625,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 200,
+              "line": 207,
               "reader": "get_alternative"
             }
           ]
@@ -4625,17 +4655,17 @@
           "locations": [
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 360,
+              "line": 364,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 390,
+              "line": 394,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 434,
+              "line": 438,
               "reader": "get_alternative"
             },
             {
@@ -4660,17 +4690,17 @@
           "locations": [
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 356,
+              "line": 360,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 386,
+              "line": 390,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 430,
+              "line": 434,
               "reader": "get_alternative"
             }
           ]
@@ -4680,17 +4710,17 @@
           "locations": [
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 357,
+              "line": 361,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 387,
+              "line": 391,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 431,
+              "line": 435,
               "reader": "get_alternative"
             }
           ]
@@ -4700,17 +4730,17 @@
           "locations": [
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 358,
+              "line": 362,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 388,
+              "line": 392,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 432,
+              "line": 436,
               "reader": "get_alternative"
             }
           ]
@@ -4720,7 +4750,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 1008,
+              "line": 1044,
               "reader": "get_alternative"
             }
           ]
@@ -4730,7 +4760,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 331,
+              "line": 346,
               "reader": "get_alternative"
             }
           ]
@@ -4740,7 +4770,7 @@
           "locations": [
             {
               "source": "src/mpm/generator/LoadFromFile.py",
-              "line": 802,
+              "line": 815,
               "reader": "get_essential"
             }
           ]
@@ -4750,7 +4780,7 @@
           "locations": [
             {
               "source": "src/mpm/Simulation.py",
-              "line": 904,
+              "line": 889,
               "reader": "get_alternative"
             }
           ]
@@ -4760,7 +4790,7 @@
           "locations": [
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 774,
+              "line": 778,
               "reader": "get_alternative"
             }
           ]
@@ -4770,7 +4800,7 @@
           "locations": [
             {
               "source": "src/mpm/boundaries/BoundaryConstraint.py",
-              "line": 755,
+              "line": 759,
               "reader": "get_essential"
             }
           ]
@@ -4820,7 +4850,7 @@
           "locations": [
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 1018,
+              "line": 1124,
               "reader": "get_alternative"
             }
           ]
@@ -4830,7 +4860,7 @@
           "locations": [
             {
               "source": "src/mpm/Simulation.py",
-              "line": 678,
+              "line": 667,
               "reader": "get_alternative"
             }
           ]
@@ -4840,7 +4870,7 @@
           "locations": [
             {
               "source": "src/mpm/Simulation.py",
-              "line": 892,
+              "line": 877,
               "reader": "get_alternative"
             }
           ]
@@ -4870,7 +4900,7 @@
           "locations": [
             {
               "source": "src/mpm/generator/LoadFromFile.py",
-              "line": 673,
+              "line": 686,
               "reader": "get_essential"
             }
           ]
@@ -4880,12 +4910,12 @@
           "locations": [
             {
               "source": "src/mpm/Simulation.py",
-              "line": 893,
+              "line": 878,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpm/mainMPM.py",
-              "line": 1024,
+              "line": 1130,
               "reader": "get_alternative"
             }
           ]
@@ -5139,6 +5169,7 @@
         "examples/mpm/IncompressibleFluid/wavemaker_tank_3d/draw/evaluate_wavemaker_tank_3d.py",
         "examples/mpm/IncompressibleFluid/wavemaker_tank_3d/wavemaker_tank_3d.py",
         "examples/mpm/IncompressibleFluid/wavemaker_tank_3d/wavemaker_tank_3d_parameters.py",
+        "examples/mpm/MixedMPM/finite_strain_dp.py",
         "examples/mpm/RetroressiveLandslide/SaintLucdeVincennes.py",
         "examples/mpm/RetroressiveLandslide/SainteMonique.py",
         "examples/mpm/RetroressiveLandslide/draw/postprocessing.py",
@@ -5184,8 +5215,8 @@
       ],
       "summary": {
         "method_count": 45,
-        "configuration_key_count": 355,
-        "example_count": 179
+        "configuration_key_count": 357,
+        "example_count": 180
       }
     },
     "dem": {
@@ -5203,154 +5234,154 @@
           "name": "add_attribute",
           "signature": "add_attribute(self, materialID, attribute)",
           "source": "src/dem/mainDEM.py",
-          "line": 409,
+          "line": 412,
           "doc": ""
         },
         {
           "name": "add_body",
           "signature": "add_body(self, body)",
           "source": "src/dem/mainDEM.py",
-          "line": 528,
+          "line": 531,
           "doc": ""
         },
         {
           "name": "add_body_from_file",
           "signature": "add_body_from_file(self, body)",
           "source": "src/dem/mainDEM.py",
-          "line": 531,
+          "line": 534,
           "doc": ""
         },
         {
           "name": "add_engine",
           "signature": "add_engine(self, callback)",
           "source": "src/dem/mainDEM.py",
-          "line": 744,
+          "line": 760,
           "doc": ""
         },
         {
           "name": "add_essentials",
           "signature": "add_essentials(self, **kwargs)",
           "source": "src/dem/mainDEM.py",
-          "line": 801,
+          "line": 817,
           "doc": ""
         },
         {
           "name": "add_joint",
           "signature": "add_joint(self, joint)",
           "source": "src/dem/mainDEM.py",
-          "line": 534,
+          "line": 537,
           "doc": ""
         },
         {
           "name": "add_postfunctions",
           "signature": "add_postfunctions(self, **functions)",
           "source": "src/dem/mainDEM.py",
-          "line": 791,
+          "line": 807,
           "doc": ""
         },
         {
           "name": "add_property",
           "signature": "add_property(self, materialID1, materialID2, property, dType='all')",
           "source": "src/dem/mainDEM.py",
-          "line": 609,
+          "line": 625,
           "doc": ""
         },
         {
           "name": "add_recorder",
           "signature": "add_recorder(self)",
           "source": "src/dem/mainDEM.py",
-          "line": 759,
+          "line": 775,
           "doc": ""
         },
         {
           "name": "add_region",
           "signature": "add_region(self, region)",
           "source": "src/dem/mainDEM.py",
-          "line": 402,
+          "line": 405,
           "doc": ""
         },
         {
           "name": "add_solver",
           "signature": "add_solver(self, **kwargs)",
           "source": "src/dem/mainDEM.py",
-          "line": 770,
+          "line": 786,
           "doc": ""
         },
         {
           "name": "add_template",
           "signature": "add_template(self, template)",
           "source": "src/dem/mainDEM.py",
-          "line": 412,
+          "line": 415,
           "doc": ""
         },
         {
           "name": "add_wall",
           "signature": "add_wall(self, body)",
           "source": "src/dem/mainDEM.py",
-          "line": 585,
+          "line": 601,
           "doc": ""
         },
         {
           "name": "add_wall_from_file",
           "signature": "add_wall_from_file(self, body)",
           "source": "src/dem/mainDEM.py",
-          "line": 588,
+          "line": 604,
           "doc": ""
         },
         {
           "name": "check_critical_timestep",
           "signature": "check_critical_timestep(self)",
           "source": "src/dem/mainDEM.py",
-          "line": 877,
+          "line": 893,
           "doc": ""
         },
         {
           "name": "check_verlet_distance_multiplier",
           "signature": "check_verlet_distance_multiplier(self)",
           "source": "src/dem/mainDEM.py",
-          "line": 845,
+          "line": 861,
           "doc": ""
         },
         {
           "name": "choose_contact_model",
           "signature": "choose_contact_model(self, particle_particle_contact_model=None, particle_wall_contact_model=None)",
           "source": "src/dem/mainDEM.py",
-          "line": 598,
+          "line": 614,
           "doc": ""
         },
         {
           "name": "choose_neighbor",
           "signature": "choose_neighbor(self)",
           "source": "src/dem/mainDEM.py",
-          "line": 591,
+          "line": 607,
           "doc": ""
         },
         {
           "name": "create_body",
           "signature": "create_body(self, body)",
           "source": "src/dem/mainDEM.py",
-          "line": 522,
+          "line": 525,
           "doc": ""
         },
         {
           "name": "create_body_batch",
           "signature": "create_body_batch(self, body)",
           "source": "src/dem/mainDEM.py",
-          "line": 525,
+          "line": 528,
           "doc": ""
         },
         {
           "name": "delete_particles",
           "signature": "delete_particles(self, bodyID=None, region_name=None, function=None)",
           "source": "src/dem/mainDEM.py",
-          "line": 925,
+          "line": 941,
           "doc": ""
         },
         {
           "name": "delete_walls",
           "signature": "delete_walls(self, wallID)",
           "source": "src/dem/mainDEM.py",
-          "line": 934,
+          "line": 950,
           "doc": ""
         },
         {
@@ -5364,224 +5395,224 @@
           "name": "differentiable_affine",
           "signature": "differentiable_affine(self, steps)",
           "source": "src/dem/mainDEM.py",
-          "line": 557,
+          "line": 573,
           "doc": "Create a device-resident fixed-step AffineBody trajectory tape."
-        },
-        {
-          "name": "differentiable_soft_affine",
-          "signature": "differentiable_soft_affine(self, steps)",
-          "source": "src/dem/mainDEM.py",
-          "line": 569,
-          "doc": "Create a soft MPM-ABD trajectory tape; plastic soft materials are rejected."
         },
         {
           "name": "differentiate_affine_step",
           "signature": "differentiate_affine_step(self, loss_gradient)",
           "source": "src/dem/mainDEM.py",
-          "line": 552,
+          "line": 568,
           "doc": ""
         },
         {
           "name": "get_critical_timestep",
           "signature": "get_critical_timestep(self)",
           "source": "src/dem/mainDEM.py",
-          "line": 885,
+          "line": 901,
           "doc": ""
+        },
+        {
+          "name": "get_joint_states",
+          "signature": "get_joint_states(self)",
+          "source": "src/dem/mainDEM.py",
+          "line": 556,
+          "doc": "Read joint angles (degrees), speeds (degrees/s), and constraint errors."
         },
         {
           "name": "inherit_property",
           "signature": "inherit_property(self, materialID, property)",
           "source": "src/dem/mainDEM.py",
-          "line": 619,
-          "doc": ""
-        },
-        {
-          "name": "is_lsmpm_soft_affine_ipc",
-          "signature": "is_lsmpm_soft_affine_ipc(self)",
-          "source": "src/dem/mainDEM.py",
-          "line": 794,
+          "line": 635,
           "doc": ""
         },
         {
           "name": "load_history_contact",
           "signature": "load_history_contact(self)",
           "source": "src/dem/mainDEM.py",
-          "line": 622,
+          "line": 638,
           "doc": ""
         },
         {
           "name": "memory_allocate",
           "signature": "memory_allocate(self, memory, log=True)",
           "source": "src/dem/mainDEM.py",
-          "line": 174,
+          "line": 175,
           "doc": ""
         },
         {
           "name": "modify_parameters",
           "signature": "modify_parameters(self, **kwargs)",
           "source": "src/dem/mainDEM.py",
-          "line": 728,
+          "line": 744,
           "doc": ""
         },
         {
           "name": "postprocessing",
           "signature": "postprocessing(self, start_file=0, end_file=-1, read_path=None, write_path=None, scheme='DEM', **kwargs)",
           "source": "src/dem/mainDEM.py",
-          "line": 943,
+          "line": 959,
           "doc": ""
         },
         {
           "name": "preprocess_soft_grid_template",
           "signature": "preprocess_soft_grid_template(self, name, points_per_cell=1, center_quadrature=False, verlet_distance_multiplier=None, material_points=None, point_volume=None, mechanical_grid_spacing=None, mechanical_grid_refinement=None, reference_volume=None)",
           "source": "src/dem/mainDEM.py",
-          "line": 425,
+          "line": 428,
           "doc": ""
         },
         {
           "name": "print_basic_simulation_info",
           "signature": "print_basic_simulation_info(self)",
           "source": "src/dem/mainDEM.py",
-          "line": 278,
+          "line": 281,
           "doc": ""
         },
         {
           "name": "print_memory_info",
           "signature": "print_memory_info(self)",
           "source": "src/dem/mainDEM.py",
-          "line": 333,
+          "line": 336,
           "doc": ""
         },
         {
           "name": "print_neighbor_search_info",
           "signature": "print_neighbor_search_info(self)",
           "source": "src/dem/mainDEM.py",
-          "line": 381,
+          "line": 384,
           "doc": ""
         },
         {
           "name": "print_simulation_info",
           "signature": "print_simulation_info(self)",
           "source": "src/dem/mainDEM.py",
-          "line": 295,
+          "line": 298,
           "doc": ""
         },
         {
           "name": "print_solver_info",
           "signature": "print_solver_info(self)",
           "source": "src/dem/mainDEM.py",
-          "line": 315,
+          "line": 318,
           "doc": ""
         },
         {
           "name": "read_restart",
           "signature": "read_restart(self, file_number, file_path, particle=True, sphere=True, clump=False, wall=True, servo=False, ppcontact=True, pwcontact=True, is_continue=True)",
           "source": "src/dem/mainDEM.py",
-          "line": 649,
+          "line": 665,
           "doc": ""
         },
         {
           "name": "run",
           "signature": "run(self, visualize=False, **kwargs)",
           "source": "src/dem/mainDEM.py",
-          "line": 864,
+          "line": 880,
           "doc": ""
         },
         {
           "name": "save_data",
           "signature": "save_data(self)",
           "source": "src/dem/mainDEM.py",
-          "line": 938,
+          "line": 954,
           "doc": ""
         },
         {
           "name": "select_save_data",
           "signature": "select_save_data(self, particle=True, sphere=False, clump=False, surface=True, grid=False, bounding=False, wall=False, particle_particle_contact=False, particle_wall_contact=False)",
           "source": "src/dem/mainDEM.py",
-          "line": 632,
+          "line": 648,
           "doc": ""
         },
         {
           "name": "servo_switch",
           "signature": "servo_switch(self, status='On')",
           "source": "src/dem/mainDEM.py",
-          "line": 856,
+          "line": 872,
           "doc": ""
         },
         {
           "name": "set_affine_body_parameters",
           "signature": "set_affine_body_parameters(self, **kwargs)",
           "source": "src/dem/mainDEM.py",
-          "line": 151,
+          "line": 152,
           "doc": ""
         },
         {
           "name": "set_configuration",
           "signature": "set_configuration(self, log=True, **kwargs)",
           "source": "src/dem/mainDEM.py",
-          "line": 43,
+          "line": 44,
           "doc": ""
         },
         {
           "name": "set_joint_target_angle",
           "signature": "set_joint_target_angle(self, jointID, target_angle)",
           "source": "src/dem/mainDEM.py",
-          "line": 541,
+          "line": 545,
           "doc": "Set an affine revolute-joint motor target in degrees."
+        },
+        {
+          "name": "set_joint_target_angles",
+          "signature": "set_joint_target_angles(self, jointIDs, target_angles)",
+          "source": "src/dem/mainDEM.py",
+          "line": 549,
+          "doc": "Set a batch of revolute motor targets in degrees, between steps."
         },
         {
           "name": "set_solver",
           "signature": "set_solver(self, solver, log=True)",
           "source": "src/dem/mainDEM.py",
-          "line": 125,
+          "line": 126,
           "doc": ""
         },
         {
           "name": "set_static_wall",
           "signature": "set_static_wall(self, static_wall=True)",
           "source": "src/dem/mainDEM.py",
-          "line": 853,
+          "line": 869,
           "doc": ""
         },
         {
           "name": "set_window",
           "signature": "set_window(self, window)",
           "source": "src/dem/mainDEM.py",
-          "line": 861,
+          "line": 877,
           "doc": ""
         },
         {
           "name": "solve_affine_adjoint",
           "signature": "solve_affine_adjoint(self, loss_gradient)",
           "source": "src/dem/mainDEM.py",
-          "line": 547,
+          "line": 563,
           "doc": ""
         },
         {
           "name": "update_contact_properties",
           "signature": "update_contact_properties(self, materialID1, materialID2, property_name, value, overide=True)",
           "source": "src/dem/mainDEM.py",
-          "line": 922,
+          "line": 938,
           "doc": ""
         },
         {
           "name": "update_material_properties",
           "signature": "update_material_properties(self, materialID, property_name, value, override=True)",
           "source": "src/dem/mainDEM.py",
-          "line": 891,
+          "line": 907,
           "doc": ""
         },
         {
           "name": "update_particle_properties",
           "signature": "update_particle_properties(self, property_name, value, override=True, bodyID=None, region_name=None, function=None)",
           "source": "src/dem/mainDEM.py",
-          "line": 894,
+          "line": 910,
           "doc": ""
         },
         {
           "name": "update_wall_status",
           "signature": "update_wall_status(self, wallID, property_name, value, override=True)",
           "source": "src/dem/mainDEM.py",
-          "line": 909,
+          "line": 925,
           "doc": ""
         }
       ],
@@ -5651,12 +5682,12 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 144,
+              "line": 145,
               "reader": "get_alternative"
             },
             {
               "source": "src/dem/mainDEM.py",
-              "line": 736,
+              "line": 752,
               "reader": "get_essential"
             }
           ]
@@ -5666,7 +5697,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 113,
+              "line": 114,
               "reader": "get_alternative"
             }
           ]
@@ -5676,7 +5707,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 55,
+              "line": 56,
               "reader": "get_alternative"
             }
           ]
@@ -5686,27 +5717,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 110,
-              "reader": "get_alternative"
-            }
-          ]
-        },
-        {
-          "name": "affine_contact_block_capacity",
-          "locations": [
-            {
-              "source": "src/dem/mainDEM.py",
-              "line": 260,
-              "reader": "get_alternative"
-            }
-          ]
-        },
-        {
-          "name": "Alpha",
-          "locations": [
-            {
-              "source": "src/dem/generator/WallGenerator.py",
-              "line": 326,
+              "line": 111,
               "reader": "get_alternative"
             }
           ]
@@ -5718,6 +5729,16 @@
               "source": "src/dem/generator/WallGenerator.py",
               "line": 514,
               "reader": "get_essential"
+            }
+          ]
+        },
+        {
+          "name": "Alpha",
+          "locations": [
+            {
+              "source": "src/dem/generator/WallGenerator.py",
+              "line": 326,
+              "reader": "get_alternative"
             }
           ]
         },
@@ -5761,7 +5782,7 @@
           "locations": [
             {
               "source": "src/dem/Simulation.py",
-              "line": 1061,
+              "line": 1051,
               "reader": "get_alternative"
             }
           ]
@@ -5771,7 +5792,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 242,
+              "line": 243,
               "reader": "get_alternative"
             }
           ]
@@ -6036,7 +6057,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 46,
+              "line": 47,
               "reader": "get_alternative"
             }
           ]
@@ -6096,7 +6117,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 237,
+              "line": 238,
               "reader": "get_alternative"
             }
           ]
@@ -6106,17 +6127,17 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 804,
+              "line": 820,
               "reader": "get_alternative"
             },
             {
               "source": "src/dem/mainDEM.py",
-              "line": 811,
+              "line": 827,
               "reader": "get_alternative"
             },
             {
               "source": "src/dem/mainDEM.py",
-              "line": 831,
+              "line": 847,
               "reader": "get_alternative"
             }
           ]
@@ -6126,7 +6147,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 789,
+              "line": 805,
               "reader": "get_alternative"
             }
           ]
@@ -6136,7 +6157,7 @@
           "locations": [
             {
               "source": "src/dem/Simulation.py",
-              "line": 1053,
+              "line": 1043,
               "reader": "get_alternative"
             }
           ]
@@ -6176,12 +6197,12 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 143,
+              "line": 144,
               "reader": "get_alternative"
             },
             {
               "source": "src/dem/mainDEM.py",
-              "line": 734,
+              "line": 750,
               "reader": "get_essential"
             }
           ]
@@ -6236,7 +6257,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 235,
+              "line": 236,
               "reader": "get_alternative"
             }
           ]
@@ -6248,6 +6269,16 @@
               "source": "src/dem/generator/LoadFromFile.py",
               "line": 626,
               "reader": "get_essential"
+            }
+          ]
+        },
+        {
+          "name": "contact_coordination_number",
+          "locations": [
+            {
+              "source": "src/dem/mainDEM.py",
+              "line": 249,
+              "reader": "get_alternative"
             }
           ]
         },
@@ -6391,7 +6422,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 52,
+              "line": 53,
               "reader": "get_alternative"
             }
           ]
@@ -6441,7 +6472,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 45,
+              "line": 46,
               "reader": "get_essential"
             }
           ]
@@ -6458,6 +6489,16 @@
               "source": "src/dem/contact/Linear.py",
               "line": 98,
               "reader": "get_essential"
+            }
+          ]
+        },
+        {
+          "name": "edge_edge_coordination_number",
+          "locations": [
+            {
+              "source": "src/dem/mainDEM.py",
+              "line": 259,
+              "reader": "get_alternative"
             }
           ]
         },
@@ -6481,7 +6522,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 118,
+              "line": 119,
               "reader": "get_alternative"
             }
           ]
@@ -6491,7 +6532,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 127,
+              "line": 128,
               "reader": "get_alternative"
             }
           ]
@@ -6551,7 +6592,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 48,
+              "line": 49,
               "reader": "get_alternative"
             }
           ]
@@ -6621,7 +6662,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 623,
+              "line": 639,
               "reader": "get_alternative"
             }
           ]
@@ -6911,17 +6952,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 788,
-              "reader": "get_alternative"
-            }
-          ]
-        },
-        {
-          "name": "Gain",
-          "locations": [
-            {
-              "source": "src/dem/generator/WallGenerator.py",
-              "line": 327,
+              "line": 804,
               "reader": "get_alternative"
             }
           ]
@@ -6933,6 +6964,16 @@
               "source": "src/dem/generator/WallGenerator.py",
               "line": 515,
               "reader": "get_essential"
+            }
+          ]
+        },
+        {
+          "name": "Gain",
+          "locations": [
+            {
+              "source": "src/dem/generator/WallGenerator.py",
+              "line": 327,
+              "reader": "get_alternative"
             }
           ]
         },
@@ -6971,12 +7012,12 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 47,
+              "line": 48,
               "reader": "get_alternative"
             },
             {
               "source": "src/dem/mainDEM.py",
-              "line": 742,
+              "line": 758,
               "reader": "get_essential"
             }
           ]
@@ -7126,7 +7167,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 236,
+              "line": 237,
               "reader": "get_alternative"
             }
           ]
@@ -7136,7 +7177,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 239,
+              "line": 240,
               "reader": "get_essential"
             }
           ]
@@ -7381,7 +7422,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 119,
+              "line": 120,
               "reader": "get_alternative"
             }
           ]
@@ -7401,12 +7442,12 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 192,
+              "line": 193,
               "reader": "get_essential"
             },
             {
               "source": "src/dem/mainDEM.py",
-              "line": 204,
+              "line": 205,
               "reader": "get_essential"
             }
           ]
@@ -7426,7 +7467,7 @@
           "locations": [
             {
               "source": "src/dem/Simulation.py",
-              "line": 676,
+              "line": 674,
               "reader": "get"
             }
           ]
@@ -7436,7 +7477,7 @@
           "locations": [
             {
               "source": "src/dem/Simulation.py",
-              "line": 674,
+              "line": 672,
               "reader": "get"
             }
           ]
@@ -7476,7 +7517,7 @@
           "locations": [
             {
               "source": "src/dem/Simulation.py",
-              "line": 1054,
+              "line": 1044,
               "reader": "get_alternative"
             }
           ]
@@ -7486,7 +7527,7 @@
           "locations": [
             {
               "source": "src/dem/Simulation.py",
-              "line": 1057,
+              "line": 1047,
               "reader": "get_alternative"
             }
           ]
@@ -7496,7 +7537,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 91,
+              "line": 92,
               "reader": "get_alternative"
             }
           ]
@@ -7506,7 +7547,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 62,
+              "line": 63,
               "reader": "get_alternative"
             }
           ]
@@ -7516,7 +7557,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 84,
+              "line": 85,
               "reader": "get_alternative"
             }
           ]
@@ -7731,7 +7772,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 182,
+              "line": 183,
               "reader": "get_essential"
             }
           ]
@@ -7751,7 +7792,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 179,
+              "line": 180,
               "reader": "get_alternative"
             }
           ]
@@ -7761,17 +7802,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 233,
-              "reader": "get_alternative"
-            }
-          ]
-        },
-        {
-          "name": "max_edge_edge_pairs",
-          "locations": [
-            {
-              "source": "src/dem/mainDEM.py",
-              "line": 257,
+              "line": 234,
               "reader": "get_alternative"
             }
           ]
@@ -7781,7 +7812,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 229,
+              "line": 230,
               "reader": "get_alternative"
             }
           ]
@@ -7791,7 +7822,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 175,
+              "line": 176,
               "reader": "get_essential"
             }
           ]
@@ -7801,7 +7832,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 199,
+              "line": 200,
               "reader": "get_essential"
             }
           ]
@@ -7811,7 +7842,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 177,
+              "line": 178,
               "reader": "get_essential"
             }
           ]
@@ -7821,7 +7852,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 228,
+              "line": 229,
               "reader": "get_alternative"
             }
           ]
@@ -7831,17 +7862,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 231,
-              "reader": "get_alternative"
-            }
-          ]
-        },
-        {
-          "name": "max_point_triangle_pairs",
-          "locations": [
-            {
-              "source": "src/dem/mainDEM.py",
-              "line": 256,
+              "line": 232,
               "reader": "get_alternative"
             }
           ]
@@ -7851,12 +7872,12 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 184,
+              "line": 185,
               "reader": "get_essential"
             },
             {
               "source": "src/dem/mainDEM.py",
-              "line": 189,
+              "line": 190,
               "reader": "get_essential"
             }
           ]
@@ -7866,12 +7887,12 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 186,
+              "line": 187,
               "reader": "get_alternative"
             },
             {
               "source": "src/dem/mainDEM.py",
-              "line": 190,
+              "line": 191,
               "reader": "get_alternative"
             }
           ]
@@ -7881,7 +7902,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 230,
+              "line": 231,
               "reader": "get_alternative"
             }
           ]
@@ -7891,7 +7912,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 198,
+              "line": 199,
               "reader": "get_essential"
             }
           ]
@@ -7901,7 +7922,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 208,
+              "line": 209,
               "reader": "get_alternative"
             }
           ]
@@ -7911,7 +7932,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 178,
+              "line": 179,
               "reader": "get_alternative"
             }
           ]
@@ -8081,7 +8102,7 @@
           "locations": [
             {
               "source": "src/dem/Simulation.py",
-              "line": 1066,
+              "line": 1056,
               "reader": "get_alternative"
             }
           ]
@@ -8231,7 +8252,7 @@
           "locations": [
             {
               "source": "src/dem/Simulation.py",
-              "line": 531,
+              "line": 529,
               "reader": "get"
             }
           ]
@@ -8501,7 +8522,7 @@
           "locations": [
             {
               "source": "src/dem/Simulation.py",
-              "line": 1060,
+              "line": 1050,
               "reader": "get_alternative"
             }
           ]
@@ -8636,7 +8657,17 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 195,
+              "line": 196,
+              "reader": "get_alternative"
+            }
+          ]
+        },
+        {
+          "name": "point_triangle_coordination_number",
+          "locations": [
+            {
+              "source": "src/dem/mainDEM.py",
+              "line": 255,
               "reader": "get_alternative"
             }
           ]
@@ -8646,7 +8677,7 @@
           "locations": [
             {
               "source": "src/dem/Simulation.py",
-              "line": 1062,
+              "line": 1052,
               "reader": "get_alternative"
             }
           ]
@@ -8706,7 +8737,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 624,
+              "line": 640,
               "reader": "get_alternative"
             }
           ]
@@ -8716,7 +8747,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 786,
+              "line": 802,
               "reader": "get_alternative"
             }
           ]
@@ -8726,7 +8757,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 625,
+              "line": 641,
               "reader": "get_alternative"
             }
           ]
@@ -8856,7 +8887,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 782,
+              "line": 798,
               "reader": "get_alternative"
             }
           ]
@@ -8951,12 +8982,12 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 145,
+              "line": 146,
               "reader": "get_essential"
             },
             {
               "source": "src/dem/mainDEM.py",
-              "line": 738,
+              "line": 754,
               "reader": "get_essential"
             }
           ]
@@ -8981,12 +9012,12 @@
             },
             {
               "source": "src/dem/mainDEM.py",
-              "line": 146,
+              "line": 147,
               "reader": "get_alternative"
             },
             {
               "source": "src/dem/mainDEM.py",
-              "line": 740,
+              "line": 756,
               "reader": "get_essential"
             }
           ]
@@ -9041,7 +9072,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 54,
+              "line": 55,
               "reader": "get_alternative"
             }
           ]
@@ -9051,7 +9082,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 49,
+              "line": 50,
               "reader": "get_alternative"
             }
           ]
@@ -9061,7 +9092,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 50,
+              "line": 51,
               "reader": "get_alternative"
             }
           ]
@@ -9081,7 +9112,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 65,
+              "line": 66,
               "reader": "get_alternative"
             }
           ]
@@ -9131,12 +9162,12 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 142,
+              "line": 143,
               "reader": "get_essential"
             },
             {
               "source": "src/dem/mainDEM.py",
-              "line": 730,
+              "line": 746,
               "reader": "get_essential"
             }
           ]
@@ -9146,7 +9177,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 201,
+              "line": 202,
               "reader": "get_alternative"
             }
           ]
@@ -9156,7 +9187,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 70,
+              "line": 71,
               "reader": "get_alternative"
             }
           ]
@@ -9166,7 +9197,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 72,
+              "line": 73,
               "reader": "get_alternative"
             }
           ]
@@ -9176,7 +9207,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 99,
+              "line": 100,
               "reader": "get_alternative"
             }
           ]
@@ -9186,7 +9217,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 100,
+              "line": 101,
               "reader": "get_alternative"
             }
           ]
@@ -9196,7 +9227,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 98,
+              "line": 99,
               "reader": "get_alternative"
             }
           ]
@@ -9206,7 +9237,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 107,
+              "line": 108,
               "reader": "get_alternative"
             }
           ]
@@ -9216,7 +9247,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 108,
+              "line": 109,
               "reader": "get_alternative"
             }
           ]
@@ -9226,7 +9257,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 104,
+              "line": 105,
               "reader": "get_alternative"
             }
           ]
@@ -9236,7 +9267,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 105,
+              "line": 106,
               "reader": "get_alternative"
             }
           ]
@@ -9246,7 +9277,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 102,
+              "line": 103,
               "reader": "get_alternative"
             }
           ]
@@ -9256,7 +9287,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 101,
+              "line": 102,
               "reader": "get_alternative"
             }
           ]
@@ -9266,7 +9297,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 106,
+              "line": 107,
               "reader": "get_alternative"
             }
           ]
@@ -9276,7 +9307,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 103,
+              "line": 104,
               "reader": "get_alternative"
             }
           ]
@@ -9286,7 +9317,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 88,
+              "line": 89,
               "reader": "get_alternative"
             }
           ]
@@ -9296,7 +9327,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 74,
+              "line": 75,
               "reader": "get_alternative"
             }
           ]
@@ -9306,7 +9337,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 81,
+              "line": 82,
               "reader": "get_alternative"
             }
           ]
@@ -9316,7 +9347,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 83,
+              "line": 84,
               "reader": "get_alternative"
             }
           ]
@@ -9326,7 +9357,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 59,
+              "line": 60,
               "reader": "get_alternative"
             }
           ]
@@ -9336,7 +9367,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 222,
+              "line": 223,
               "reader": "get_alternative"
             }
           ]
@@ -9346,7 +9377,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 212,
+              "line": 213,
               "reader": "get_alternative"
             }
           ]
@@ -9356,7 +9387,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 217,
+              "line": 218,
               "reader": "get_alternative"
             }
           ]
@@ -9436,7 +9467,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 128,
+              "line": 129,
               "reader": "get_alternative"
             }
           ]
@@ -9446,7 +9477,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 130,
+              "line": 131,
               "reader": "get_alternative"
             }
           ]
@@ -9456,7 +9487,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 129,
+              "line": 130,
               "reader": "get_alternative"
             }
           ]
@@ -9491,12 +9522,12 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 187,
+              "line": 188,
               "reader": "get_alternative"
             },
             {
               "source": "src/dem/mainDEM.py",
-              "line": 193,
+              "line": 194,
               "reader": "get_essential"
             }
           ]
@@ -9726,7 +9757,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 416,
+              "line": 419,
               "reader": "get_alternative"
             }
           ]
@@ -9746,7 +9777,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 415,
+              "line": 418,
               "reader": "get_alternative"
             }
           ]
@@ -9756,12 +9787,12 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 141,
+              "line": 142,
               "reader": "get_essential"
             },
             {
               "source": "src/dem/mainDEM.py",
-              "line": 732,
+              "line": 748,
               "reader": "get_essential"
             }
           ]
@@ -9831,7 +9862,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 116,
+              "line": 117,
               "reader": "get_alternative"
             }
           ]
@@ -9951,7 +9982,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 265,
+              "line": 268,
               "reader": "get_alternative"
             }
           ]
@@ -9981,7 +10012,7 @@
           "locations": [
             {
               "source": "src/dem/Simulation.py",
-              "line": 1065,
+              "line": 1055,
               "reader": "get_alternative"
             }
           ]
@@ -10036,7 +10067,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 117,
+              "line": 118,
               "reader": "get_alternative"
             }
           ]
@@ -10046,7 +10077,7 @@
           "locations": [
             {
               "source": "src/dem/Simulation.py",
-              "line": 1051,
+              "line": 1041,
               "reader": "get_alternative"
             }
           ]
@@ -10076,7 +10107,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 263,
+              "line": 266,
               "reader": "get_alternative"
             }
           ]
@@ -10086,7 +10117,7 @@
           "locations": [
             {
               "source": "src/dem/mainDEM.py",
-              "line": 266,
+              "line": 269,
               "reader": "get_alternative"
             }
           ]
@@ -10142,6 +10173,26 @@
           ]
         },
         {
+          "name": "wallID",
+          "locations": [
+            {
+              "source": "src/dem/generator/WallGenerator.py",
+              "line": 446,
+              "reader": "get_alternative"
+            },
+            {
+              "source": "src/dem/generator/WallGenerator.py",
+              "line": 459,
+              "reader": "get_alternative"
+            },
+            {
+              "source": "src/dem/generator/WallGenerator.py",
+              "line": 475,
+              "reader": "get_alternative"
+            }
+          ]
+        },
+        {
           "name": "WallID",
           "locations": [
             {
@@ -10178,26 +10229,6 @@
               "source": "src/dem/generator/WallGenerator.py",
               "line": 369,
               "reader": "get_essential"
-            }
-          ]
-        },
-        {
-          "name": "wallID",
-          "locations": [
-            {
-              "source": "src/dem/generator/WallGenerator.py",
-              "line": 446,
-              "reader": "get_alternative"
-            },
-            {
-              "source": "src/dem/generator/WallGenerator.py",
-              "line": 459,
-              "reader": "get_alternative"
-            },
-            {
-              "source": "src/dem/generator/WallGenerator.py",
-              "line": 475,
-              "reader": "get_alternative"
             }
           ]
         },
@@ -10251,7 +10282,7 @@
           "locations": [
             {
               "source": "src/dem/Simulation.py",
-              "line": 1052,
+              "line": 1042,
               "reader": "get_alternative"
             }
           ]
@@ -10316,6 +10347,7 @@
         "examples/dem/AffineBody/five_cubes_incline/render.py",
         "examples/dem/AffineBody/hundred_spheres_box/hundred_spheres_box.py",
         "examples/dem/AffineBody/newtons_cradle/newtons_cradle.py",
+        "examples/dem/AffineBody/robot_grasp/robot_grasp.py",
         "examples/dem/AffineBody/robot_multilink_arm/robot_multilink_arm.py",
         "examples/dem/AffineBody/sphere_wall_collision/sphere_wall_collision.py",
         "examples/dem/AffineBody/thousand_cubes_heavy_ball_impact/thousand_cubes_heavy_ball_impact.py",
@@ -10533,7 +10565,7 @@
       "summary": {
         "method_count": 55,
         "configuration_key_count": 295,
-        "example_count": 221
+        "example_count": 222
       }
     },
     "mpdem": {
@@ -10551,49 +10583,49 @@
           "name": "add_body",
           "signature": "add_body(self, mpm_body=None, dem_particle=None, write_file=False, check_overlap=False, adaptive_boundary_radius=False)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 281,
+          "line": 278,
           "doc": ""
         },
         {
           "name": "add_essentials",
           "signature": "add_essentials(self, **kwargs)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 439,
+          "line": 438,
           "doc": ""
         },
         {
           "name": "add_ipc_property",
           "signature": "add_ipc_property(self, MPMbody, AffineBody, property=None, **kwargs)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 348,
+          "line": 345,
           "doc": ""
         },
         {
           "name": "add_postfunctions",
           "signature": "add_postfunctions(self, **functions)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 531,
+          "line": 530,
           "doc": ""
         },
         {
           "name": "add_property",
           "signature": "add_property(self, DEMmaterial, MPMmaterial, property, dType='all')",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 339,
+          "line": 336,
           "doc": ""
         },
         {
           "name": "check_critical_timestep",
           "signature": "check_critical_timestep(self)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 817,
+          "line": 821,
           "doc": ""
         },
         {
           "name": "choose_contact_model",
           "signature": "choose_contact_model(self, particle_particle_contact_model, particle_wall_contact_model=None, **kwargs)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 303,
+          "line": 300,
           "doc": ""
         },
         {
@@ -10614,105 +10646,105 @@
           "name": "get_critical_timestep",
           "signature": "get_critical_timestep(self)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 845,
+          "line": 849,
           "doc": ""
         },
         {
           "name": "is_dem_lsm_pm_soft_rigid_mode",
           "signature": "is_dem_lsm_pm_soft_rigid_mode(self)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 537,
+          "line": 536,
           "doc": ""
         },
         {
           "name": "is_direct_mpm_affine_ipc",
           "signature": "is_direct_mpm_affine_ipc(self)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 540,
+          "line": 539,
           "doc": ""
         },
         {
           "name": "is_incompressible_mpm_affine_body",
           "signature": "is_incompressible_mpm_affine_body(self)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 547,
+          "line": 546,
           "doc": ""
         },
         {
           "name": "load_history_contact",
           "signature": "load_history_contact(self)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 426,
+          "line": 425,
           "doc": ""
         },
         {
           "name": "memory_allocate",
           "signature": "memory_allocate(self, memory, dem_memory=None, mpm_memory=None, log=True)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 181,
+          "line": 182,
           "doc": ""
         },
         {
           "name": "modify_parameters",
           "signature": "modify_parameters(self, **kwargs)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 353,
+          "line": 350,
           "doc": ""
         },
         {
           "name": "postprocessing",
           "signature": "postprocessing(self, start_file=0, end_file=-1, read_path=None, write_path=None, scheme=None, **kwargs)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 855,
+          "line": 859,
           "doc": ""
         },
         {
           "name": "print_basic_simulation_info",
           "signature": "print_basic_simulation_info(self)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 211,
+          "line": 208,
           "doc": ""
         },
         {
           "name": "print_memory_info",
           "signature": "print_memory_info(self)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 242,
+          "line": 239,
           "doc": ""
         },
         {
           "name": "print_neighbor_search_info",
           "signature": "print_neighbor_search_info(self)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 260,
+          "line": 257,
           "doc": ""
         },
         {
           "name": "print_solver_info",
           "signature": "print_solver_info(self)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 225,
+          "line": 222,
           "doc": ""
         },
         {
           "name": "read_restart",
           "signature": "read_restart(self, file_number, file_path, ppcontact=False, pwcontact=False)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 414,
+          "line": 413,
           "doc": ""
         },
         {
           "name": "run",
           "signature": "run(self, **kwargs)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 805,
+          "line": 809,
           "doc": ""
         },
         {
           "name": "run_dem_lsm_pm_soft_rigid",
           "signature": "run_dem_lsm_pm_soft_rigid(self, **kwargs)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 758,
+          "line": 762,
           "doc": ""
         },
         {
@@ -10726,49 +10758,49 @@
           "name": "run_incompressible_mpm_affine_body",
           "signature": "run_incompressible_mpm_affine_body(self, **kwargs)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 579,
+          "line": 578,
           "doc": ""
         },
         {
           "name": "save_data",
           "signature": "save_data(self)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 850,
+          "line": 854,
           "doc": ""
         },
         {
           "name": "select_save_data",
           "signature": "select_save_data(self, particle_particle_contact=False, particle_wall_contact=False)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 436,
+          "line": 435,
           "doc": ""
         },
         {
           "name": "set_configuration",
           "signature": "set_configuration(self, log=True, **kwargs)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 79,
+          "line": 80,
           "doc": ""
         },
         {
           "name": "set_solver",
           "signature": "set_solver(self, solver, log=True)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 145,
+          "line": 146,
           "doc": ""
         },
         {
           "name": "sync_settings",
           "signature": "sync_settings(self)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 390,
+          "line": 389,
           "doc": ""
         },
         {
           "name": "update_contact_properties",
           "signature": "update_contact_properties(self, materialID1, materialID2, property_name, value, overide=True)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 534,
+          "line": 533,
           "doc": ""
         }
       ],
@@ -10778,7 +10810,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 671,
+              "line": 670,
               "reader": "get"
             }
           ]
@@ -10788,8 +10820,13 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 167,
+              "line": 168,
               "reader": "get_alternative"
+            },
+            {
+              "source": "src/mpdem/mainDEMPM.py",
+              "line": 367,
+              "reader": "get_essential"
             },
             {
               "source": "src/mpdem/mainDEMPM.py",
@@ -10800,11 +10837,6 @@
               "source": "src/mpdem/mainDEMPM.py",
               "line": 369,
               "reader": "get_essential"
-            },
-            {
-              "source": "src/mpdem/mainDEMPM.py",
-              "line": 370,
-              "reader": "get_essential"
             }
           ]
         },
@@ -10813,7 +10845,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 386,
+              "line": 385,
               "reader": "get_essential"
             }
           ]
@@ -10823,7 +10855,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 384,
+              "line": 383,
               "reader": "get_essential"
             }
           ]
@@ -10833,7 +10865,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 190,
+              "line": 191,
               "reader": "get_alternative"
             }
           ]
@@ -10843,7 +10875,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 520,
+              "line": 519,
               "reader": "get_alternative"
             }
           ]
@@ -10853,7 +10885,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 128,
+              "line": 129,
               "reader": "get_alternative"
             }
           ]
@@ -10863,7 +10895,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 114,
+              "line": 115,
               "reader": "get_alternative"
             }
           ]
@@ -10873,8 +10905,13 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 166,
+              "line": 167,
               "reader": "get_alternative"
+            },
+            {
+              "source": "src/mpdem/mainDEMPM.py",
+              "line": 363,
+              "reader": "get_essential"
             },
             {
               "source": "src/mpdem/mainDEMPM.py",
@@ -10885,11 +10922,6 @@
               "source": "src/mpdem/mainDEMPM.py",
               "line": 365,
               "reader": "get_essential"
-            },
-            {
-              "source": "src/mpdem/mainDEMPM.py",
-              "line": 366,
-              "reader": "get_essential"
             }
           ]
         },
@@ -10898,7 +10930,17 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 192,
+              "line": 193,
+              "reader": "get_alternative"
+            }
+          ]
+        },
+        {
+          "name": "contact_coordination_number",
+          "locations": [
+            {
+              "source": "src/mpdem/mainDEMPM.py",
+              "line": 199,
               "reader": "get_alternative"
             }
           ]
@@ -10918,12 +10960,12 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 113,
+              "line": 114,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 388,
+              "line": 387,
               "reader": "get_alternative"
             }
           ]
@@ -10933,7 +10975,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 164,
+              "line": 165,
               "reader": "get_alternative"
             }
           ]
@@ -10943,7 +10985,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 118,
+              "line": 119,
               "reader": "get_alternative"
             }
           ]
@@ -10953,7 +10995,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 84,
+              "line": 85,
               "reader": "get_essential"
             }
           ]
@@ -10963,7 +11005,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 503,
+              "line": 502,
               "reader": "get_alternative"
             }
           ]
@@ -10998,7 +11040,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 127,
+              "line": 128,
               "reader": "get_alternative"
             }
           ]
@@ -11008,7 +11050,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 147,
+              "line": 148,
               "reader": "get_alternative"
             }
           ]
@@ -11028,7 +11070,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 129,
+              "line": 130,
               "reader": "get_alternative"
             }
           ]
@@ -11038,7 +11080,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 427,
+              "line": 426,
               "reader": "get_alternative"
             }
           ]
@@ -11064,11 +11106,21 @@
           ]
         },
         {
+          "name": "friction_relaxation",
+          "locations": [
+            {
+              "source": "src/mpdem/mainDEMPM.py",
+              "line": 672,
+              "reader": "get"
+            }
+          ]
+        },
+        {
           "name": "function",
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 519,
+              "line": 518,
               "reader": "get_alternative"
             }
           ]
@@ -11078,22 +11130,22 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 121,
-              "reader": "get_alternative"
-            },
-            {
-              "source": "src/mpdem/mainDEMPM.py",
               "line": 122,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 381,
+              "line": 123,
+              "reader": "get_alternative"
+            },
+            {
+              "source": "src/mpdem/mainDEMPM.py",
+              "line": 380,
               "reader": "get_essential"
             },
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 382,
+              "line": 381,
               "reader": "get_essential"
             }
           ]
@@ -11103,7 +11155,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 670,
+              "line": 669,
               "reader": "get"
             }
           ]
@@ -11113,27 +11165,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 193,
-              "reader": "get_alternative"
-            }
-          ]
-        },
-        {
-          "name": "max_point_edge_pairs",
-          "locations": [
-            {
-              "source": "src/mpdem/mainDEMPM.py",
-              "line": 201,
-              "reader": "get_alternative"
-            }
-          ]
-        },
-        {
-          "name": "max_point_triangle_pairs",
-          "locations": [
-            {
-              "source": "src/mpdem/mainDEMPM.py",
-              "line": 199,
+              "line": 194,
               "reader": "get_alternative"
             }
           ]
@@ -11143,7 +11175,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 194,
+              "line": 195,
               "reader": "get_alternative"
             }
           ]
@@ -11223,7 +11255,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 115,
+              "line": 116,
               "reader": "get_alternative"
             }
           ]
@@ -11243,7 +11275,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 583,
+              "line": 582,
               "reader": "get_alternative"
             },
             {
@@ -11258,7 +11290,17 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 428,
+              "line": 427,
+              "reader": "get_alternative"
+            }
+          ]
+        },
+        {
+          "name": "preintegration_function",
+          "locations": [
+            {
+              "source": "src/mpdem/mainDEMPM.py",
+              "line": 693,
               "reader": "get_alternative"
             }
           ]
@@ -11268,7 +11310,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 429,
+              "line": 428,
               "reader": "get_alternative"
             }
           ]
@@ -11278,7 +11320,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 709,
+              "line": 713,
               "reader": "get_alternative"
             }
           ]
@@ -11288,7 +11330,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 517,
+              "line": 516,
               "reader": "get_alternative"
             }
           ]
@@ -11298,7 +11340,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 672,
+              "line": 671,
               "reader": "get"
             }
           ]
@@ -11333,7 +11375,12 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 168,
+              "line": 169,
+              "reader": "get_essential"
+            },
+            {
+              "source": "src/mpdem/mainDEMPM.py",
+              "line": 371,
               "reader": "get_essential"
             },
             {
@@ -11345,11 +11392,6 @@
               "source": "src/mpdem/mainDEMPM.py",
               "line": 373,
               "reader": "get_essential"
-            },
-            {
-              "source": "src/mpdem/mainDEMPM.py",
-              "line": 374,
-              "reader": "get_essential"
             }
           ]
         },
@@ -11358,8 +11400,13 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 169,
+              "line": 170,
               "reader": "get_alternative"
+            },
+            {
+              "source": "src/mpdem/mainDEMPM.py",
+              "line": 375,
+              "reader": "get_essential"
             },
             {
               "source": "src/mpdem/mainDEMPM.py",
@@ -11370,11 +11417,6 @@
               "source": "src/mpdem/mainDEMPM.py",
               "line": 377,
               "reader": "get_essential"
-            },
-            {
-              "source": "src/mpdem/mainDEMPM.py",
-              "line": 378,
-              "reader": "get_essential"
             }
           ]
         },
@@ -11383,7 +11425,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 130,
+              "line": 131,
               "reader": "get_alternative"
             }
           ]
@@ -11403,12 +11445,12 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 165,
+              "line": 166,
               "reader": "get_essential"
             },
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 355,
+              "line": 352,
               "reader": "get_essential"
             }
           ]
@@ -11433,7 +11475,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 148,
+              "line": 149,
               "reader": "get_alternative"
             }
           ]
@@ -11443,7 +11485,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 150,
+              "line": 151,
               "reader": "get_alternative"
             }
           ]
@@ -11453,7 +11495,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 149,
+              "line": 150,
               "reader": "get_alternative"
             }
           ]
@@ -11463,7 +11505,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 760,
+              "line": 764,
               "reader": "get_alternative"
             }
           ]
@@ -11503,7 +11545,17 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 162,
+              "line": 163,
+              "reader": "get_essential"
+            },
+            {
+              "source": "src/mpdem/mainDEMPM.py",
+              "line": 357,
+              "reader": "get_essential"
+            },
+            {
+              "source": "src/mpdem/mainDEMPM.py",
+              "line": 359,
               "reader": "get_essential"
             },
             {
@@ -11515,11 +11567,6 @@
               "source": "src/mpdem/mainDEMPM.py",
               "line": 361,
               "reader": "get_essential"
-            },
-            {
-              "source": "src/mpdem/mainDEMPM.py",
-              "line": 362,
-              "reader": "get_essential"
             }
           ]
         },
@@ -11528,12 +11575,12 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 125,
+              "line": 126,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 126,
+              "line": 127,
               "reader": "get_alternative"
             }
           ]
@@ -11543,7 +11590,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 719,
+              "line": 723,
               "reader": "get_alternative"
             }
           ]
@@ -11553,17 +11600,17 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 123,
-              "reader": "get_alternative"
-            },
-            {
-              "source": "src/mpdem/mainDEMPM.py",
               "line": 124,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 759,
+              "line": 125,
+              "reader": "get_alternative"
+            },
+            {
+              "source": "src/mpdem/mainDEMPM.py",
+              "line": 763,
               "reader": "get_alternative"
             }
           ]
@@ -11573,7 +11620,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 191,
+              "line": 192,
               "reader": "get_alternative"
             }
           ]
@@ -11583,7 +11630,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 116,
+              "line": 117,
               "reader": "get_alternative"
             }
           ]
@@ -11591,9 +11638,12 @@
       ],
       "examples": [
         "examples/mpdem/AffineBody/ABDImpactDP/direct_mpm_abd_impact.py",
-        "examples/mpdem/AffineBody/AffineSoftSphereIPC/affine_soft_sphere_ipc.py",
         "examples/mpdem/AffineBody/MPMAffineDeposition/mpm_affine_deposition.py",
         "examples/mpdem/AffineBody/MPMAffineTriaxial/mpm_affine_triaxial.py",
+        "examples/mpdem/AffineBody/ExcavatorDig/excavator_cycle.py",
+        "examples/mpdem/AffineBody/ExcavatorDig/excavator_dig.py",
+        "examples/mpdem/AffineBody/ScrewPile/screw_pile.py",
+        "examples/mpdem/AffineBody/target_penetration_dp_inverse/target_penetration_dp_inverse.py",
         "examples/mpdem/LevelSet/Bucket/Centrifuge_Plaxis3D.py",
         "examples/mpdem/LevelSet/Bucket/build_bucket_stl.py",
         "examples/mpdem/LevelSet/Bucket/centrifuge_stl.py",
@@ -11673,13 +11723,12 @@
         "examples/mpdem/MultiSphere/SphereSliding/OutputData/iP2SContact/mu=0.2/particles/draw/draw2.py",
         "examples/mpdem/MultiSphere/SphereSliding/sphere_sliding.py",
         "examples/mpdem/MultiSphere/StoneColumn/prepare.py",
-        "examples/mpdem/MultiSphere/StoneColumn/stone_column.py",
-        "examples/mpdem/target_penetration_dp_inverse/target_penetration_dp_inverse.py"
+        "examples/mpdem/MultiSphere/StoneColumn/stone_column.py"
       ],
       "summary": {
         "method_count": 32,
-        "configuration_key_count": 65,
-        "example_count": 85
+        "configuration_key_count": 66,
+        "example_count": 87
       }
     },
     "cfdem": {
@@ -11697,49 +11746,49 @@
           "name": "add_body",
           "signature": "add_body(self, mpm_body=None, dem_particle=None, write_file=False, check_overlap=False, adaptive_boundary_radius=False)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 281,
+          "line": 278,
           "doc": ""
         },
         {
           "name": "add_essentials",
           "signature": "add_essentials(self, **kwargs)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 439,
+          "line": 438,
           "doc": ""
         },
         {
           "name": "add_ipc_property",
           "signature": "add_ipc_property(self, MPMbody, AffineBody, property=None, **kwargs)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 348,
+          "line": 345,
           "doc": ""
         },
         {
           "name": "add_postfunctions",
           "signature": "add_postfunctions(self, **functions)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 531,
+          "line": 530,
           "doc": ""
         },
         {
           "name": "add_property",
           "signature": "add_property(self, DEMmaterial, MPMmaterial, property, dType='all')",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 339,
+          "line": 336,
           "doc": ""
         },
         {
           "name": "check_critical_timestep",
           "signature": "check_critical_timestep(self)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 817,
+          "line": 821,
           "doc": ""
         },
         {
           "name": "choose_contact_model",
           "signature": "choose_contact_model(self, particle_particle_contact_model, particle_wall_contact_model=None, **kwargs)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 303,
+          "line": 300,
           "doc": ""
         },
         {
@@ -11760,105 +11809,105 @@
           "name": "get_critical_timestep",
           "signature": "get_critical_timestep(self)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 845,
+          "line": 849,
           "doc": ""
         },
         {
           "name": "is_dem_lsm_pm_soft_rigid_mode",
           "signature": "is_dem_lsm_pm_soft_rigid_mode(self)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 537,
+          "line": 536,
           "doc": ""
         },
         {
           "name": "is_direct_mpm_affine_ipc",
           "signature": "is_direct_mpm_affine_ipc(self)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 540,
+          "line": 539,
           "doc": ""
         },
         {
           "name": "is_incompressible_mpm_affine_body",
           "signature": "is_incompressible_mpm_affine_body(self)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 547,
+          "line": 546,
           "doc": ""
         },
         {
           "name": "load_history_contact",
           "signature": "load_history_contact(self)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 426,
+          "line": 425,
           "doc": ""
         },
         {
           "name": "memory_allocate",
           "signature": "memory_allocate(self, memory, dem_memory=None, mpm_memory=None, log=True)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 181,
+          "line": 182,
           "doc": ""
         },
         {
           "name": "modify_parameters",
           "signature": "modify_parameters(self, **kwargs)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 353,
+          "line": 350,
           "doc": ""
         },
         {
           "name": "postprocessing",
           "signature": "postprocessing(self, start_file=0, end_file=-1, read_path=None, write_path=None, scheme=None, **kwargs)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 855,
+          "line": 859,
           "doc": ""
         },
         {
           "name": "print_basic_simulation_info",
           "signature": "print_basic_simulation_info(self)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 211,
+          "line": 208,
           "doc": ""
         },
         {
           "name": "print_memory_info",
           "signature": "print_memory_info(self)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 242,
+          "line": 239,
           "doc": ""
         },
         {
           "name": "print_neighbor_search_info",
           "signature": "print_neighbor_search_info(self)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 260,
+          "line": 257,
           "doc": ""
         },
         {
           "name": "print_solver_info",
           "signature": "print_solver_info(self)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 225,
+          "line": 222,
           "doc": ""
         },
         {
           "name": "read_restart",
           "signature": "read_restart(self, file_number, file_path, ppcontact=False, pwcontact=False)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 414,
+          "line": 413,
           "doc": ""
         },
         {
           "name": "run",
           "signature": "run(self, **kwargs)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 805,
+          "line": 809,
           "doc": ""
         },
         {
           "name": "run_dem_lsm_pm_soft_rigid",
           "signature": "run_dem_lsm_pm_soft_rigid(self, **kwargs)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 758,
+          "line": 762,
           "doc": ""
         },
         {
@@ -11872,49 +11921,49 @@
           "name": "run_incompressible_mpm_affine_body",
           "signature": "run_incompressible_mpm_affine_body(self, **kwargs)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 579,
+          "line": 578,
           "doc": ""
         },
         {
           "name": "save_data",
           "signature": "save_data(self)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 850,
+          "line": 854,
           "doc": ""
         },
         {
           "name": "select_save_data",
           "signature": "select_save_data(self, particle_particle_contact=False, particle_wall_contact=False)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 436,
+          "line": 435,
           "doc": ""
         },
         {
           "name": "set_configuration",
           "signature": "set_configuration(self, log=True, **kwargs)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 79,
+          "line": 80,
           "doc": ""
         },
         {
           "name": "set_solver",
           "signature": "set_solver(self, solver, log=True)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 145,
+          "line": 146,
           "doc": ""
         },
         {
           "name": "sync_settings",
           "signature": "sync_settings(self)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 390,
+          "line": 389,
           "doc": ""
         },
         {
           "name": "update_contact_properties",
           "signature": "update_contact_properties(self, materialID1, materialID2, property_name, value, overide=True)",
           "source": "src/mpdem/mainDEMPM.py",
-          "line": 534,
+          "line": 533,
           "doc": ""
         }
       ],
@@ -11924,7 +11973,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 671,
+              "line": 670,
               "reader": "get"
             }
           ]
@@ -11934,8 +11983,13 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 167,
+              "line": 168,
               "reader": "get_alternative"
+            },
+            {
+              "source": "src/mpdem/mainDEMPM.py",
+              "line": 367,
+              "reader": "get_essential"
             },
             {
               "source": "src/mpdem/mainDEMPM.py",
@@ -11945,11 +11999,6 @@
             {
               "source": "src/mpdem/mainDEMPM.py",
               "line": 369,
-              "reader": "get_essential"
-            },
-            {
-              "source": "src/mpdem/mainDEMPM.py",
-              "line": 370,
               "reader": "get_essential"
             }
           ]
@@ -11969,7 +12018,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 386,
+              "line": 385,
               "reader": "get_essential"
             }
           ]
@@ -11979,7 +12028,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 384,
+              "line": 383,
               "reader": "get_essential"
             }
           ]
@@ -11989,7 +12038,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 190,
+              "line": 191,
               "reader": "get_alternative"
             }
           ]
@@ -11999,7 +12048,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 520,
+              "line": 519,
               "reader": "get_alternative"
             }
           ]
@@ -12009,7 +12058,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 128,
+              "line": 129,
               "reader": "get_alternative"
             }
           ]
@@ -12019,7 +12068,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 114,
+              "line": 115,
               "reader": "get_alternative"
             }
           ]
@@ -12029,8 +12078,13 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 166,
+              "line": 167,
               "reader": "get_alternative"
+            },
+            {
+              "source": "src/mpdem/mainDEMPM.py",
+              "line": 363,
+              "reader": "get_essential"
             },
             {
               "source": "src/mpdem/mainDEMPM.py",
@@ -12041,11 +12095,6 @@
               "source": "src/mpdem/mainDEMPM.py",
               "line": 365,
               "reader": "get_essential"
-            },
-            {
-              "source": "src/mpdem/mainDEMPM.py",
-              "line": 366,
-              "reader": "get_essential"
             }
           ]
         },
@@ -12054,7 +12103,17 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 192,
+              "line": 193,
+              "reader": "get_alternative"
+            }
+          ]
+        },
+        {
+          "name": "contact_coordination_number",
+          "locations": [
+            {
+              "source": "src/mpdem/mainDEMPM.py",
+              "line": 199,
               "reader": "get_alternative"
             }
           ]
@@ -12064,12 +12123,12 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 113,
+              "line": 114,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 388,
+              "line": 387,
               "reader": "get_alternative"
             }
           ]
@@ -12079,7 +12138,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 164,
+              "line": 165,
               "reader": "get_alternative"
             }
           ]
@@ -12089,7 +12148,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 118,
+              "line": 119,
               "reader": "get_alternative"
             }
           ]
@@ -12099,7 +12158,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 84,
+              "line": 85,
               "reader": "get_essential"
             }
           ]
@@ -12109,7 +12168,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 503,
+              "line": 502,
               "reader": "get_alternative"
             }
           ]
@@ -12139,7 +12198,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 127,
+              "line": 128,
               "reader": "get_alternative"
             }
           ]
@@ -12149,7 +12208,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 147,
+              "line": 148,
               "reader": "get_alternative"
             }
           ]
@@ -12159,7 +12218,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 129,
+              "line": 130,
               "reader": "get_alternative"
             }
           ]
@@ -12169,8 +12228,18 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 427,
+              "line": 426,
               "reader": "get_alternative"
+            }
+          ]
+        },
+        {
+          "name": "friction_relaxation",
+          "locations": [
+            {
+              "source": "src/mpdem/mainDEMPM.py",
+              "line": 672,
+              "reader": "get"
             }
           ]
         },
@@ -12179,7 +12248,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 519,
+              "line": 518,
               "reader": "get_alternative"
             }
           ]
@@ -12189,22 +12258,22 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 121,
-              "reader": "get_alternative"
-            },
-            {
-              "source": "src/mpdem/mainDEMPM.py",
               "line": 122,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 381,
+              "line": 123,
+              "reader": "get_alternative"
+            },
+            {
+              "source": "src/mpdem/mainDEMPM.py",
+              "line": 380,
               "reader": "get_essential"
             },
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 382,
+              "line": 381,
               "reader": "get_essential"
             }
           ]
@@ -12214,7 +12283,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 670,
+              "line": 669,
               "reader": "get"
             }
           ]
@@ -12224,27 +12293,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 193,
-              "reader": "get_alternative"
-            }
-          ]
-        },
-        {
-          "name": "max_point_edge_pairs",
-          "locations": [
-            {
-              "source": "src/mpdem/mainDEMPM.py",
-              "line": 201,
-              "reader": "get_alternative"
-            }
-          ]
-        },
-        {
-          "name": "max_point_triangle_pairs",
-          "locations": [
-            {
-              "source": "src/mpdem/mainDEMPM.py",
-              "line": 199,
+              "line": 194,
               "reader": "get_alternative"
             }
           ]
@@ -12254,7 +12303,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 194,
+              "line": 195,
               "reader": "get_alternative"
             }
           ]
@@ -12264,7 +12313,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 115,
+              "line": 116,
               "reader": "get_alternative"
             }
           ]
@@ -12284,7 +12333,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 583,
+              "line": 582,
               "reader": "get_alternative"
             },
             {
@@ -12299,7 +12348,17 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 428,
+              "line": 427,
+              "reader": "get_alternative"
+            }
+          ]
+        },
+        {
+          "name": "preintegration_function",
+          "locations": [
+            {
+              "source": "src/mpdem/mainDEMPM.py",
+              "line": 693,
               "reader": "get_alternative"
             }
           ]
@@ -12309,7 +12368,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 429,
+              "line": 428,
               "reader": "get_alternative"
             }
           ]
@@ -12319,7 +12378,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 709,
+              "line": 713,
               "reader": "get_alternative"
             }
           ]
@@ -12329,7 +12388,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 517,
+              "line": 516,
               "reader": "get_alternative"
             }
           ]
@@ -12339,7 +12398,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 672,
+              "line": 671,
               "reader": "get"
             }
           ]
@@ -12349,7 +12408,12 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 168,
+              "line": 169,
+              "reader": "get_essential"
+            },
+            {
+              "source": "src/mpdem/mainDEMPM.py",
+              "line": 371,
               "reader": "get_essential"
             },
             {
@@ -12361,11 +12425,6 @@
               "source": "src/mpdem/mainDEMPM.py",
               "line": 373,
               "reader": "get_essential"
-            },
-            {
-              "source": "src/mpdem/mainDEMPM.py",
-              "line": 374,
-              "reader": "get_essential"
             }
           ]
         },
@@ -12374,8 +12433,13 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 169,
+              "line": 170,
               "reader": "get_alternative"
+            },
+            {
+              "source": "src/mpdem/mainDEMPM.py",
+              "line": 375,
+              "reader": "get_essential"
             },
             {
               "source": "src/mpdem/mainDEMPM.py",
@@ -12386,11 +12450,6 @@
               "source": "src/mpdem/mainDEMPM.py",
               "line": 377,
               "reader": "get_essential"
-            },
-            {
-              "source": "src/mpdem/mainDEMPM.py",
-              "line": 378,
-              "reader": "get_essential"
             }
           ]
         },
@@ -12399,7 +12458,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 130,
+              "line": 131,
               "reader": "get_alternative"
             }
           ]
@@ -12409,12 +12468,12 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 165,
+              "line": 166,
               "reader": "get_essential"
             },
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 355,
+              "line": 352,
               "reader": "get_essential"
             }
           ]
@@ -12424,7 +12483,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 148,
+              "line": 149,
               "reader": "get_alternative"
             }
           ]
@@ -12434,7 +12493,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 150,
+              "line": 151,
               "reader": "get_alternative"
             }
           ]
@@ -12444,7 +12503,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 149,
+              "line": 150,
               "reader": "get_alternative"
             }
           ]
@@ -12454,7 +12513,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 760,
+              "line": 764,
               "reader": "get_alternative"
             }
           ]
@@ -12464,7 +12523,17 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 162,
+              "line": 163,
+              "reader": "get_essential"
+            },
+            {
+              "source": "src/mpdem/mainDEMPM.py",
+              "line": 357,
+              "reader": "get_essential"
+            },
+            {
+              "source": "src/mpdem/mainDEMPM.py",
+              "line": 359,
               "reader": "get_essential"
             },
             {
@@ -12476,11 +12545,6 @@
               "source": "src/mpdem/mainDEMPM.py",
               "line": 361,
               "reader": "get_essential"
-            },
-            {
-              "source": "src/mpdem/mainDEMPM.py",
-              "line": 362,
-              "reader": "get_essential"
             }
           ]
         },
@@ -12489,12 +12553,12 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 125,
+              "line": 126,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 126,
+              "line": 127,
               "reader": "get_alternative"
             }
           ]
@@ -12504,7 +12568,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 719,
+              "line": 723,
               "reader": "get_alternative"
             }
           ]
@@ -12514,17 +12578,17 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 123,
-              "reader": "get_alternative"
-            },
-            {
-              "source": "src/mpdem/mainDEMPM.py",
               "line": 124,
               "reader": "get_alternative"
             },
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 759,
+              "line": 125,
+              "reader": "get_alternative"
+            },
+            {
+              "source": "src/mpdem/mainDEMPM.py",
+              "line": 763,
               "reader": "get_alternative"
             }
           ]
@@ -12534,7 +12598,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 191,
+              "line": 192,
               "reader": "get_alternative"
             }
           ]
@@ -12544,7 +12608,7 @@
           "locations": [
             {
               "source": "src/mpdem/mainDEMPM.py",
-              "line": 116,
+              "line": 117,
               "reader": "get_alternative"
             }
           ]
@@ -12588,7 +12652,7 @@
       ],
       "summary": {
         "method_count": 32,
-        "configuration_key_count": 53,
+        "configuration_key_count": 54,
         "example_count": 14
       }
     },
@@ -13036,6 +13100,16 @@
           ]
         },
         {
+          "name": "cohesion",
+          "locations": [
+            {
+              "source": "src/physics_model/constitutive_model/finite_strain/DruckerPrager.py",
+              "line": 510,
+              "reader": "get"
+            }
+          ]
+        },
+        {
           "name": "Cohesion",
           "locations": [
             {
@@ -13191,6 +13265,16 @@
           ]
         },
         {
+          "name": "density",
+          "locations": [
+            {
+              "source": "src/physics_model/constitutive_model/finite_strain/DruckerPrager.py",
+              "line": 507,
+              "reader": "get"
+            }
+          ]
+        },
+        {
           "name": "Dilation",
           "locations": [
             {
@@ -13202,6 +13286,16 @@
               "source": "src/physics_model/constitutive_model/infinitesimal_strain/MohrCoulomb.py",
               "line": 39,
               "reader": "get_alternative"
+            }
+          ]
+        },
+        {
+          "name": "dilation_angle",
+          "locations": [
+            {
+              "source": "src/physics_model/constitutive_model/finite_strain/DruckerPrager.py",
+              "line": 512,
+              "reader": "get"
             }
           ]
         },
@@ -13356,6 +13450,16 @@
           ]
         },
         {
+          "name": "fbar",
+          "locations": [
+            {
+              "source": "src/fem/engines/FEMSolver.py",
+              "line": 96,
+              "reader": "get"
+            }
+          ]
+        },
+        {
           "name": "Friction",
           "locations": [
             {
@@ -13372,6 +13476,16 @@
               "source": "src/physics_model/constitutive_model/infinitesimal_strain/MohrCoulomb.py",
               "line": 38,
               "reader": "get_alternative"
+            }
+          ]
+        },
+        {
+          "name": "friction_angle",
+          "locations": [
+            {
+              "source": "src/physics_model/constitutive_model/finite_strain/DruckerPrager.py",
+              "line": 511,
+              "reader": "get"
             }
           ]
         },
@@ -13784,6 +13898,11 @@
           "name": "material_parameters",
           "locations": [
             {
+              "source": "src/physics_model/constitutive_model/finite_strain/DruckerPrager.py",
+              "line": 482,
+              "reader": "get"
+            },
+            {
               "source": "src/physics_model/constitutive_model/finite_strain/FiniteStrainModel.py",
               "line": 31,
               "reader": "get"
@@ -14112,6 +14231,16 @@
               "source": "src/physics_model/constitutive_model/infinitesimal_strain/MohrCoulomb.py",
               "line": 170,
               "reader": "get_alternative"
+            }
+          ]
+        },
+        {
+          "name": "poisson_ratio",
+          "locations": [
+            {
+              "source": "src/physics_model/constitutive_model/finite_strain/DruckerPrager.py",
+              "line": 509,
+              "reader": "get"
             }
           ]
         },
@@ -14910,7 +15039,7 @@
       ],
       "summary": {
         "method_count": 25,
-        "configuration_key_count": 162,
+        "configuration_key_count": 168,
         "example_count": 15
       }
     },
@@ -16089,7 +16218,7 @@
           "locations": [
             {
               "source": "src/fempm/Simulation.py",
-              "line": 99,
+              "line": 104,
               "reader": "get"
             }
           ]
@@ -16109,7 +16238,7 @@
           "locations": [
             {
               "source": "src/fempm/Simulation.py",
-              "line": 114,
+              "line": 126,
               "reader": "get"
             }
           ]
@@ -16129,7 +16258,7 @@
           "locations": [
             {
               "source": "src/fempm/Simulation.py",
-              "line": 113,
+              "line": 120,
               "reader": "get"
             }
           ]
@@ -16334,7 +16463,7 @@
           "locations": [
             {
               "source": "src/fempm/Simulation.py",
-              "line": 119,
+              "line": 134,
               "reader": "get"
             }
           ]
@@ -16344,7 +16473,7 @@
           "locations": [
             {
               "source": "src/fempm/Simulation.py",
-              "line": 131,
+              "line": 139,
               "reader": "get"
             }
           ]
@@ -16374,7 +16503,7 @@
           "locations": [
             {
               "source": "src/fempm/Simulation.py",
-              "line": 111,
+              "line": 116,
               "reader": "get"
             }
           ]
@@ -16384,7 +16513,7 @@
           "locations": [
             {
               "source": "src/fempm/Simulation.py",
-              "line": 101,
+              "line": 106,
               "reader": "get"
             }
           ]
@@ -16394,27 +16523,7 @@
           "locations": [
             {
               "source": "src/fempm/Simulation.py",
-              "line": 105,
-              "reader": "get"
-            }
-          ]
-        },
-        {
-          "name": "max_point_edge_pairs",
-          "locations": [
-            {
-              "source": "src/fempm/Simulation.py",
-              "line": 129,
-              "reader": "get"
-            }
-          ]
-        },
-        {
-          "name": "max_point_triangle_pairs",
-          "locations": [
-            {
-              "source": "src/fempm/Simulation.py",
-              "line": 128,
+              "line": 110,
               "reader": "get"
             }
           ]
@@ -16424,7 +16533,7 @@
           "locations": [
             {
               "source": "src/fempm/Simulation.py",
-              "line": 103,
+              "line": 108,
               "reader": "get"
             }
           ]
@@ -16724,7 +16833,7 @@
           "locations": [
             {
               "source": "src/fempm/Simulation.py",
-              "line": 139,
+              "line": 147,
               "reader": "get"
             }
           ]
@@ -16734,7 +16843,7 @@
           "locations": [
             {
               "source": "src/fempm/Simulation.py",
-              "line": 137,
+              "line": 145,
               "reader": "get"
             }
           ]
@@ -16750,7 +16859,7 @@
       ],
       "summary": {
         "method_count": 19,
-        "configuration_key_count": 66,
+        "configuration_key_count": 64,
         "example_count": 6
       }
     },
@@ -16877,7 +16986,7 @@
           ]
         },
         {
-          "name": "density",
+          "name": "Density",
           "locations": [
             {
               "source": "src/iga/mainIGA.py",
@@ -16887,7 +16996,7 @@
           ]
         },
         {
-          "name": "Density",
+          "name": "density",
           "locations": [
             {
               "source": "src/iga/mainIGA.py",
@@ -17121,7 +17230,7 @@
           "locations": [
             {
               "source": "src/igampm/engines/CoupledEngine.py",
-              "line": 64,
+              "line": 69,
               "reader": "get"
             }
           ]
@@ -17131,7 +17240,7 @@
           "locations": [
             {
               "source": "src/igampm/engines/CoupledEngine.py",
-              "line": 65,
+              "line": 70,
               "reader": "get"
             }
           ]
@@ -17141,7 +17250,7 @@
           "locations": [
             {
               "source": "src/igampm/engines/CoupledEngine.py",
-              "line": 342,
+              "line": 348,
               "reader": "get"
             }
           ]
@@ -17151,7 +17260,7 @@
           "locations": [
             {
               "source": "src/igampm/engines/CoupledEngine.py",
-              "line": 342,
+              "line": 348,
               "reader": "get"
             }
           ]
@@ -17161,7 +17270,7 @@
           "locations": [
             {
               "source": "src/igampm/engines/CoupledEngine.py",
-              "line": 267,
+              "line": 273,
               "reader": "get"
             }
           ]
@@ -17171,7 +17280,7 @@
           "locations": [
             {
               "source": "src/igampm/engines/CoupledEngine.py",
-              "line": 253,
+              "line": 259,
               "reader": "get"
             }
           ]
@@ -17181,7 +17290,7 @@
           "locations": [
             {
               "source": "src/igampm/engines/CoupledEngine.py",
-              "line": 185,
+              "line": 190,
               "reader": "get"
             }
           ]
@@ -17191,7 +17300,7 @@
           "locations": [
             {
               "source": "src/igampm/engines/CoupledEngine.py",
-              "line": 63,
+              "line": 68,
               "reader": "get"
             }
           ]
@@ -17201,7 +17310,7 @@
           "locations": [
             {
               "source": "src/igampm/engines/CoupledEngine.py",
-              "line": 62,
+              "line": 67,
               "reader": "get"
             }
           ]
@@ -17211,7 +17320,17 @@
           "locations": [
             {
               "source": "src/igampm/engines/CoupledEngine.py",
-              "line": 61,
+              "line": 66,
+              "reader": "get"
+            }
+          ]
+        },
+        {
+          "name": "contact_coordination_number",
+          "locations": [
+            {
+              "source": "src/igampm/engines/CoupledEngine.py",
+              "line": 215,
               "reader": "get"
             }
           ]
@@ -17276,7 +17395,7 @@
           "locations": [
             {
               "source": "src/igampm/engines/CoupledEngine.py",
-              "line": 82,
+              "line": 87,
               "reader": "get"
             },
             {
@@ -17361,7 +17480,7 @@
           "locations": [
             {
               "source": "src/igampm/engines/CoupledEngine.py",
-              "line": 268,
+              "line": 274,
               "reader": "get"
             }
           ]
@@ -17391,7 +17510,7 @@
           "locations": [
             {
               "source": "src/igampm/engines/CoupledEngine.py",
-              "line": 172,
+              "line": 177,
               "reader": "get"
             }
           ]
@@ -17401,7 +17520,7 @@
           "locations": [
             {
               "source": "src/igampm/engines/CoupledEngine.py",
-              "line": 171,
+              "line": 176,
               "reader": "get"
             }
           ]
@@ -17411,7 +17530,7 @@
           "locations": [
             {
               "source": "src/igampm/engines/CoupledEngine.py",
-              "line": 169,
+              "line": 174,
               "reader": "get"
             }
           ]
@@ -17421,7 +17540,7 @@
           "locations": [
             {
               "source": "src/igampm/engines/CoupledEngine.py",
-              "line": 170,
+              "line": 175,
               "reader": "get"
             }
           ]
@@ -17431,7 +17550,7 @@
           "locations": [
             {
               "source": "src/igampm/engines/CoupledEngine.py",
-              "line": 173,
+              "line": 178,
               "reader": "get"
             }
           ]
@@ -17451,7 +17570,7 @@
           "locations": [
             {
               "source": "src/igampm/engines/CoupledEngine.py",
-              "line": 67,
+              "line": 72,
               "reader": "get"
             }
           ]
@@ -17461,7 +17580,7 @@
           "locations": [
             {
               "source": "src/igampm/engines/CoupledEngine.py",
-              "line": 66,
+              "line": 71,
               "reader": "get"
             }
           ]
@@ -17471,7 +17590,7 @@
           "locations": [
             {
               "source": "src/igampm/engines/CoupledEngine.py",
-              "line": 80,
+              "line": 85,
               "reader": "get"
             }
           ]
@@ -17481,7 +17600,7 @@
           "locations": [
             {
               "source": "src/igampm/engines/CoupledEngine.py",
-              "line": 78,
+              "line": 83,
               "reader": "get"
             }
           ]
@@ -17491,7 +17610,7 @@
           "locations": [
             {
               "source": "src/igampm/engines/CoupledEngine.py",
-              "line": 79,
+              "line": 84,
               "reader": "get"
             }
           ]
@@ -17501,7 +17620,7 @@
           "locations": [
             {
               "source": "src/igampm/engines/CoupledEngine.py",
-              "line": 383,
+              "line": 389,
               "reader": "get"
             }
           ]
@@ -17511,7 +17630,7 @@
           "locations": [
             {
               "source": "src/igampm/engines/CoupledEngine.py",
-              "line": 391,
+              "line": 397,
               "reader": "get"
             }
           ]
@@ -17521,7 +17640,7 @@
           "locations": [
             {
               "source": "src/igampm/engines/CoupledEngine.py",
-              "line": 378,
+              "line": 384,
               "reader": "get"
             }
           ]
@@ -17531,7 +17650,7 @@
           "locations": [
             {
               "source": "src/igampm/engines/CoupledEngine.py",
-              "line": 376,
+              "line": 382,
               "reader": "get"
             }
           ]
@@ -17541,7 +17660,7 @@
           "locations": [
             {
               "source": "src/igampm/engines/CoupledEngine.py",
-              "line": 69,
+              "line": 74,
               "reader": "get"
             }
           ]
@@ -17551,7 +17670,7 @@
           "locations": [
             {
               "source": "src/igampm/engines/CoupledEngine.py",
-              "line": 77,
+              "line": 82,
               "reader": "get"
             }
           ]
@@ -17611,7 +17730,7 @@
           "locations": [
             {
               "source": "src/igampm/engines/CoupledEngine.py",
-              "line": 83,
+              "line": 88,
               "reader": "get"
             },
             {
@@ -17626,7 +17745,7 @@
           "locations": [
             {
               "source": "src/igampm/engines/CoupledEngine.py",
-              "line": 85,
+              "line": 90,
               "reader": "get"
             },
             {
@@ -17641,7 +17760,7 @@
           "locations": [
             {
               "source": "src/igampm/engines/CoupledEngine.py",
-              "line": 84,
+              "line": 89,
               "reader": "get"
             },
             {
@@ -17666,7 +17785,7 @@
           "locations": [
             {
               "source": "src/igampm/engines/CoupledEngine.py",
-              "line": 58,
+              "line": 63,
               "reader": "get"
             }
           ]
@@ -17676,7 +17795,7 @@
           "locations": [
             {
               "source": "src/igampm/engines/CoupledEngine.py",
-              "line": 90,
+              "line": 95,
               "reader": "get"
             },
             {
@@ -17706,7 +17825,7 @@
       ],
       "summary": {
         "method_count": 12,
-        "configuration_key_count": 56,
+        "configuration_key_count": 57,
         "example_count": 5
       }
     }
@@ -17933,9 +18052,6 @@
       "differentiable_affine": [
         "dem/methods/differentiable_affine"
       ],
-      "differentiable_soft_affine": [
-        "dem/methods/differentiable_soft_affine"
-      ],
       "differentiate_affine_step": [
         "dem/methods/differentiate_affine_step"
       ],
@@ -17943,6 +18059,9 @@
         "dem/methods/get_critical_timestep",
         "mpdem/methods/get_critical_timestep",
         "cfdem/methods/get_critical_timestep"
+      ],
+      "get_joint_states": [
+        "dem/methods/get_joint_states"
       ],
       "inherit_property": [
         "dem/methods/inherit_property"
@@ -17958,9 +18077,6 @@
       "is_incompressible_mpm_affine_body": [
         "mpdem/methods/is_incompressible_mpm_affine_body",
         "cfdem/methods/is_incompressible_mpm_affine_body"
-      ],
-      "is_lsmpm_soft_affine_ipc": [
-        "dem/methods/is_lsmpm_soft_affine_ipc"
       ],
       "load_history_contact": [
         "dem/methods/load_history_contact",
@@ -18121,6 +18237,9 @@
       "set_joint_target_angle": [
         "dem/methods/set_joint_target_angle"
       ],
+      "set_joint_target_angles": [
+        "dem/methods/set_joint_target_angles"
+      ],
       "set_semi_implicit_solver_parameters": [
         "mpm/methods/set_semi_implicit_solver_parameters"
       ],
@@ -18210,9 +18329,6 @@
       "affine_body_parameters": [
         "dem/keys/affine_body_parameters"
       ],
-      "affine_contact_block_capacity": [
-        "dem/keys/affine_contact_block_capacity"
-      ],
       "alpha": [
         "mpm/keys/alpha",
         "dem/keys/alpha",
@@ -18274,9 +18390,6 @@
       ],
       "Backend": [
         "mpm/keys/Backend"
-      ],
-      "backend": [
-        "mpm/keys/backend"
       ],
       "background_damping": [
         "mpm/keys/background_damping",
@@ -18481,6 +18594,10 @@
         "mpm/keys/Cohesion",
         "fem/keys/Cohesion"
       ],
+      "cohesion": [
+        "mpm/keys/cohesion",
+        "fem/keys/cohesion"
+      ],
       "compact_contact_slots": [
         "igampm/keys/compact_contact_slots"
       ],
@@ -18520,8 +18637,12 @@
         "igampm/keys/contact_ccd_safety"
       ],
       "contact_coordination_number": [
+        "dem/keys/contact_coordination_number",
+        "mpdem/keys/contact_coordination_number",
+        "cfdem/keys/contact_coordination_number",
         "fedem/keys/contact_coordination_number",
-        "fempm/keys/contact_coordination_number"
+        "fempm/keys/contact_coordination_number",
+        "igampm/keys/contact_coordination_number"
       ],
       "contact_num": [
         "dem/keys/contact_num",
@@ -18601,13 +18722,15 @@
         "mpdem/keys/DEMTimestep",
         "cfdem/keys/DEMTimestep"
       ],
+      "density": [
+        "mpm/keys/density",
+        "fem/keys/density",
+        "iga/keys/density"
+      ],
       "Density": [
         "mpm/keys/Density",
         "fem/keys/Density",
         "iga/keys/Density"
-      ],
-      "density": [
-        "iga/keys/density"
       ],
       "density_projection": [
         "mpm/keys/density_projection"
@@ -18641,6 +18764,10 @@
       "Dilation": [
         "mpm/keys/Dilation",
         "fem/keys/Dilation"
+      ],
+      "dilation_angle": [
+        "mpm/keys/dilation_angle",
+        "fem/keys/dilation_angle"
       ],
       "dimension": [
         "mpm/keys/dimension",
@@ -18736,6 +18863,7 @@
         "fem/keys/e_Tao"
       ],
       "edge_edge_coordination_number": [
+        "dem/keys/edge_edge_coordination_number",
         "fedem/keys/edge_edge_coordination_number"
       ],
       "EffectiveModulus": [
@@ -18834,6 +18962,9 @@
         "mpm/keys/fai_c",
         "fem/keys/fai_c"
       ],
+      "fbar": [
+        "fem/keys/fbar"
+      ],
       "fbar_fraction": [
         "mpm/keys/fbar_fraction"
       ],
@@ -18919,6 +19050,10 @@
         "fedem/keys/Friction",
         "fempm/keys/Friction"
       ],
+      "friction_angle": [
+        "mpm/keys/friction_angle",
+        "fem/keys/friction_angle"
+      ],
       "friction_fixed_point_iterations": [
         "igampm/keys/friction_fixed_point_iterations"
       ],
@@ -18939,6 +19074,10 @@
       ],
       "friction_profile": [
         "igampm/keys/friction_profile"
+      ],
+      "friction_relaxation": [
+        "mpdem/keys/friction_relaxation",
+        "cfdem/keys/friction_relaxation"
       ],
       "friction_tolerance": [
         "igampm/keys/friction_tolerance"
@@ -18970,18 +19109,18 @@
         "mpm/keys/G0",
         "fem/keys/G0"
       ],
+      "gain": [
+        "dem/keys/gain"
+      ],
       "Gain": [
         "dem/keys/Gain"
       ],
-      "gain": [
-        "dem/keys/gain"
+      "gamma": [
+        "mpm/keys/gamma"
       ],
       "Gamma": [
         "mpm/keys/Gamma",
         "fem/keys/Gamma"
-      ],
-      "gamma": [
-        "mpm/keys/gamma"
       ],
       "gauss_number": [
         "mpm/keys/gauss_number"
@@ -19010,6 +19149,9 @@
       "grainIndex": [
         "dem/keys/grainIndex"
       ],
+      "Gravity": [
+        "mpm/keys/Gravity"
+      ],
       "gravity": [
         "mpm/keys/gravity",
         "dem/keys/gravity",
@@ -19018,9 +19160,6 @@
         "fem/keys/gravity",
         "fedem/keys/gravity",
         "fempm/keys/gravity"
-      ],
-      "Gravity": [
-        "mpm/keys/Gravity"
       ],
       "gravity_field": [
         "mpm/keys/gravity_field"
@@ -19152,9 +19291,6 @@
       ],
       "iterative_model": [
         "dem/keys/iterative_model"
-      ],
-      "jacobian_clamp": [
-        "mpm/keys/jacobian_clamp"
       ],
       "k0": [
         "mpm/keys/k0"
@@ -19362,7 +19498,6 @@
         "mpm/keys/max_displacement_constraint"
       ],
       "max_edge_edge_pairs": [
-        "dem/keys/max_edge_edge_pairs",
         "fedem/keys/max_edge_edge_pairs"
       ],
       "max_facet_cell_pairs": [
@@ -19433,17 +19568,8 @@
       "max_plane_number": [
         "dem/keys/max_plane_number"
       ],
-      "max_point_edge_pairs": [
-        "mpdem/keys/max_point_edge_pairs",
-        "cfdem/keys/max_point_edge_pairs",
-        "fempm/keys/max_point_edge_pairs"
-      ],
       "max_point_triangle_pairs": [
-        "dem/keys/max_point_triangle_pairs",
-        "mpdem/keys/max_point_triangle_pairs",
-        "cfdem/keys/max_point_triangle_pairs",
-        "fedem/keys/max_point_triangle_pairs",
-        "fempm/keys/max_point_triangle_pairs"
+        "fedem/keys/max_point_triangle_pairs"
       ],
       "max_reflection_constraint": [
         "mpm/keys/max_reflection_constraint"
@@ -19556,6 +19682,9 @@
       "MinRadius": [
         "dem/keys/MinRadius"
       ],
+      "mixed": [
+        "mpm/keys/mixed"
+      ],
       "mode": [
         "mpm/keys/mode"
       ],
@@ -19595,9 +19724,6 @@
       ],
       "moving_least_square": [
         "mpm/keys/moving_least_square"
-      ],
-      "mpm_backend": [
-        "mpm/keys/mpm_backend"
       ],
       "mu": [
         "igampm/keys/mu"
@@ -19850,6 +19976,7 @@
         "dem/keys/point_coordination_number"
       ],
       "point_triangle_coordination_number": [
+        "dem/keys/point_triangle_coordination_number",
         "fedem/keys/point_triangle_coordination_number"
       ],
       "PointLight": [
@@ -19863,6 +19990,8 @@
         "fempm/keys/Poisson"
       ],
       "poisson_ratio": [
+        "mpm/keys/poisson_ratio",
+        "fem/keys/poisson_ratio",
         "iga/keys/poisson_ratio"
       ],
       "PoissonRatio": [
@@ -19907,7 +20036,9 @@
         "mpm/keys/pre_and_post_smoothing"
       ],
       "preintegration_function": [
-        "dem/keys/preintegration_function"
+        "dem/keys/preintegration_function",
+        "mpdem/keys/preintegration_function",
+        "cfdem/keys/preintegration_function"
       ],
       "Pressure": [
         "mpm/keys/Pressure"
@@ -20256,9 +20387,6 @@
       "SolidDensity": [
         "mpm/keys/SolidDensity"
       ],
-      "solver_backend": [
-        "mpm/keys/solver_backend"
-      ],
       "solver_type": [
         "mpm/keys/solver_type"
       ],
@@ -20374,13 +20502,13 @@
         "mpdem/keys/strict_timestep",
         "cfdem/keys/strict_timestep"
       ],
-      "subloading": [
-        "mpm/keys/subloading",
-        "fem/keys/subloading"
-      ],
       "Subloading": [
         "mpm/keys/Subloading",
         "fem/keys/Subloading"
+      ],
+      "subloading": [
+        "mpm/keys/subloading",
+        "fem/keys/subloading"
       ],
       "subloading_u": [
         "mpm/keys/subloading_u",
@@ -20667,11 +20795,11 @@
       "WallHeight": [
         "dem/keys/WallHeight"
       ],
-      "WallID": [
-        "dem/keys/WallID"
-      ],
       "wallID": [
         "dem/keys/wallID"
+      ],
+      "WallID": [
+        "dem/keys/WallID"
       ],
       "WallLubricationCutoff": [
         "cfdem/keys/WallLubricationCutoff"

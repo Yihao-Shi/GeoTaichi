@@ -4,6 +4,386 @@
 `CODING_GUIDELINES.md` 第 5 节；每次迁移说明实际归属问题，再更新本记录。
 不要把“检查全部代码”理解为机械拆分、统一改名或搬迁全部文件。
 
+## 2026-12-06 分布式交换 kernel 归属修正
+
+全量结构检查发现 `DistributedMPM.py` 的 `exchange_grid`、`exchange_field`
+和 `DistributedLSDEM.py` 的 `exchange_rigid_reactions` 与类混放。调用搜索确认
+三者仅由各自交换类消费，因此直接移为所属 `@ti.data_oriented` 类的实例 kernel，
+调用点使用 `self`，保留原模块、函数名、参数、字段布局和 NCCL 同步顺序。
+不新增伴生工具模块或转发层。局部回归用真实 Taichi 场与 NumPy 交换缓冲区检查
+打包、模拟求和和回写；这些检查不替代 CUDA/NCCL 多进程通信验证。
+
+验证（geotaichi Python 环境，实际 CPU/ARM64；交换场为 f64）：
+
+```bash
+python -m pytest -q tests/unit/coupling/test_distributed_exchange.py \
+  tests/unit/testing/test_source_layout.py --taichi-arch cpu -x
+python -m pytest -q tests/unit/utils/test_solver_runtime.py \
+  tests/unit/coupling/test_explicit_runtime_binding.py \
+  tests/integration/mpm/test_lightweight_axisymmetric.py -k distributed --taichi-arch cpu -x
+python tests/testing/run_partition.py pre-commit -q --taichi-arch cpu \
+  --basetemp=/tmp/geotaichi_distributed_layout_commit_check
+```
+
+分别 25 passed、12 passed（48 deselected）、114 passed（59 deselected）。
+AST 对照确认三个 kernel 的函数体和原有参数未改变；Black、语法编译与
+`git diff --check` 通过。门禁使用独立临时目录，避免并行 pytest 共用默认目录。
+
+## 2026-12-06 推导衔接复查：从 DRSTEP-1 扩展到全部模块
+
+用户指出 DRSTEP-1 的矩阵来源仍不清楚，并要求同样检查其他 src README。
+本次复查全部 21 份，按“已知量/未知量、离散平衡或约束、中间关系、代入/消元、
+实际计算与消费顺序”检查衔接；修改其中 17 份的推导、适用条件或消费引用。
+只补结果所需的步骤，不展开常规分量代数，不把经验闭合写成控制方程的必然结论。
+
+| 模块 | 复查与修正 |
+| --- | --- |
+| mpm | 将两相速度更新前置，从步末拖曳加速度写出未知滑移与两相加速度的关系，分别代入、移项，再堆叠为 DRSTEP-1；继续消元得到实际 kernel 的受迫滑移和两相加速度。MAC 分离线性散度/梯度与壁面通量/已知压力，写出完整压力右端；原紧凑式明确限定零已知梯度贡献。IBM 说明临时旧压力仅用于源项滑移。 |
+| dem | 将 BE 末速度前置，从控制质量的动量平衡消去速度，乘时间步平方后积分得到增量势，明确已经缩放的耗散项。 |
+| fem、iga | 从 Newmark 末加速度/速度对末位置的导数得到惯性与阻尼切线；FEM 先补带阻尼的物理残差，IGA 说明相同消元的无阻尼系数。 |
+| fedem、fempm、fem/soft_particle | 从带符号权重的局部冲量及相对速度变化得到等效质量；写出固定支持下的接触点变分，再经虚功/链式法则得到两侧残差和混合切线；soft-particle 的消费说明同步引用。 |
+| igampm、igampm/engines | 对最近点驻值条件求变分再消去自由参数；用 Gram 度量正交化解释小空间谱投影；补齐每个子求解器的 Newmark 末速度系数。engine 层说明线性化共同物理残差得到 Newton 方程。 |
+| mpdem | 先说明质量分数速度混合如何确定 IBM 源项，再区别返回载荷的模型分配。追踪实际 kernel 后补入单元压力加速度、临时旧压力平衡、按流体体积分数返回面速度的增量、采用已保存黏性增量的离散载荷。仿射体补入密度加权合力份额、体积加权应力矩及其虚功推导；原简单回传式限定为等密度时的合力部分，完整广义力保留零合力但影响变形的应力矩。 |
+| physics_model、constitutive_model | 从 Nanson 面积变换和牵引力相等推出应力度量转换；将塑性流动修正前置，代入屈服一致性后再收集乘子项，解释关联/非关联 DP 分母及 VM 硬化换算。 |
+| contact_model | 将离散功平衡放在差商力之前，先提出平衡再求未知力；明确开离截断时功共轭增量只对应卸载部分，不能无条件等同整步几何间隙变化。 |
+| linear_solver | 从 SPD 二次目标的方向驻值得到 PCG 步长；说明共轭约束、BiCGSTAB 两阶段系数条件，以及逆算子度量的 Cauchy–Schwarz 如何导出表示运动误差界。 |
+| sdf、levelset、visualization | 补出零水平集投影的线性约束及最小范数求解；解释 Eikonal 二方向根的因果条件；从视锥相似三角形得到透视除法。 |
+| contact_detection、mesh、nurbs、optimizer | 复查保守包围/速度界、变量替换与积分权重、商法则/最近点/拟合驻值、Newton 与固定乘子增广目标的求导。现有衔接已列出代入或求导及其条件，本次未追加重复关系。 |
+
+对照本轮修改前快照，1,006 个原有显示公式的 TeX 逐式保留，补入 37 式，共 1,043 个
+单行显示块；既有符号说明仅澄清 MPM-60、MAT-72、CON-27、MD-40、MDIBM-6 的
+边界/来源/适用范围。3,379 条显示与行内数学表达式通过 KaTeX 0.16.25 严格解析，
+865 处显式公式引用、155 条模块章节链接、编号唯一性、紧随符号说明、数学中的制表符
+及非法控制字符检查通过。生成 LaTeX 的普通字符串可能把反斜线 t/b/a 变成控制字符；
+本次已修复并复查最终文件，规范要求行内公式也使用 raw string，并单独扫描数学制表符。
+`git diff --check` 通过。以上格式/清单检查不替代逐条数值推导复核。
+
+本轮对应检查（已有 geotaichi 环境，有效 CPU/f64）：
+
+```bash
+GEOTAICHI_FORCE_CPU=1 GEOTAICHI_REAL_DTYPE=float64 \
+  /opt/anaconda3/envs/geotaichi/bin/python -m pytest \
+  tests/unit/mpm/test_twophase_forced_drag_inverse.py \
+  tests/unit/utils/test_time_integration.py \
+  tests/unit/physics_model/materials/test_finite_strain_drucker_prager.py::test_returned_stress_satisfies_classical_dp_cone \
+  -q --taichi-arch cpu
+
+GEOTAICHI_FORCE_CPU=1 GEOTAICHI_REAL_DTYPE=float64 \
+  /opt/anaconda3/envs/geotaichi/bin/python -m pytest \
+  tests/verification/mpdem/test_incompressible_ibm_pressure_predictor.py \
+  tests/verification/mpdem/test_ibm_pressure_projection_parity.py \
+  tests/verification/mpdem/test_incompressible_affine_exchange.py::test_affine_viscous_feedback_uses_applied_mac_increment \
+  -q --taichi-arch cpu
+
+GEOTAICHI_FORCE_CPU=1 GEOTAICHI_REAL_DTYPE=float64 \
+  /opt/anaconda3/envs/geotaichi/bin/python -m pytest \
+  tests/verification/mpdem/test_incompressible_affine_exchange.py::test_uniform_pressure_has_affine_virtual_work_and_zero_resultant \
+  tests/verification/mpdem/test_incompressible_affine_exchange.py::test_pressure_projection_and_affine_feedback_conserve_total_impulse \
+  -q --taichi-arch cpu
+```
+
+分别 11 passed（20.02 s）、11 passed（23.28 s）、7 passed（21.12 s）。覆盖受迫拖曳
+逆算、Newmark 参数/运动学/平衡、DP 锥返回、IBM 旧压力平衡且不重复施压、界面压力
+算子一致性、黏性反馈、仿射压力虚功及零合力、压力/反馈总冲量。仅修改文档与规范，
+未改数值实现或 examples；未重跑全部模块、GPU/MPI 或长轨迹。
+
+## 2026-12-06 实际执行流程与公式对应
+
+用户指出仅写拖曳滑移衰减及列举公式编号，仍无法追踪实际代码如何计算。
+本次将 21 份模块 README 的计算流程改为按实际执行阶段描述输入、公式/操作、
+输出及下一步消费关系，区分参考缓存、当前场、试探态、接受态和迭代缓存。
+流程保留必要的真实调用名，不用大段 Python 路径代替数学说明。
+
+MPM 从入口追到单层/双层/u–p 的驱动、节点/粒子结构和 kernel：
+
+- 拖曳由相加速度二阶块反解开始，补全非拖曳外力、受迫滑移、两相加速度和速度
+  预测的中间式，说明只写旧滑移衰减会漏掉差分外力。单层实际沉积节点 `dragval`，
+  由两相质量和总/流体力求节点加速度；归一化后 `momentums`/`momentumf` 已是速度，
+  `forces`/`forcef` 在预测后成为加速度。
+- 单层粒子积分压力、Cartesian cell-MGPCG 和 u–p 分别说明压力未知量的位置、
+  旧压力比例/增量、右端符号、梯度/面节点回传、约束重施加和 Darcy 恢复。
+  cell-MGPCG 的对角项取本行 mobility，正向槽存储并被反向行共享；按
+  `neighbor_sum` 写出真实矩阵作用，不假设它已是变孔隙率下的面平均守恒形式。
+- 双层说明先流体移动一次、重新投影/体积修正、固体状态/内力、MAC 转移与分类，
+  再在节点/面调用同一受迫拖曳逆算。拖曳采用相质量恢复的固有孔隙率；空支撑
+  不能被当成孔隙流体。全部黏性/非线性滑移分量使用同一旧速度阶段。
+- 双层压力实际采用旧接受压力 warm start 和增量 defect correction。分别写出真实
+  混合散度缺陷、紧致 MG 辅助解、压力累加与平方散度停止条件；压力的两个原始
+  加速度场在相互采样完成前不能覆盖。每次修正后重新投影固体速度、恢复保存的
+  边界，再重算散度；最终 G2P 不重复流体移动，部分 IBM 冲量不随压力循环重复。
+
+其余模块逐项对照实际驱动/局部函数：FEM/IGA 的参考缓存、显式力/运动与隐式
+试探装配；DEM 的搜索/历史/Verlet 两次力与 affine 内外循环；FEMPM、FEDEM、
+IGAMPM、MPDEM 的接口力先后顺序、子步、共同试探及接受；共享本构/接触的局部
+状态、返回值和 solver pullback；线性求解的原始/缩放残差与真实残差复核；
+level-set、几何、网格、优化和可视化各自的输入/输出及迭代时钟。显式诊断重算不
+再被表述为第二次历史推进。模型/积分分支不合并成一个笼统“Newton/P2G/G2P”步骤。
+
+本次只修改 README、规范及本记录，未改数值实现或 examples。原有 985 组显示
+公式与紧随的符号说明逐项保留，补入 21 条执行所需关系，共 1,006 个显示块。
+最终 3,189 条显示/行内表达式通过 KaTeX 0.16.25 严格解析；精简后 798 处显式公式引用、
+155 条模块章节链接、单行数学块/符号说明和控制字符检查通过。21 份 README
+均有逐阶段数据流说明，`git diff --check` 通过。
+
+验证（已有 `geotaichi` 环境，有效 CPU/f64）：
+
+```bash
+GEOTAICHI_FORCE_CPU=1 GEOTAICHI_REAL_DTYPE=float64 \
+  /opt/anaconda3/envs/geotaichi/bin/python -m pytest \
+  tests/unit/mpm/test_twophase_forced_drag_inverse.py \
+  tests/verification/mpdem/test_double_layer_pressure_drag_transfers.py \
+  tests/unit/mpm/test_double_layer_pressure_reuse.py \
+  tests/unit/mpm/test_double_layer_pressure_conservation.py -q --taichi-arch cpu
+
+GEOTAICHI_FORCE_CPU=1 GEOTAICHI_REAL_DTYPE=float64 \
+  /opt/anaconda3/envs/geotaichi/bin/python -m pytest \
+  tests/integration/mpm/test_twophase_double_layer_paper_pressure.py -q --taichi-arch cpu
+```
+
+第一组 24 passed（119.35 s）：受迫拖曳与压力用同一二阶逆算、非均匀网格力/压力
+传递、原始压力场保留、算子复用与真实通量/壁面约束。第二组 1 passed（39.02 s）：
+双层半隐式完整单步及粒子压力/相标签、VTU 输出。检查支持所列局部关系和单步流程；
+未重跑其余模块整套物理测试、GPU/MPI 或长轨迹，不把格式和源代码追踪当作这些
+范围的数值验证。数值行为和公开 API 未变，未重写理论手册或 API 参考。
+
+### 前述要求与表述精简复查
+
+用户要求少描述性废话后，复查发现流程表前的泛化引导、表内重复提醒以及主流程与
+两相分节的重复叙述仍过多。已删除/压缩这些内容，保留输入位置/时间层、计算式、
+输出及下一步消费关系；不得靠删去假设、符号、边界或接受条件缩短篇幅。
+同时清理 9 份 README 中仍把 Direct 描述为独立 MPM 后端的旧称，改用有限应变/
+粒子状态等实际含义；真实类名、文件名和既有锚点不改名。
+
+精简前后的 1,006 组显示公式及紧随符号说明逐项完全相同，数学解析、公式引用、
+155 条章节链接和 `git diff --check` 复查通过，未重复运行数值测试。
+理论章节未加入迁移说明或验证命令。examples 已更新编写规则和契约模板用途说明，
+既有示例尚未逐项整理，未据此宣称全部历史 examples 已符合新规范。
+
+## 2026-12-06 补齐必要本构与重初始化关系
+
+用户允许在恢复旧式之外补充必要公式。沿原有推导补入 24 式，未新增独立补充式清单：
+
+- 本构中补齐纯 Hencky 的谱分解、能量、Kirchhoff/第一 Piola 应力及重复伸长的解析
+  差商极限；放在其他有限应变弹性闭合之后、表面材料之前。
+- 先定义材料度量、不变量及其变形梯度导数，再由链式法则得到共用应力/切线，
+  接入 Mooney–Rivlin、Gent、Hydrogel 的实际能量。明确 Mooney–Rivlin 使用未归一化
+  不变量及混合项，系数不会自动满足零参考应力；Gent 的归一化不变量和各对数定义域
+  同时约束可接受变形。Hydrogel 的当前实现是机械弹性闭合，不额外引入扩散/溶胀方程。
+- 在弹性试算之前写出局部应变增量及三维各向同性刚度作用，说明张量剪应变与工程
+  Voigt 剪应变的倍数关系。
+- 在 soft-particle 重初始化 PDE 后、体积修正之前，补入 ENO2 单侧导数的 Godunov
+  范数及显式伪时间更新；明确窄带、冻结界面节点及拒绝跨相符号改变的规则。
+  计算流程同步引用各新增式。
+
+全部形式对照当前能量/应力/切线和重初始化 kernel；没有替换为同名教科书变体，
+也没有修改数值实现。上一轮 961 组“显示公式＋紧随的符号说明”逐项原样保留。
+最终共 985 个单行显示块、3,116 条显示/行内数学表达式；KaTeX 0.16.25 严格解析
+无错误，控制字符、公式编号/引用和 155 条章节链接检查通过。
+
+验证（已有 `geotaichi` 环境，有效 CPU/f64）：
+
+```bash
+GEOTAICHI_FORCE_CPU=1 GEOTAICHI_REAL_DTYPE=float64 \
+  /opt/anaconda3/envs/geotaichi/bin/python -m pytest \
+  tests/unit/physics_model/materials/test_finite_strain_extended.py \
+  tests/unit/mpm/test_lsmpm_reinitialization.py -q --taichi-arch cpu
+```
+
+47 passed，覆盖能量/应力/切线有限差分、重复伸长极限、锁定域、无效变形和
+soft-particle 重初始化/SSP-RK3 子步。`git diff --check` 通过。未重跑 GPU、完整轨迹
+或全量测试；本次检查只支持所列局部关系，不构成其他路径的数值验证。
+
+## 2026-12-05 模块理论 README 与 examples 编写规范
+
+21 个 `src/**/README.md` 按假设/控制方程、空间离散、时间离散和计算流程重排。
+MPM 的纯流体 MAC 位于两相半隐式之前；几何/代数模块说明自身数学问题，
+不人为添加物理演化方程。逐式补符号含义、单位/指标及推导依赖，区分压力约束与 EOS、
+显式黏性预测与隐式压力、Darcy 恢复与独立流体惯性、物理残差与投影搜索矩阵。
+
+用户指出初稿压缩遗漏公式后，以修改前的 905 个显示公式块为清单重新复核：
+补回 soft-particle 力学、总逆映射、表面输运、伪时间重初始化及体积修正；
+同时补回 shifting、体积/应力投影、吸收边界、接触虚功/混合块、局部塑性导数、
+材料外迭代与 IBM 反力分配。等价式合并保留适用条件；公式数量不作为物理正确性证明。
+首次逐式补充复核后为 954 个显示块；本次补齐物理时间推进的中间步骤后为 961 个。
+均一行一式并紧跟符号说明；实际引用的旧章节锚点保留在对应推导位置。
+普通示例的规则改为单个 Python 建模文件，后处理/评估独立，不再默认创建配置/contract JSON
+或 README。原契约模板仅标明为显式请求的 MCP/Blender/SolverJob 交换用途，运行接口不变。
+
+本轮检查（2026-12-05）：
+
+- KaTeX 0.16.25 严格解析最终 3,035 条显示/行内数学表达式，无错误；另检查控制字符、
+  数学围栏、显示公式单行与紧随的符号说明。修复了控制字符破坏的 `\alpha_N`、`\boldsymbol`
+  和无花括号的算子下标。
+- 维护文档中指向模块 README 的 155 条本地链接，章节锚点全部存在。
+- `git diff --check` 通过。模板的改动仅为文档字符串，9 个模板无缓存 AST 语法检查通过。
+- `GEOTAICHI_FORCE_CPU=1 GEOTAICHI_REAL_DTYPE=float64 python tests/testing/run_partition.py pre-commit -q --taichi-arch cpu`：
+  114 passed、59 deselected，有效 arm64 CPU/f64。
+- 同环境执行 `python -m pytest tests/unit/mcp/test_documentation_tools.py tests/unit/mcp/test_solver_jobs.py tests/unit/mcp/test_tool_contracts.py -q --taichi-arch cpu`：22 passed。
+- `python agent/geotaichi-model-builder/scripts/self_test.py`：8 项通过。
+
+数值实现未修改。没有重跑完整物理轨迹或 GPU/MPI；KaTeX/链接检查只证明排版与引用有效，
+不替代数值模型验证。静态两相原实现的梯度映射限制和各材料的近似均在对应理论适用条件中说明。
+验证工具及修改前快照在本次临时工作目录，未向 README 添加迁移记录或验证命令。
+
+### 其他模块的逐式保留复核
+
+用户追问“其他模块是否也有公式缺失”后，再以修改前快照逐项建立旧显示公式块到
+当前编号公式的对应，而非凭公式总数或 KaTeX 通过判定。范围为 MPM 以外 20 份 README，
+其中 17 份原有数学块合计 728 个，3 份原稿没有显示公式。逐项记录原章节、原式和当前
+公式位置；每项均有对应，未把“已解析”当作“已保留”的证据。
+
+复核补回/展开 40 条显式关系，主要包括 Hertz–Mindlin 切向试算力、切向阻尼、
+离散梯度的零增量分支和耗散功率、滚动/扭转分解、Drucker–Prager 均压拉伸截断、
+有限应变试探谱不变量、塑性体积/归一化、DEM 框架变换/反力/表面投影、
+FEM 必要边界和当前四面体映射、FEM–MPM 几何/反向混合块、IGA–MPM 谱约化和环向增量、
+MPDEM 分项诊断。同步补正 IGA 轴对称积分权重中的 parent-to-span Jacobian 因子。
+本次数学补全未改动求解器或收敛准则。
+
+| 模块 README | 原显示公式块 | 复核后的对应 |
+| --- | ---: | --- |
+| `contact_detection` | 16 | 逐项有直接、等价或共享理论对应 |
+| `dem` | 70 | 逐项有直接、等价或共享理论对应 |
+| `fedem` | 44 | 逐项有直接、等价或共享理论对应 |
+| `fem` | 50 | 逐项有直接、等价或共享理论对应 |
+| `fem/soft_particle` | 0 | 原稿无显示公式，新增理论未移除旧式 |
+| `fempm` | 38 | 逐项有直接、等价或共享理论对应 |
+| `iga` | 35 | 逐项有直接、等价或共享理论对应 |
+| `igampm` | 69 | 逐项有直接、等价或共享理论对应 |
+| `igampm/engines` | 0 | 原稿无显示公式，新增理论未移除旧式 |
+| `levelset` | 14 | 逐项有直接、等价或共享理论对应 |
+| `linear_solver` | 17 | 逐项有直接、等价或共享理论对应 |
+| `mesh` | 8 | 逐项有直接、等价或共享理论对应 |
+| `mpdem` | 141 | 逐项有直接、等价或共享理论对应 |
+| `nurbs` | 22 | 逐项有直接、等价或共享理论对应 |
+| `optimizer` | 11 | 逐项有直接、等价或共享理论对应 |
+| `physics_model` | 0 | 原稿无显示公式，新增理论未移除旧式 |
+| `physics_model/constitutive_model` | 84 | 逐项有直接、等价或共享理论对应 |
+| `physics_model/contact_model` | 85 | 逐项有直接、等价或共享理论对应 |
+| `sdf` | 19 | 逐项有直接、等价或共享理论对应 |
+| `visualization` | 5 | 逐项有直接、等价或共享理论对应 |
+
+“对应”检查以方程关系为单位：复合公式可拆为多个块；消去中间变量、代入定义或
+合并重复式必须保持原关系。共享本构/基函数的转移保留明确链接；模块自身的演化、
+离散和力传递式仍留在本模块。修正旧稿的特殊条件时明确记录：例如 DEM 采样弹性力
+使用一次面积权重及原始 SDF 梯度；只有单位梯度/单位权重时才退化为旧单位法向写法。
+可视化恒定步长时间是当前变步长累和式的特例。代码与数学旧稿冲突不靠原样复制隐藏。
+
+该次保留复核严格解析为 3,010 条表达式、954 个单行显示块，均紧跟符号说明，无控制字符；
+当时 152 条指向模块 README 的章节链接有效，`git diff --check` 通过。
+原式清单、逐式 TSV 对照和检查脚本保留在本轮临时工作目录；排版和对应检查
+不替代数值验证，也不证明旧稿未曾涉及的所有模型推导都完备。
+
+### 推导依赖与计算流程复核
+
+用户要求“补回公式还要保持整体推导思路”后，重新审阅 21 份 README 的依赖关系。
+在 DEM、MPM、FEM、IGA、四类耦合、共享接触/本构和几何模块中，将后补小节拆回
+实际推导位置：先定义几何/度量及状态，再写能量或平衡，随后求导和空间传递，最后
+插入物理时间关系并得到离散求解及接受条件。线性代数、NURBS、SDF、优化和可视化
+按各自数学问题复核，不添不存在的控制方程。
+
+具体调整包括：FEM 的四面体边矩阵与变形梯度放在同处，IGA 的 span 映射先于积分权重，
+布料能量紧接相应导数；FEDEM 球–三角形权重移回该接触分支；耦合的各向混合块接在
+同一空间映射之后。材料的状态量、塑性一致性、内外迭代及提交顺序分别串联。
+MPM 保留纯流体 MAC→单层两相→双层两相的层次，两相 sampling 移至孔隙率定义之后；
+soft-particle 从材料运动得到表面输运，再区分总逆映射和增量输运，随后推到重初始化
+及体积约束的 Newton 修正。各计算流程注明实际公式编号与执行操作；IGA 流程删除
+误套用的布料步骤。
+
+复核中发现增量输运只写了方案名称，缺少实际中间阶段。对照 soft-body kernel 和维护
+测试，补入 7 式：MacCormack 预测、反向误差估计、旧 departure-cell 范围限幅，
+以及 WENO5 的三级 SSP-RK3 与整数子步。明确局部坐标、冻结速度、边界一阶导数、
+正支持和 Courant 和式；不把通用类中未经检查的时间实现等同于这一专用路径。
+
+最终复核：
+
+- 重排前 954 个显示公式的 TeX 全部原样保留，7 个新阶段式另计；旧符号说明全部保留，
+  其中两处“上文/前段”的方向描述改成具体公式引用。旧式到现式的 728 项映射仍有效。
+- 最终 961 个显示块均单行、紧随符号说明；3,035 个显示/行内表达式通过 KaTeX 0.16.25
+  严格解析，无控制字符。155 条指向模块 README 的链接锚点存在且位于相应主题。
+- `GEOTAICHI_FORCE_CPU=1 GEOTAICHI_REAL_DTYPE=float64 /opt/anaconda3/envs/geotaichi/bin/python -m pytest tests/unit/mpm/test_lsmpm_reinitialization.py -q --taichi-arch cpu`：
+  3 passed，有效 CPU/f64，覆盖子格点重初始化、界面锁定和线性场 SSP-RK3/CFL 子步。
+- `git diff --check` 通过。本次衔接调整未改数值实现，未重复运行前述已通过的基础门禁；
+  MacCormack 阶段按源式核对，未另跑完整输运轨迹或 GPU 验证。
+
+## 2026-12-05 MPM engine 合并与自动选择
+
+原 `engines/direct` 同时拥有粒子状态、独立显隐式步进和独立运行循环，与普通 engine 的职责重叠。
+现在按普通 engine 的生命周期组织，不保留旧导入转发文件：
+
+- UL/TL 显式共用 `ULExplicitEngine` / `TLExplicitEngine` 的 USL、USF、MUSL 和 Affine 流程；
+  显式材料选择复用 `MaterialHandle`。粒子坐标输入不再固定执行 USF，而是遵循实际配置。
+- `ImplicitEngine` 同时调度普通材料的 MatrixFree / COO / HashTriplet 和有限应变能量求解；
+  后者的材料、试探态和 HashTriplet 装配由 `FiniteStrainImplicitOperator` / `ULFiniteStrainOperator` 持有。
+  `TLImplicitEngine`、UL/TL IPC 和静态双相 engine 接入同一 `MPMBase.Solver` 调度、输出和回调入口。
+- `ParticleScene` 持有粒子坐标/独立体网格状态与接受步记账；有限应变状态由
+  `enginer.particle_scene` / `iterator` 访问。FEM–MPM、IGA–MPM 直接消费该数值状态；IPC 保留
+  `mpm` / `ipc` 状态句柄供接触耦合和轨迹反传使用。两个材料状态 schema 不做数组转换或混写。
+- 用户要求删除 `mpm_backend`，因此该键及原 `backend` / `solver_backend` 别名均明确拒绝。
+  `create_body`、`Body` 输入、粒子坐标材料/求解参数以及 IPC、静态双相、TL 隐式配置自动确定状态和 engine。
+  已分配的区域/模板材料与网格不能再混入独立体网格状态。现有维护中的调用者、示例、文档和能力索引同步迁移。
+
+普通材料仍保留原装配能力；本次没有给有限应变材料补造 MatrixFree 或 COO。有限应变的材料历史、
+试探响应、残差/切线、线搜索、CCD、摩擦与回滚公式保持原实现；199 个 Taichi kernel/function 的 AST
+对照通过，唯一对照例外是显式 UL 按普通 reset 规则清除所有正质量沉积。二维 TL 显式应力字段使用
+普通 TL 的二维 PK1 schema。普通 3D MatrixFree 的预条件方法原先被同名 `None` 属性遮蔽，现已显式绑定
+`preconditioning_matrix_3d`；TL 分布式 reset 的可选字段选择移到初始化绑定，参考质量保持不变。
+
+### 验证
+
+使用已有 `geotaichi` 环境（Python 3.10、Taichi 1.7.0）。最终数值命令设置
+`GEOTAICHI_FORCE_CPU=1 GEOTAICHI_REAL_DTYPE=float64`，有效后端为 arm64 CPU/f64；没有用 Apple Silicon
+上可能转入 Metal 的 `arch="cpu"` 请求代替 CPU 证据。各 pytest 组使用独立临时输出目录。
+
+| 检查 | 结果 |
+| --- | --- |
+| 最终 pre-commit | 114 passed、59 deselected |
+| 自动选择、普通显式流程、不兼容输入和线性参数/小质量阈值 | 45 passed |
+| 接口、IPC 配置保护、耦合工厂和接受步重试 | 61 passed |
+| FEM–MPM / IGA–MPM、轴对称载荷、塑性失败恢复、IPC 摩擦固定点 | 46 passed |
+| 普通 3D MatrixFree/COO/HashTriplet、Affine、运行函数绑定 | 80 passed；另 1 项 TL reset 参考质量/可选字段检查通过 |
+| 材料及 3D MPM–ABD | 145 passed |
+| 原粒子坐标 kernel、形函数、轴对称局部算子、静态双相 | 31 passed |
+| 静态检查 | 105 个改动 Python 文件无缓存语法编译通过；unit 3176 项成功收集；`git diff --check` 通过 |
+| 文档 | 模型构建工具 8 项自检通过；API/README/工作流/MPM 能力索引更新；手册在临时目录编译通过（568 页），未覆盖既有 PDF |
+
+相关命令如下；这些组存在交叠，不将其相加为整套求解器的覆盖数量：
+
+```bash
+export GEOTAICHI_FORCE_CPU=1 GEOTAICHI_REAL_DTYPE=float64
+python tests/testing/run_partition.py pre-commit -q --taichi-arch cpu
+python -m pytest tests/integration/mpm/test_engine_unification.py \
+  tests/unit/linear_solver/test_tolerance_options.py tests/unit/mpm/test_direct_small_mass_treatment.py -q --taichi-arch cpu
+python -m pytest tests/unit/mpm/test_ipc_precision_defaults.py tests/unit/coupling/test_all_solver_step_retry.py \
+  tests/unit/physics_model/contact/ipc/test_ipc_runtime_configuration_guards.py \
+  tests/unit/coupling/test_fem_affine_matrix_capacity.py tests/unit/coupling/test_solver_factory_routing.py -q --taichi-arch cpu
+python -m pytest tests/unit/examples/test_cpt_particle_pressure.py tests/integration/fempm/test_ipc_2d_axisymmetric.py \
+  tests/integration/igampm/test_igampm_coupling_barrier_2d.py tests/unit/mpm/test_ipc_mpm_lagged_friction_fixed_point.py \
+  tests/unit/coupling/test_all_solver_step_retry.py -q --taichi-arch cpu
+python -m pytest tests/unit/coupling/test_explicit_runtime_binding.py tests/unit/mpm/test_affine_engine_updating.py \
+  tests/integration/mpm/test_sparse_grid_implicit_solid.py tests/integration/mpm/test_implicit_hash_triplet.py \
+  tests/integration/mpm/test_implicit_hash_triplet_3d.py -q --taichi-arch cpu
+python -m pytest tests/unit/mpm/test_material_models.py tests/unit/physics_model/materials/test_rate_dependent.py \
+  tests/integration/mpdem/test_direct_affine_nonassociated.py::test_public_nonassociated_default_keeps_fixed_linear_tolerances \
+  -q --taichi-arch cpu
+python -m pytest tests/integration/mpm/test_direct_mpm_compile_hotspots.py tests/unit/mpm/test_direct_neumann_activity.py \
+  tests/unit/mpm/test_direct_axisymmetric_local_operators.py tests/unit/mpm/test_direct_quadratic_bspline_boundaries.py \
+  tests/unit/mpm/test_finite_material_adapters.py tests/unit/mpm/test_static_two_phase_preconditioner.py -q --taichi-arch cpu
+python agent/geotaichi-model-builder/scripts/self_test.py
+python -m pytest tests/unit --collect-only -q --taichi-arch cpu
+latexmk -xelatex -interaction=nonstopmode -halt-on-error \
+  -outdir=/private/tmp/mpm_merged_manual docs/helper/geotaichi_user_theory_manual.tex
+```
+
+理论文档已复核：本次合并沿用现有材料、接触与传递方程，不另改理论推导。GPU、MPI 多设备、完整生产轨迹
+及全量测试未执行；CPU 小算例和 AST 对照不构成这些范围的验证。第三方修改、缓存和历史实验数据保留。
+
+
+## 2026-11-25 MPDEM 算例前处理归属
+
+- MPM 粒子采样、K₀ 初始状态和网格约束从 `examples/mpdem/soil_setup.py` 并入 ABD 挖掘和螺旋桩模拟入口。
+- 接触实体读取和铲斗内腔提取从 `examples/mpdem/excavator_geometry.py` 并入 ABD 与 LevelSet 挖掘入口。
+- 模拟入口直接定义建模函数，测试从对应入口验证输入。各算例保留自己的几何和配置，运行结果中的历史源码快照保留。
+
 ## 2026-11-16 Utilities 清理与函数命名补齐
 
 用户要求扫描全仓库、优先检查 Utilities、合并适合共享的实现，并继续统一函数、kernel、

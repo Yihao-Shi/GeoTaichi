@@ -138,12 +138,10 @@ def test_newtonian_shear_stress_matches_deviatoric_oracle(taichi_material_cpu, s
 
 @pytest.mark.parametrize(
     ("volumetric_rate", "expected_pressure"),
-    [(-0.6, 12000.0), (0.6, 0.0)],
-    ids=["compression", "expansion-cavitation-clamp"],
+    [(-0.6, 12000.0), (0.6, -12000.0)],
+    ids=["compression", "expansion"],
 )
-def test_newtonian_core_updates_pressure_and_applies_cavitation_clamp(
-    taichi_material_cpu, volumetric_rate, expected_pressure
-):
+def test_newtonian_core_retains_signed_thermodynamic_pressure(taichi_material_cpu, volumetric_rate, expected_pressure):
     model = NewtonianModel()
     model.add_material(
         density=1000.0,

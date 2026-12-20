@@ -18,171 +18,198 @@ Many primitives are re-exported directly from `geotaichi`.
 - Mesh/polyhedron-backed distance queries and sampled level-set grids.
 - Surface-node generation and fast-marching support.
 
-## Signed-distance definition and differential geometry
+## Geometric problem and assumptions
 
-For a closed set $`\Omega`$ with boundary $`\partial\Omega`$, the signed distance
-used by closed primitives is
-
-```math
-d(\boldsymbol{x})=
-\begin{cases}
--\mathrm{dist}(\boldsymbol{x},\partial\Omega),
-&\boldsymbol{x}\in\Omega,\\[0pt]
-\mathrm{dist}(\boldsymbol{x},\partial\Omega),
-&\boldsymbol{x}\notin\Omega.
-\end{cases}
-```
-
-Where the closest point is unique, an exact signed-distance field satisfies
+A signed field describes a closed set with negative values inside. Exact signed
+distance and a general implicit field are different objects: Boolean blends,
+anisotropic scaling and non-isometric warps may preserve the zero set and sign
+without preserving unit gradient. Normals require a nonzero gradient; exact
+distance is not differentiable where several boundary points are equally close.
 
 ```math
-\|\nabla d\|=1,
-\qquad
-\boldsymbol{n}=\nabla d,
-\qquad
-\kappa=\nabla\cdot\boldsymbol{n}.
+d(\boldsymbol x)=\begin{cases}-\inf_{\boldsymbol y\in\partial\Omega}\|\boldsymbol x-\boldsymbol y\|,&\boldsymbol x\in\Omega,\\\inf_{\boldsymbol y\in\partial\Omega}\|\boldsymbol x-\boldsymbol y\|,&\boldsymbol x\notin\Omega,\end{cases} \tag{SDF-1}
 ```
 
-For a general implicit field whose gradient is not unit length, use
-$`\boldsymbol{n}=\nabla d/\|\nabla d\|`$. The closest-point approximation is
+Here $`\Omega`$ is the represented solid, $`\partial\Omega`$ its boundary, $`\boldsymbol x`$ the query position and $`d`$ signed distance (length).
 
 ```math
-\boldsymbol{x}_{\Gamma}
-\approx\boldsymbol{x}-
-\frac{d(\boldsymbol{x})}{\|\nabla d(\boldsymbol{x})\|^2}
-\nabla d(\boldsymbol{x}).
+\|\nabla d\|=1 \tag{SDF-2}
 ```
 
-Representative exact primitives include the sphere
+Here $`\nabla d`$ is the spatial gradient of the exact distance (SDF-1); the identity holds at differentiable points, not at the medial axis.
 
 ```math
-d_{sphere}(\boldsymbol{x})
-=\|\boldsymbol{x}-\boldsymbol{c}\|-r,
+\boldsymbol n=\frac{\nabla\psi}{\|\nabla\psi\|},\qquad \|\nabla\psi\|>0 \tag{SDF-3}
 ```
 
-the axis-aligned box with center $`\boldsymbol{c}`$ and half size
-$`\boldsymbol{h}`$,
+Here $`\psi`$ is a differentiable negative-inside implicit field and $`\boldsymbol n`$ its outward unit normal. For exact distance, (SDF-2) makes the denominator one.
 
 ```math
-\boldsymbol{q}=|\boldsymbol{x}-\boldsymbol{c}|-\boldsymbol{h},
+\kappa=\nabla\cdot\boldsymbol n \tag{SDF-4}
 ```
+
+Here $`\kappa`$ is the signed sum of principal curvatures (inverse length) with the normal convention in (SDF-3).
+
+For a general implicit field, a local Newton projection uses the first-order
+zero-field condition and a correction along its gradient:
 
 ```math
-d_{box}(\boldsymbol{x})
-=\|\max(\boldsymbol{q},\boldsymbol{0})\|
-+\min\left(\max_k q_k,0\right),
+0\approx\psi(\boldsymbol x)+\nabla\psi(\boldsymbol x)\cdot\delta\boldsymbol x \tag{SDF-D1}
 ```
 
-and the capsule around segment $`[\boldsymbol{a},\boldsymbol{b}]`$,
+Here $`\delta\boldsymbol x=\boldsymbol x_\Gamma-\boldsymbol x`$ is the correction. The minimum-norm correction of this one linear constraint is parallel to $`\nabla\psi`$; substitute $`\delta\boldsymbol x=\eta\nabla\psi`$ and solve for $`\eta`$ to obtain (SDF-5). A nonzero gradient is required.
 
 ```math
-t=\mathrm{clamp}
-\left(
-\frac{(\boldsymbol{x}-\boldsymbol{a})\cdot
-(\boldsymbol{b}-\boldsymbol{a})}
-{\|\boldsymbol{b}-\boldsymbol{a}\|^2},0,1
-\right),
+\boldsymbol x_{\Gamma}\approx\boldsymbol x-\frac{\psi(\boldsymbol x)}{\|\nabla\psi(\boldsymbol x)\|^2}\nabla\psi(\boldsymbol x) \tag{SDF-5}
 ```
+
+Here $`\boldsymbol x_\Gamma`$ is the projected position and $`\psi,\boldsymbol x`$ are as in (SDF-3). A closest-point guarantee requires the exact distance and a unique closest boundary point.
+
+## Spatial constructions
+
+The following primitives use physical lengths and nonsingular geometric data.
+A capsule requires distinct segment endpoints; a box uses nonnegative half
+sizes.
 
 ```math
-d_{capsule}(\boldsymbol{x})
-=\|\boldsymbol{x}-\boldsymbol{a}
--t(\boldsymbol{b}-\boldsymbol{a})\|-r.
+d_{\mathrm{sphere}}(\boldsymbol x)=\|\boldsymbol x-\boldsymbol c\|-r \tag{SDF-6}
 ```
 
-## Boolean composition and offsets
-
-For compatible negative-inside fields $`d_A`$ and $`d_B`$, hard constructive
-solid geometry uses
+Here $`\boldsymbol c`$ is the sphere center and $`r>0`$ its radius; $`\boldsymbol x`$ is the query position.
 
 ```math
-d_{A\cup B}=\min(d_A,d_B),
-\qquad
-d_{A\cap B}=\max(d_A,d_B),
+\boldsymbol q=|\boldsymbol x-\boldsymbol c|-\boldsymbol h \tag{SDF-7}
 ```
+
+Here $`\boldsymbol c`$ is a box center, $`\boldsymbol h`$ its half sizes and $`|\cdot|`$ a componentwise absolute value. $`\boldsymbol q`$ measures coordinate-wise excess beyond the box.
 
 ```math
-d_{A\setminus B}=\max(d_A,-d_B),
-\qquad
-d_{\neg A}=-d_A.
+d_{\mathrm{box}}=\|\max(\boldsymbol q,\boldsymbol0)\|+\min(\max_kq_k,0) \tag{SDF-8}
 ```
 
-Dilation, erosion, and a centered shell of thickness $`t`$ are
+Here $`\boldsymbol q`$ is (SDF-7) and $`k`$ a coordinate direction. The first term is exterior distance and the second the signed interior distance to the nearest face.
 
 ```math
-d_{dilate}=d-r,
-\qquad
-d_{erode}=d+r,
-\qquad
-d_{shell}=|d|-\frac{t}{2}.
+\tau=\operatorname{clamp}\!\left(\frac{(\boldsymbol x-\boldsymbol a)\cdot(\boldsymbol b-\boldsymbol a)}{\|\boldsymbol b-\boldsymbol a\|^2},0,1\right) \tag{SDF-9}
 ```
 
-For smoothing radius $`k>0`$, the polynomial smooth union is
+Here $`\boldsymbol a,\boldsymbol b`$ are capsule-segment endpoints, $`\tau`$ its dimensionless closest-point coordinate and $`\operatorname{clamp}`$ projection to the stated interval.
 
 ```math
-h=\mathrm{clamp}
-\left(\frac12+\frac{d_B-d_A}{2k},0,1\right),
+d_{\mathrm{capsule}}=\|\boldsymbol x-\boldsymbol a-\tau(\boldsymbol b-\boldsymbol a)\|-r \tag{SDF-10}
 ```
+
+Here $`r`$ is capsule radius and $`\tau`$ comes from (SDF-9). Substituting the segment closest point into point distance gives this expression.
+
+Negative-inside set operations follow from the sign tests. Each operation
+below specifies an implicit field; the resulting sign is exact for the set
+operation even when the field is not globally an exact Euclidean distance.
 
 ```math
-d_{smooth\ union}
-=h d_A+(1-h)d_B-kh(1-h).
+d_{A\cup B}=\min(d_A,d_B) \tag{SDF-11}
 ```
 
-Smooth intersection and difference use the corresponding sign changes in the
-hard max operations. Hard min/max composition preserves the intended zero set
-and sign, but at medial axes and after smooth blending the result is generally
-an implicit distance-like field rather than an exact Eikonal solution.
-
-## Coordinate transforms and dimensional constructions
-
-Translation and rotation use inverse coordinate maps:
+Here $`d_A,d_B`$ are the fields of solids $`A,B`$; $`d_{A\cup B}`$ is their union field.
 
 ```math
-d_{translated}(\boldsymbol{x})=d(\boldsymbol{x}-\boldsymbol{t}),
-\qquad
-d_{rotated}(\boldsymbol{x})=d(\boldsymbol{R}^T\boldsymbol{x}).
+d_{A\cap B}=\max(d_A,d_B) \tag{SDF-12}
 ```
 
-Uniform positive scale $`s`$ preserves distance under
+Here $`d_{A\cap B}`$ is the intersection field and $`d_A,d_B`$ are the constituent fields.
 
 ```math
-d_s(\boldsymbol{x})=s\,d(\boldsymbol{x}/s).
+d_{A\setminus B}=\max(d_A,-d_B) \tag{SDF-13}
 ```
 
-For anisotropic scale
-$`\boldsymbol{s}=(s_1,\ldots,s_d)`$, the package uses the conservative field
+Here $`A\setminus B`$ removes solid $`B`$ from $`A`$; negating $`d_B`$ reverses its sign convention.
 
 ```math
-d_{\boldsymbol{s}}(\boldsymbol{x})
-=\min_k(s_k)\,
-d(\boldsymbol{x}\oslash\boldsymbol{s}),
+d_{\neg A}=-d_A \tag{SDF-14}
 ```
 
-which preserves sign but is not the exact Euclidean distance except when all
-scales are equal. Twists, bends, repetitions, and transitions likewise act by
-evaluating the source field at an inverse-warped point; a non-isometric warp
-does not in general preserve $`\|\nabla d\|=1`$.
-
-Extruding a 2D field $`d_2(x,y)`$ through height $`h`$ defines
+Here $`\neg A`$ is the complement of $`A`$ and $`d_A`$ its original field.
 
 ```math
-\boldsymbol{w}
-=\left(d_2(x,y),\ |z|-\frac{h}{2}\right),
+d_{\mathrm{dilate}}=d-r \tag{SDF-15}
 ```
+
+Here $`r\geq0`$ is the outward offset distance and $`d`$ the original signed-distance field.
 
 ```math
-d_{ext}
-=\min(\max(w_1,w_2),0)
-+\|\max(\boldsymbol{w},\boldsymbol{0})\|.
+d_{\mathrm{erode}}=d+r \tag{SDF-16}
 ```
 
-Revolution about the $`z`$ axis evaluates the profile at
+Here $`r\geq0`$ is the inward offset distance and $`d`$ the original field.
 
 ```math
-d_{rev}(x,y,z)
-=d_2\left(\sqrt{x^2+y^2}-r_0,z\right).
+d_{\mathrm{shell}}=|d|-\tfrac12t \tag{SDF-17}
 ```
+
+Here $`t>0`$ is shell thickness centered on the original zero set of $`d`$.
+
+```math
+\eta=\operatorname{clamp}\!\left(\tfrac12+\frac{d_B-d_A}{2k},0,1\right),\qquad k>0 \tag{SDF-18}
+```
+
+Here $`k`$ is smoothing length and $`\eta`$ the blend weight of fields $`d_A,d_B`$.
+
+```math
+d_{\mathrm{blend}}=\eta d_A+(1-\eta)d_B-k\eta(1-\eta) \tag{SDF-19}
+```
+
+Here $`\eta`$ is (SDF-18) and $`k`$ its smoothing length. Unlike a hard union, this blend changes geometry in the transition region.
+
+```math
+d_{\mathrm{translate}}(\boldsymbol x)=d(\boldsymbol x-\boldsymbol t) \tag{SDF-20}
+```
+
+Here $`\boldsymbol t`$ is a translation vector. The inverse coordinate map evaluates the original field at the translated query.
+
+```math
+d_{\mathrm{rotate}}(\boldsymbol x)=d(\boldsymbol R^T\boldsymbol x),\qquad \boldsymbol R^T\boldsymbol R=\boldsymbol I \tag{SDF-21}
+```
+
+Here $`\boldsymbol R`$ is an orthogonal rotation about the coordinate origin and $`\boldsymbol I`$ the identity. A rotation about another center also needs the corresponding translations.
+
+```math
+d_s(\boldsymbol x)=s\,d(\boldsymbol x/s),\qquad s>0 \tag{SDF-22}
+```
+
+Here $`s`$ is uniform scale. Multiplying the sampled value by $`s`$ restores physical distance units.
+
+```math
+d_{\boldsymbol s}(\boldsymbol x)=\min_k s_k\,d(\boldsymbol x\oslash\boldsymbol s),\qquad s_k>0 \tag{SDF-23}
+```
+
+Here $`\boldsymbol s`$ is a vector of axis scales and $`\oslash`$ componentwise division. This is a conservative distance-like field; it is exact under uniform scaling only.
+
+```math
+\boldsymbol w=(d_2(x,y),\ |z|-h/2) \tag{SDF-24}
+```
+
+Here $`d_2`$ is a planar field, $`h`$ extrusion height, and $`\boldsymbol w`$ combines planar and axial signed distances.
+
+```math
+d_{\mathrm{ext}}=\min(\max(w_1,w_2),0)+\|\max(\boldsymbol w,\boldsymbol0)\| \tag{SDF-25}
+```
+
+Here $`w_1,w_2`$ are the components of (SDF-24). The exterior corner distance and interior nearest-boundary distance combine as in the box construction.
+
+```math
+d_{\mathrm{rev}}(x,y,z)=d_2\!\left(\sqrt{x^2+y^2}-r_0,z\right) \tag{SDF-26}
+```
+
+Here $`d_2`$ is a meridional profile and $`r_0`$ its radial offset from the revolution axis. $`x,y,z`$ are physical Cartesian coordinates.
+
+## Time dependence and computational sequence
+
+| Stage / operation | Read and evaluate | Write and next consumer |
+| --- | --- | --- |
+| 1. Inverse coordinate map | `translate`, `rotate` and `scale` transform a world query to primitive coordinates by (SDF-20)–(SDF-23). | Local query and the distance scaling/derivative map. An anisotropic map retains its distance-like qualification rather than silently claiming exact Euclidean distance. |
+| 2. Primitive scalar sample | The primitive `_distance` evaluates sphere (SDF-6), box excess/distance (SDF-7)–(SDF-8), or segment projection then capsule (SDF-9)–(SDF-10). Extrusion/revolution use (SDF-24)–(SDF-26). | Primitive negative-inside field value at the local query. Domain/degeneracy conditions are checked by the selected construction. |
+| 3. Set composition | Combine constituent samples with (SDF-11)–(SDF-14); offsets/shells use (SDF-15)–(SDF-17), or compute the smooth blend weight before (SDF-18)–(SDF-19). | Final scalar implicit field and its sign. Blending/Boolean operations can change distance accuracy even when the intended set sign is correct. |
+| 4. Differential geometry | Differentiate the actual composed field and its coordinate maps, normalize by (SDF-3), then evaluate curvature (SDF-4) or one projection step (SDF-5) if requested. | World normal/gradient or projected query. Contact elastic work uses the raw field gradient; replacing it by a unit normal assumes unit gradient. |
+| 5. Grid/surface preprocessing | Sample this same field on the chosen grid or surface quadrature; any redistance is an explicit geometric preprocessing/update operation. | Sampled values/geometry consumed by LSDEM or soft-body contact. The body's owning mechanics controls when geometry is refreshed and accepted. |
 
 ## Package layout
 

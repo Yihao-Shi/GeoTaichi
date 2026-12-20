@@ -1678,9 +1678,7 @@ class ParticleGenerator(object):
             max_radius.append(np.max(self.radius_dist[i]))
         min_rad, max_rad = min(min_radius), max(max_radius)
 
-        mixed_lsmpm_ipc = self.sims.scheme == "LSMPM" and getattr(self.sims, "lsmpm_soft_rigid_contact", "DEM") == "IPC"
-        if not mixed_lsmpm_ipc:
-            scene.check_rigid_body_number(self.sims, rigid_body_number=insert_num)
+        scene.check_rigid_body_number(self.sims, rigid_body_number=insert_num)
         particle_in_region = insert_num + self.region.inserted_particle_num
         if particle_in_region < 1000:
             if self.neighbor is None:

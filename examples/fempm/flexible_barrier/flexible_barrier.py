@@ -95,7 +95,6 @@ def configure_mpm(mpm, p, output):
     xmax = np.array([12.1, 0.1 + p["thickness"] + dx, 5.6])
     mpm.set_configuration(
         dimension=3,
-        mpm_backend="Direct",
         solver_type="Implicit",
         configuration="ULMPM",
         domain=xmax.tolist(),
@@ -252,9 +251,7 @@ def build(p, output):
         model.memory_allocate(
             {
                 "max_particle_number": p["particle_count"],
-                "max_contact_pairs": p["contact_capacity"],
-                "max_point_triangle_pairs": p["contact_capacity"],
-                "max_point_edge_pairs": 1,
+                "contact_coordination_number": p["contact_capacity"] / len(model.surface_faces),
             }
         )
         model.choose_contact_model(

@@ -684,12 +684,6 @@ def test_affine_friction_configuration_validation():
     assert simulation.affine_linear_max_iteration == 17
     assert simulation.affine_direct_hessian_dofs == 0
     assert simulation.affine_line_search_max_iteration == 23
-    simulation.set_affine_body_parameters(
-        mixed_contact_capacity=4096,
-        mixed_friction_capacity=2048,
-    )
-    assert simulation.soft_affine_mixed_contact_capacity == 4096
-    assert simulation.soft_affine_mixed_friction_capacity == 2048
     for invalid in (0.0, -1.0, np.nan, np.inf):
         with pytest.raises(RuntimeError, match="linear_tolerance"):
             simulation.set_affine_body_parameters(linear_tolerance=invalid)
@@ -702,8 +696,6 @@ def test_affine_friction_configuration_validation():
     for invalid in (0, -1, 1.5, np.nan, np.inf):
         with pytest.raises(RuntimeError, match="line_search_max_iteration"):
             simulation.set_affine_body_parameters(line_search_max_iteration=invalid)
-        with pytest.raises(RuntimeError, match="mixed_contact_capacity"):
-            simulation.set_affine_body_parameters(mixed_contact_capacity=invalid)
     with pytest.raises(RuntimeError, match="stribeck_velocity"):
         simulation.set_affine_body_parameters(
             dynamic_friction=0.3,

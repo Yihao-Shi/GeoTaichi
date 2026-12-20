@@ -340,6 +340,7 @@ def _metadata(coupling, manifest) -> dict[str, Any]:
         "topology_sha256": _topology_fingerprint(coupling),
         "precision": str(np.dtype(state.numpy_type)),
         "fem_solver": type(coupling.fem.engine).__name__,
+        "fem_fbar": bool(getattr(coupling.fem.engine, "fbar", False)),
         "dem_scheme": str(coupling.dem.sims.scheme),
         "coupling_search": str(coupling.sims.search),
         "contact_model": type(coupling.contactor.model).__name__,
@@ -402,6 +403,9 @@ def _validate_metadata(coupling, metadata) -> None:
     expected = _topology_fingerprint(coupling)
     if metadata["topology_sha256"] != expected:
         raise ValueError("checkpoint topology does not match the rebuilt model")
+    # Checkpoints predating the option use the original, uncorrected elements.
+    if metadata.get("fem_fbar", False) != bool(getattr(coupling.fem.engine, "fbar", False)):
+        raise ValueError("checkpoint fem_fbar does not match the rebuilt model")
     state = coupling.fem.engine.state
     checks = {
         "precision": str(np.dtype(state.numpy_type)),

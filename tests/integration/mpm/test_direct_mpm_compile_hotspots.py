@@ -60,9 +60,9 @@ def _assert_shape_contract(solver, expected_count):
 
 @pytest.mark.isolated_dimension(3)
 def test_mpmsolver_runtime_27_point_stencil_preserves_partition(taichi_runtime, tmp_path):
-    from src.mpm.engines.direct.ImplicitULMPM import ImplicitULMPM
+    from src.mpm.engines.ULFiniteStrainOperator import ULFiniteStrainOperator
 
-    solver = ImplicitULMPM(
+    solver = ULFiniteStrainOperator(
         material="NeoHookean",
         **_direct_kwargs(tmp_path, "bspline"),
     )
@@ -71,8 +71,8 @@ def test_mpmsolver_runtime_27_point_stencil_preserves_partition(taichi_runtime, 
 
 @pytest.mark.isolated_dimension(3)
 def test_static_twophase_runtime_stencils_and_assembly_are_finite(taichi_runtime, tmp_path):
-    from src.mpm.engines.direct.StaticTwoPhaseULMPM import (
-        StaticTwoPhaseULMPM,
+    from src.mpm.engines.ULStaticTwoPhaseEngine import (
+        StaticTwoPhaseOperator,
     )
 
     solvers = {}
@@ -81,7 +81,7 @@ def test_static_twophase_runtime_stencils_and_assembly_are_finite(taichi_runtime
         ("gimp", 27),
         ("bspline", 27),
     ):
-        solver = StaticTwoPhaseULMPM(
+        solver = StaticTwoPhaseOperator(
             material="LinearElastic",
             fluid_density=1.0,
             porosity=0.4,
@@ -132,13 +132,13 @@ def test_static_twophase_runtime_stencils_and_assembly_are_finite(taichi_runtime
 
 @pytest.mark.isolated_dimension(3)
 def test_static_twophase_bound_line_search_converges_without_mode_redispatch(taichi_runtime, tmp_path):
-    from src.mpm.engines.direct.StaticTwoPhaseULMPM import (
-        StaticTwoPhaseULMPM,
+    from src.mpm.engines.ULStaticTwoPhaseEngine import (
+        StaticTwoPhaseOperator,
     )
 
     options = _direct_kwargs(tmp_path, "linear")
     options["line_search"] = True
-    solver = StaticTwoPhaseULMPM(
+    solver = StaticTwoPhaseOperator(
         material="LinearElastic",
         fluid_density=1.0,
         porosity=0.4,
@@ -154,7 +154,7 @@ def test_static_twophase_bound_line_search_converges_without_mode_redispatch(tai
 
     assert solver.last_converged
     assert solver.last_line_search_alpha == 1.0
-    assert solver.accept_newton_increment_step.__func__ is StaticTwoPhaseULMPM._accept_line_search_increment
+    assert solver.accept_newton_increment_step.__func__ is StaticTwoPhaseOperator._accept_line_search_increment
 
 
 @pytest.mark.isolated_dimension(3)
@@ -163,8 +163,8 @@ def test_static_twophase_runtime_dp_newton_matches_reference(
 ):
     import taichi as ti
 
-    from src.mpm.engines.direct.StaticTwoPhaseULMPM import (
-        StaticTwoPhaseULMPM,
+    from src.mpm.engines.ULStaticTwoPhaseEngine import (
+        StaticTwoPhaseOperator,
     )
     from tools.diagnostics.mpm.static_twophase.verify_static_twophase_local_jacobian_3d import (
         dp_local_update,
@@ -175,7 +175,7 @@ def test_static_twophase_runtime_dp_newton_matches_reference(
     lambda_ = young_modulus * poisson_ratio / ((1.0 + poisson_ratio) * (1.0 - 2.0 * poisson_ratio))
     mu = 0.5 * young_modulus / (1.0 + poisson_ratio)
 
-    solver = StaticTwoPhaseULMPM.__new__(StaticTwoPhaseULMPM)
+    solver = StaticTwoPhaseOperator.__new__(StaticTwoPhaseOperator)
     solver.lambda_ = lambda_
     solver.mu_ = mu
     solver.bulk_ = lambda_ + 2.0 * mu / 3.0
@@ -250,11 +250,11 @@ def test_static_twophase_runtime_dim4_dirichlet_matches_dense_elimination(
 
     from src.linear_solver.BuildTriplet import BuildTriplet
     from src.mpm.boundaries.BoundaryCondition import DirichletBoundary
-    from src.mpm.engines.direct.StaticTwoPhaseULMPM import (
-        StaticTwoPhaseULMPM,
+    from src.mpm.engines.ULStaticTwoPhaseEngine import (
+        StaticTwoPhaseOperator,
     )
 
-    solver = StaticTwoPhaseULMPM.__new__(StaticTwoPhaseULMPM)
+    solver = StaticTwoPhaseOperator.__new__(StaticTwoPhaseOperator)
     solver.component = 4
     solver.active_dof = 8
     solver.dof2node = ti.field(ti.i32, shape=2)

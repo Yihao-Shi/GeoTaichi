@@ -20,6 +20,8 @@ from src.utils.errors import LineSearchError, NewtonConvergenceError
 class ImplicitFEM(FEMSolver):
     def __init__(self, mesh, material, dirichlet=None, neumann=None, **kwargs):
         super().__init__(mesh, material, dirichlet, neumann, **kwargs)
+        if self.fbar:
+            raise ValueError("F-bar currently supports explicit FEM only; an implicit patch tangent is not implemented")
         self.dt = float(kwargs.get("dt", kwargs.get("time_step", 1.0)))
         if not math.isfinite(self.dt) or self.dt <= 0.0:
             raise ValueError("implicit FEM time step/load increment must be finite and positive")

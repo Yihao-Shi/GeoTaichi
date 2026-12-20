@@ -1,15 +1,7 @@
-"""Contract-driven pure IGA lifecycle template.
+"""SolverJob integration scaffold for an explicitly requested contract bundle.
 
-IGA geometry, primitive collections, and boundary objects are Python objects,
-not JSON values. The contract therefore names a user model-factory module.
-Its factory receives the full contract and returns this mapping::
-
-    {
-        "primitives": primitives,
-        "degree": [2, 2],
-        "material": {"young_modulus": 1.0e5, ...},
-        "boundary": {"dirichlet": dirichlet, "neumann": neumann},
-    }
+For ordinary examples, write the model directly in one Python file and keep
+result evaluation separate. Do not copy this JSON/job launcher into examples.
 """
 
 from __future__ import annotations

@@ -46,6 +46,8 @@ def _case(
     fixed_displacement=None,
     mpm_newmark=None,
     particle_count=1,
+    joint=None,
+    friction_relaxation=1.0,
 ):
     from geotaichi import MPDEM, polyhedron
 
@@ -53,7 +55,6 @@ def _case(
     mpm, dem = coupling.mpm, coupling.dem
     mpm.set_configuration(
         dimension=3,
-        mpm_backend="Direct",
         solver_type="Implicit",
         configuration="ULMPM",
         domain=[1.0, 1.0, 1.0],
@@ -155,7 +156,6 @@ def _case(
             "surface_node_number": 6 * affine_bodies,
             "body_coordination_number": 2,
             "wall_coordination_number": 0,
-            "affine_contact_block_capacity": 256,
             "compaction_ratio": [1.0, 1.0],
         },
         log=False,
@@ -205,12 +205,13 @@ def _case(
             "linear_solver_tolerance": 1e-10,
             "linear_solver_max_iters": 1000,
             "scale": 1.0,
+            "friction_relaxation": friction_relaxation,
             **({"inexact_newton": inexact} if inexact is not None else {}),
         },
         log=False,
     )
     coupling.memory_allocate(
-        {"body_coordination_number": 2, "max_point_triangle_pairs": 32, "max_point_edge_pairs": 1}, log=False
+        {"body_coordination_number": 2, "contact_coordination_number": 32 / (8 * affine_bodies)}, log=False
     )
     coupling.choose_contact_model(
         "BarrierIPC",
@@ -229,6 +230,8 @@ def _case(
     )
     if mpm_newmark is not None:
         mpm.direct_solver["newmark"] = mpm_newmark
+    if joint is not None:
+        dem.add_joint(joint)
     coupling.add_essentials()
     coupling.mpm.enginer.initial_simulation()
     coupling.mpm.enginer.prepare_step_device()
@@ -238,6 +241,15 @@ def _case(
 def test_nonassociated_jacobian_and_residual_only_friction(tmp_path):
     coupling = _case(tmp_path)
     system = coupling.enginer
+    ipc = system.ipc
+    assert not ipc.enable_particle_contact
+    assert ipc.barrier_nnz == ipc.friction_nnz == ipc.ground.num * ipc.mpm.stiffness_stencil_stride
+    assert "system_hash_matrix" not in vars(ipc)
+    assert system.matrix.max_nonzeros <= (
+        system.mpm.stiffness_stencil_width * (system.mpm.stiffness_stencil_width - 1)
+        + system.affine_controls * (system.affine_controls - 1)
+        + 2 * system.affine_controls * system.mpm_node_capacity
+    )
     system.mpm.F0.from_numpy(np.array([np.diag([1.18, 0.82, 0.90])]))
     system.begin_step_device(0.001)
     mpm_dof = system.mpm.active_dof
@@ -276,6 +288,7 @@ def test_nonassociated_jacobian_and_residual_only_friction(tmp_path):
     loss_gradient = np.random.default_rng(3).normal(size=size)
     adjoint = system.solve_adjoint_device(loss_gradient).to_numpy()[:size]
     np.testing.assert_allclose(matrix.T @ adjoint, loss_gradient, rtol=1e-7, atol=1e-7)
+    assert "system_hash_matrix" not in vars(ipc)
 
 
 def test_nonassociated_strict_and_inexact_lagged_solve(tmp_path):
@@ -323,6 +336,7 @@ def test_associated_route_uses_physical_newton_without_material_outer(tmp_path, 
 
 def test_public_nonassociated_default_keeps_fixed_linear_tolerances(tmp_path):
     coupling = _case(tmp_path, inexact=None)
+    assert coupling.direct_affine_contact.max_point_triangle_pairs == 32
     assert not coupling.enginer.inexact_newton
     assert coupling.enginer.mpm.linear_solver_relative_tolerance == 0.0
     result = coupling.run(verbose=False)

@@ -21,8 +21,10 @@ environment -> import/init -> MPM -> set_configuration
 -> add_boundary_condition -> select_save_data -> run
 ```
 
-Use `create_body`, `create_ground`, and `add_ground` only with the direct MPM
-backend. Native MPM rejects those operations.
+Engine selection is automatic: `create_body`, `create_ground`, `add_ground`,
+and a `Body` passed to `add_body` select particle-coordinate state before field
+allocation. Region/template input keeps its existing state layout. There is no
+`mpm_backend` selector; mixing already allocated state layouts raises an error.
 
 ## 2. Branch selection
 
@@ -39,6 +41,16 @@ Trace these choices together:
 Do not combine similarly named branches by analogy. Run
 `Simulation.validate_configuration` through facade construction before a long
 run.
+
+Native explicit ULMPM `F-Bar Method` uses Zhao cumulative-history projection
+for solids and single-phase fluids. `Displacement F-Bar Method` is an input
+alias, not the former lower-order trace/pressure projection. The default
+`fbar_fraction=1` gives the full projection; `jacobian_clamp` is rejected.
+Constitutive history receives the corrected increment, while physical volume
+and fluid density use the raw determinant. Fluid `cL`, `cQ`, and `ElementLength`
+retain their artificial-viscosity semantics. Preserve `fbar_volume_change`
+through splitting and restart; F-bar checkpoints missing it cannot resume.
+This does not provide an implicit or TL F-bar formulation.
 
 Native adaptive refinement uses device-resident level fields, incremental node
 allocation and interface constraints shared by 2D/3D in
@@ -71,6 +83,18 @@ both a representative high-PPC benchmark and an end-to-end speedup first.
 
 ## 4. Implicit solid
 
+For the Newton/Daviet mixed velocity/stress path, use
+`set_configuration(solver_type="Implicit", mixed=True)`, particle-coordinate
+bodies and `material="DruckerPrager"`. Q1–P0 supports Cartesian 2D plane strain
+and 3D, `COO`/`HashTriplet`, APIC by default, independent dilation and no
+hardening/cap/viscosity. This is not the Newmark displacement solve.
+Use physical cohesion (Pa) and friction/dilation angles (degrees), with the
+existing DP cone fit and cohesive tensile apex; do not pass Newton's raw
+shear-intercept value as `cohesion`.
+See [the owning MPM guide](../../../src/mpm/README.md#mixed-finite-strain-mpm-newton-q1p0-path)
+for fixed quadrature volumes, DB16 signs, velocity Dirichlet data and rejected-step
+behavior. Contact, adaptive grids and coupling are unsupported.
+
 Verify:
 
 - Newmark parameters, quasi-static choice, nonlinear tolerances, and maximum
@@ -97,6 +121,15 @@ the grid keep partition of unity and linear reproduction near its boundary;
 particles outside still fail. Values, gradients and IPC shape Hessians must
 use the same boundary type. In axisymmetry, check an affine radial field
 against both radial and hoop stretches and retain the per-radian measures.
+
+Internal physical B-spline walls use the shared wall boundary polynomials in
+all consuming MPM paths. Use axis-aligned, grid-aligned physical planes and at
+least three cells between opposing walls; oblique/cut walls require a weak or
+cut-wall constraint, and THB truncation support must conform to the wall.
+Do not treat a volume of fixed material as empty wall padding. Static two-phase
+Direct MPM reuses the standard point-basis calculation and adds only the
+particle-domain mean required by pressure stabilization; include that mean's
+larger support in storage and matrix capacity.
 
 ## 5. Resolution and capacity
 
@@ -147,7 +180,7 @@ second-level threshold.
 
 
 For the current sensitive-clay paper validation, use the fixed-grid DP case
-contract and README. Do not configure AdaptiveGrid while validating this
+Python model inputs and separate evaluation. Do not configure AdaptiveGrid while validating this
 baseline. Section 4.3 prescribes cohesion 20/4 kPa and slope -50 kPa; the
 zero-friction/dilation Inscribed DP control has sqrt(J2)=c and accumulated
 strain endpoint 0.32. This is a DP approximation to the paper's Tresca model.

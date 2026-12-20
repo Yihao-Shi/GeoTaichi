@@ -413,12 +413,12 @@ def test_frozen_rate_yield_gradient_matches_finite_difference(taichi_material_cp
 
 @pytest.mark.parametrize("name", ["DruckerPrager", "MohrCoulomb", "ModifiedCamClay"])
 def test_direct_explicit_kernel_initializes_matrix_stress_and_updates_rate(taichi_material_cpu, name):
-    from src.mpm.engines.direct.ExplicitULMPM import ExplicitULMPM
+    from src.mpm.engines.ExplicitParticleOperator import ULExplicitParticleOperator
 
     parameters = dict(PARAMETERS)
     if name == "ModifiedCamClay":
         parameters.update(StressRatio=1.2, **{"lambda": 0.1, "kappa": 0.03}, void_ratio_ref=0.7, pc=2000.0)
-    engine = object.__new__(ExplicitULMPM)
+    engine = object.__new__(ULExplicitParticleOperator)
     engine.configuration = "UL"
     engine.handle_material(material=name, material_parameters=parameters)
     engine.stateVars = ti.types.struct(**engine.material.get_state_vars()).field(shape=1)

@@ -162,6 +162,7 @@ class IncompressibleEngine(Engine):
                 scene.element.LnID,
                 scene.element.dshape_fn,
                 scene.element.node_size,
+                True,
             )
 
     def update_velocity_gradient(self, sims: Simulation, scene: SceneManager):
@@ -181,6 +182,7 @@ class IncompressibleEngine(Engine):
                 scene.element.LnID,
                 scene.element.dshape_fn,
                 scene.element.node_size,
+                True,
             )
 
     def compute_force(self, sims: Simulation, scene: SceneManager):

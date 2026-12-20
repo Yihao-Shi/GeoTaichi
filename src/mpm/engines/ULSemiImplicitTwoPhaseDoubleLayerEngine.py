@@ -89,6 +89,9 @@ from src.mpm.engines.TwoPhaseDoubleLayerKernel import (
     kernel_constrain_double_layer_particles_to_solid_plane_region3d,
     kernel_enforce_double_layer_solid_plane_nodes2d,
     kernel_enforce_double_layer_solid_plane_nodes3d,
+    kernel_build_double_layer_pressure_acceleration,
+    kernel_collect_double_layer_solid_pressure_force,
+    kernel_correct_double_layer_coupled_pressure,
 )
 from src.mpm.SceneManager import SceneManager
 from src.mpm.Simulation import Simulation
@@ -253,9 +256,12 @@ class ULSemiImplicitTwoPhaseDoubleLayerEngine(ULExplicitEngine):
         self.node_fluid_unit_weight = ti.field(float, shape=node_shape)
         self.node_drag_model = ti.field(float, shape=node_shape)
         self.solid_pressure_factor = ti.field(float, shape=node_shape)
+        self.solid_pressure_drag_weight = ti.field(float, shape=node_shape)
         self.node_phase_volume_support = ti.Vector.field(3, float, shape=node_shape)
         face_shapes = [tuple(grid_shape[d] + int(d == axis) for d in range(dimension)) for axis in range(dimension)]
         self.fluid_pressure_mobility = tuple(ti.field(float, shape=shape) for shape in face_shapes)
+        self.fluid_pressure_drag_weight = tuple(ti.field(float, shape=shape) for shape in face_shapes)
+        self.raw_fluid_pressure_acceleration = tuple(ti.field(float, shape=shape) for shape in face_shapes)
         self.mixture_pressure_mobility = tuple(ti.field(float, shape=shape) for shape in face_shapes)
         self.cell_pressure_mobility = ti.field(float, shape=tuple(grid_shape))
         self.previous_projected_pressure = ti.field(float, shape=tuple(grid_shape))
@@ -1089,22 +1095,41 @@ class ULSemiImplicitTwoPhaseDoubleLayerEngine(ULExplicitEngine):
         return residual
 
     def _apply_coupled_pressure_increment(self, sims, scene, dimension):
-        correct = kernel_correct_double_layer_velocity2d if dimension == 2 else kernel_correct_double_layer_velocity3d
-        correct(
-            scene.mass_cut_off,
+        self.sample_pressure_to_solid_particles(sims, scene)
+        kernel_build_double_layer_pressure_acceleration(
             scene.element.grid_size,
-            sims.dt,
             self.cell_type,
             self.cell_pressure,
             self.cell_fluid_sdf,
-            *self._pressure_face_fields(dimension, "fluid_mass"),
-            *self._pressure_face_fields(dimension, "fluid_velocity"),
-            *self._pressure_face_fields(dimension, "fluid_acceleration"),
-            *self._pressure_face_fields(dimension, "face_fluid_density"),
-            self.fluid_pressure_mobility,
+            self._pressure_face_fields(dimension, "face_fluid_density"),
+            self.raw_fluid_pressure_acceleration,
         )
-        self.sample_pressure_to_solid_particles(sims, scene)
-        self.correct_solid_velocity_paper(sims, scene)
+        kernel_collect_double_layer_solid_pressure_force(
+            scene.element.grid_nodes,
+            int(scene.particleNum[0]),
+            scene.node,
+            scene.particle,
+            scene.element.LnID,
+            scene.element.shape_fn,
+            scene.element.dshape_fn,
+            scene.element.node_size,
+        )
+        kernel_correct_double_layer_coupled_pressure(
+            scene.mass_cut_off,
+            scene.element.grid_size,
+            scene.element.gnum,
+            sims.dt,
+            self.mac_shape_type,
+            self.mac_influenced_node,
+            scene.element.calLength,
+            scene.node,
+            self._pressure_face_fields(dimension, "fluid_mass"),
+            self._pressure_face_fields(dimension, "fluid_velocity"),
+            self._pressure_face_fields(dimension, "fluid_acceleration"),
+            self.raw_fluid_pressure_acceleration,
+            self.solid_pressure_drag_weight,
+            self.fluid_pressure_drag_weight,
+        )
         self.apply_velocity_constraints(sims, scene)
         getattr(self, f"_apply_solid_plane_node_boundaries{dimension}d")(scene)
         project = (
@@ -1628,6 +1653,8 @@ class ULSemiImplicitTwoPhaseDoubleLayerEngine(ULExplicitEngine):
             self.fluid_pressure_mobility,
             self.mixture_pressure_mobility,
             (self.solid_mass_x, self.solid_mass_y),
+            self.solid_pressure_drag_weight,
+            self.fluid_pressure_drag_weight,
         )
         kernel_average_double_layer_pressure_mobility(self.mixture_pressure_mobility, self.cell_pressure_mobility)
         self.apply_velocity_constraints(sims, scene)
@@ -1920,6 +1947,8 @@ class ULSemiImplicitTwoPhaseDoubleLayerEngine(ULExplicitEngine):
             self.fluid_pressure_mobility,
             self.mixture_pressure_mobility,
             (self.solid_mass_x, self.solid_mass_y, self.solid_mass_z),
+            self.solid_pressure_drag_weight,
+            self.fluid_pressure_drag_weight,
         )
         kernel_average_double_layer_pressure_mobility(self.mixture_pressure_mobility, self.cell_pressure_mobility)
         self.apply_velocity_constraints(sims, scene)

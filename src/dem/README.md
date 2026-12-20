@@ -13,6 +13,7 @@ of contact laws.
 - Level-set discrete element method (LSDEM) for irregular particles: [polydisperse packing](../../examples/dem/LevelSet/GranularAssemble/polydisperse/packing_generate.py), [screw and nut](../../examples/dem/LevelSet/ParticleParticle/screw_and_nut.py), and [rotating drum](../../examples/dem/LevelSet/RotatingDrum/rotating_drum.py).
 - Affine body dynamics (ABD) with incremental potential contact (IPC): [sphere–wall collision](../../examples/dem/AffineBody/sphere_wall_collision/sphere_wall_collision.py) and [inclined-plane sliding](../../examples/dem/AffineBody/cube_incline_sliding/cube_incline_sliding.py).
 - ABD joints and motors: [multilink arm](../../examples/dem/AffineBody/robot_multilink_arm/robot_multilink_arm.py).
+- Pure ABD grasp/lift/hold/release with a free payload: [minimal gripper](../../examples/dem/AffineBody/robot_grasp/README.md).
 - Level-set MPM soft particles: [rigid–soft contact](../../examples/mpdem/LevelSet/SoftRigid/rigid_soft_sphere_drop_box.py).
 
 ## Package layout
@@ -42,7 +43,7 @@ only by the test helpers that consume them.
 
 AffineBody time integration is selected with
 `set_affine_body_parameters(newmark=[alpha, beta, gamma])`. Exactly three
-finite positive values are required, using the IGA/Direct MPM convention:
+finite positive values are required, using the IGA/finite-strain MPM convention:
 `q_pred=q_n+h*v_n+alpha*(1-2*beta)*h²*a_n`,
 `a_next=(q_next-q_pred)/(2*alpha*beta*h²)` and
 `v_next=v_n+h*((1-gamma)*a_n+gamma*a_next)`.
@@ -60,11 +61,11 @@ authoritative; no hidden precision floor replaces them. Lagged friction keeps
 its separate correction-velocity criterion and defaults.
 
 The original ABD operator uses this integration for mesh IPC, local/contact/
-joint damping, wall motion and FEM/Direct-MPM/soft-particle coupling. Lagged
+joint damping, wall motion and FEM/MPM/soft-particle coupling. Lagged
 friction keeps its existing displacement-increment potential; fully implicit
 friction and damping use the endpoint velocity and its Newmark derivative.
 Coupling scales the ABD residual by `2*alpha*beta*h²`. The existing restriction
-to lagged friction in FEM/Direct-MPM coupling is unchanged. ABD trajectory
+to lagged friction in FEM/MPM coupling is unchanged. ABD trajectory
 adjoints remain backward-Euler only.
 Initial acceleration comes from the device mass matrix and initial physical
 forces. Accepted acceleration and velocity stay on device and survive failed
@@ -76,13 +77,24 @@ complete 12-DOF principal block with device Cholesky, retaining coupling between
 control points. This resolves stiff body modes that separate 3x3 control-point
 blocks can converge on very slowly; the configured PCG and Newton tolerances
 remain authoritative.
-After two rejected energy trials, lagged ABD retries the search once with a
-quadratic upper bound of the frozen Coulomb potential. Concavity of
+The exact ABD adjoint also retains those body blocks. If its unprojected
+tangent has indefinite principal blocks, the existing BiCGSTAB fallback uses
+pivoted LU on the same blocks; the adjoint does not silently downgrade to
+separate control-point blocks. Linear residual tolerances remain explicit.
+After the configured Newton backtracking search is exhausted or an accepted
+energy trial stagnates despite a resolved descent prediction, lagged ABD
+retries the search once with a quadratic upper bound of the frozen Coulomb
+potential. Switching after only two rejected trials can stall near the sliding
+threshold; ordinary Newton first gets its full search budget to reach the
+regularized transition. Concavity of
 `f0(sqrt(t))` supplies the additional radial search curvature in sliding
 contacts. Energy and gradient are unchanged. The accepted iterate is assembled
 with the original Hessian again, so Newton stopping and the physical adjoint
 tangent retain their original definitions. This search safeguard changes no
 friction parameters or convergence thresholds.
+The [scalar near-threshold regression](../../tests/unit/dem/test_affine_solver_regressions.py)
+and the [grasp/release example](../../examples/dem/AffineBody/robot_grasp/README.md)
+exercise this search behavior.
 The [Newton cradle example](../../examples/dem/AffineBody/newtons_cradle/README.md)
 compares integration dissipation and checks time-step refinement before its
 queued formal run.
@@ -94,748 +106,506 @@ level-set contact keeps its existing body-pair refresh.
 
 ## DEM theory log
 
-### 1. Rigid-particle balance laws
+### 1. Rigid-body balance and assumptions
 
-For a rigid particle $`i`$, let $`m_i`$, $`\boldsymbol{x}_i`$,
-$`\boldsymbol{v}_i`$, and $`\boldsymbol{\omega}_i`$ denote its mass, center of
-mass, translational velocity, and spatial angular velocity. Its Newton--Euler
-equations are
-
-```math
-\dot{\boldsymbol{x}}_i=\boldsymbol{v}_i,
-\qquad
-m_i\dot{\boldsymbol{v}}_i=\boldsymbol{F}_i,
-\qquad
-\dot{\boldsymbol{L}}_i=\boldsymbol{M}_i.
-```
-
-With $`\mathcal C_i`$ the active contacts of particle $`i`$, the resultant
-force and moment are
+Particles are rigid spheres, clumps or level-set bodies, with fixed material
+mass and inertia. Contact deformation is represented by a local law, not an
+internal strain field. Initial position, orientation, velocity and contact
+history, body forces and prescribed wall motion complete the problem.
 
 ```math
-\boldsymbol{F}_i
-=m_i\boldsymbol{g}+\boldsymbol{F}_i^{\mathrm{ext}}
-+\sum_{c\in\mathcal C_i}
-\left(\boldsymbol{F}_{n,c}+\boldsymbol{F}_{t,c}\right).
+\dot{\boldsymbol x}_i=\boldsymbol v_i \tag{DEM-1}
 ```
+
+Here $`i`$ labels a body, $`\boldsymbol x_i`$ its center of mass, $`\boldsymbol v_i`$ spatial velocity and a dot physical time derivative.
 
 ```math
-\boldsymbol{M}_i
-=\boldsymbol{M}_i^{\mathrm{ext}}
-+\sum_{c\in\mathcal C_i}
-\left[
-\left(\boldsymbol{x}_c-\boldsymbol{x}_i\right)
-\times\left(\boldsymbol{F}_{n,c}+\boldsymbol{F}_{t,c}\right)
-+\boldsymbol{M}_{r,c}+\boldsymbol{M}_{tw,c}
-\right].
+m_i\dot{\boldsymbol v}_i=m_i\boldsymbol g+\boldsymbol F_i^{ext}+\sum_c\boldsymbol F_{ic} \tag{DEM-2}
 ```
 
-Here $`\boldsymbol{x}_c`$ is the contact point;
-$`\boldsymbol{F}_{n,c}`$ and $`\boldsymbol{F}_{t,c}`$ are the normal and
-tangential contact forces; and $`\boldsymbol{M}_{r,c}`$ and
-$`\boldsymbol{M}_{tw,c}`$ are optional rolling and twisting moments. A simple
-contact law sets the last two terms to zero.
-
-Let $`\boldsymbol{R}_i`$ rotate body-frame vectors into the spatial frame and
-define
+Here $`m_i`$ is body mass, $`\boldsymbol g`$ gravity, $`\boldsymbol F_i^{ext}`$ other applied force and $`\boldsymbol F_{ic}`$ force on the body from active contact $`c`$.
 
 ```math
-\boldsymbol{\omega}_i^b=\boldsymbol{R}_i^T\boldsymbol{\omega}_i,
-\qquad
-\boldsymbol{M}_i^b=\boldsymbol{R}_i^T\boldsymbol{M}_i.
+\dot{\boldsymbol L}_i=\boldsymbol M_i^{ext}+\sum_c[(\boldsymbol x_c-\boldsymbol x_i)\times\boldsymbol F_{ic}+\boldsymbol M_{ic}] \tag{DEM-3}
 ```
 
-Because the body-frame inertia $`\boldsymbol{I}_i^b`$ is constant, rotational
-balance can be written as Euler's rigid-body equation
+Here $`\boldsymbol L_i`$ is spatial angular momentum, $`\boldsymbol x_c`$ a contact application point, $`\boldsymbol M_i^{ext}`$ external torque and $`\boldsymbol M_{ic}`$ rolling/twisting contact couple. Force arms and torques use the same spatial frame.
+
+Mass and center of mass fix the translational coordinate; integrating the occupied body gives inertia. Overlapping clump volumes must be integrated as a union. The homogeneous sphere is the specialization below.
 
 ```math
-\boldsymbol{I}_i^b\dot{\boldsymbol{\omega}}_i^b
-+\boldsymbol{\omega}_i^b\times
- \left(\boldsymbol{I}_i^b\boldsymbol{\omega}_i^b\right)
-=\boldsymbol{M}_i^b,
-\qquad
-\dot{\boldsymbol{R}}_i
-=\boldsymbol{R}_i[\boldsymbol{\omega}_i^b]_{\times},
+m_i=\int_{\Omega_i}\rho\,dV \tag{RB-1}
 ```
 
-where $`[\boldsymbol{a}]_{\times}\boldsymbol{b}=\boldsymbol{a}\times\boldsymbol{b}`$.
-Equivalently,
+Here $`\Omega_i`$ is occupied rigid volume and $`\rho`$ its current density. The mass is fixed; integrate overlapping clump union only once.
 
 ```math
-\boldsymbol{L}_i
-=\boldsymbol{R}_i\boldsymbol{I}_i^b\boldsymbol{\omega}_i^b.
+\boldsymbol x_i=m_i^{-1}\int_{\Omega_i}\rho\boldsymbol x\,dV \tag{RB-2}
 ```
 
-For a body occupying $`\Omega_i`$ with density $`\rho(\boldsymbol{x})`$, its
-mass properties are
+Here $`\boldsymbol x_i`$ center of mass and $`\boldsymbol x`$ integration position. All contact arms use this mass center.
 
 ```math
-m_i=\int_{\Omega_i}\rho\,\mathrm dV.
+\boldsymbol I_i^b=\int_{\Omega_i^0}\rho_0(\|\boldsymbol X\|^2\boldsymbol I-\boldsymbol X\boldsymbol X^T)\,dV_0 \tag{DEM-6}
 ```
+
+Here $`\boldsymbol X`$ is measured from the reference center of mass, $`\rho_0`$ mass density and $`\Omega_i^0`$ the occupied body. Clump mass properties integrate the union of pebbles once; summing overlapping full-sphere masses double counts material.
 
 ```math
-\boldsymbol{x}_i
-=\frac{1}{m_i}\int_{\Omega_i}\rho\boldsymbol{x}\,\mathrm dV.
+m_i=4\pi\rho_iR_i^3/3 \tag{RB-3}
 ```
+
+Here $`\rho_i`$ homogeneous sphere density and $`R_i`$ radius. This is the spherical specialization of (RB-1).
 
 ```math
-\boldsymbol{I}_i
-=\int_{\Omega_i}\rho
-\left[
-\|\boldsymbol{r}\|^2\boldsymbol{1}
--\boldsymbol{r}\otimes\boldsymbol{r}
-\right]\mathrm dV,
-\qquad
-\boldsymbol{r}=\boldsymbol{x}-\boldsymbol{x}_i.
+I_i^b=\tfrac25m_iR_i^2\boldsymbol I \tag{RB-4}
 ```
 
-For a homogeneous sphere of radius $`R_i`$, these reduce to
+Here $`I_i^b`$ body-frame sphere inertia and $`\boldsymbol I`$ spatial identity, giving isotropic rotation resistance.
+
+Transform angular velocity and torque to the material frame before applying the constant body inertia. Transforming angular momentum balance into that rotating frame produces the gyroscopic term. Rotation-matrix and unit-quaternion kinematics represent the same orientation evolution.
 
 ```math
-m_i=\frac{4}{3}\pi\rho_iR_i^3,
-\qquad
-\boldsymbol{I}_i^b=\frac{2}{5}m_iR_i^2\boldsymbol{1}.
+\boldsymbol\omega_i^b=R_i^T\boldsymbol\omega_i \tag{DEM-A1}
 ```
 
-For a clump represented by overlapping pebbles, $`\Omega_i`$ is the union of
-the pebble volumes. The union must be integrated only once; summing the mass
-and inertia of every full pebble would double-count overlap.
-
-#### Local non-viscous damping
-
-Local damping acts componentwise on the current resultant load. In the frame
-where the balance equation is evaluated, define
+Here $`R_i`$ body-to-spatial rotation matrix and $`\boldsymbol\omega_i`$ spatial angular velocity. Transpose rotation gives its body-frame components.
 
 ```math
-\mathcal D_{\alpha}(f_k,u_k)
-=f_k\left[1-\alpha\,\mathrm{sgn}(f_ku_k)\right],
-\qquad k\in\{1,2,3\},
+\boldsymbol M_i^b=R_i^T\boldsymbol M_i \tag{DEM-A2}
 ```
 
-with $`\mathrm{sgn}(0)=0`$. The damped force and moment are therefore
+Here $`\boldsymbol M_i`$ complete spatial torque and $`\boldsymbol M_i^b`$ the body-frame torque used by (DEM-4). Force arms must first be evaluated in the same spatial frame.
 
 ```math
-F_{i,k}^{d}=\mathcal D_{\alpha_f}(F_{i,k},v_{i,k}),
-\qquad
-M_{i,k}^{d}=\mathcal D_{\alpha_t}(M_{i,k},\omega_{i,k}).
+\boldsymbol L_i=R_iI_i^b\boldsymbol\omega_i^b \tag{RB-5}
 ```
+
+Here $`R_i`$ is now the rotation matrix, not the sphere-radius scalar, and $`\boldsymbol L_i`$ spatial angular momentum. Body-frame angular velocity is the inverse rotation of spatial angular velocity; torque transforms the same way.
+
+```math
+\boldsymbol I_i^b\dot{\boldsymbol\omega}_i^b+\boldsymbol\omega_i^b\times(\boldsymbol I_i^b\boldsymbol\omega_i^b)=\boldsymbol M_i^b \tag{DEM-4}
+```
+
+Here superscript $`b`$ denotes body-frame quantities, $`\boldsymbol I_i^b`$ constant inertia and $`\boldsymbol\omega_i^b`$ angular velocity. Transforming spatial angular momentum balance into the rotating frame produces the gyroscopic term.
+
+```math
+\dot{\boldsymbol R}_i=\boldsymbol R_i[\boldsymbol\omega_i^b]_\times \tag{DEM-5}
+```
+
+Here $`\boldsymbol R_i`$ rotates material vectors into space and the skew matrix represents cross product. The numerical orientation update must preserve a proper rotation; quaternion implementations normalize the unit quaternion.
+
+```math
+\dot{\boldsymbol q}_i=\tfrac12\boldsymbol q_i\otimes(0,\boldsymbol\omega_i^b)\quad(\|\boldsymbol q_i\|=1) \tag{RB-6}
+```
+
+Here $`\boldsymbol q_i`$ unit orientation quaternion and $`\otimes`$ quaternion multiplication. This is the body-angular-velocity form of rotation kinematics; normalize the numerical orientation.
+
+<a id="2-contact-geometry-and-force-transfer"></a>
 
 ### 2. Contact geometry and force transfer
 
-The shared [contact-model theory](../physics_model/contact_model/README.md)
-contains sphere/wall kinematics, Linear, Hertz--Mindlin, energy-conserving
-penalty, Coulomb, rolling, twisting, BarrierIPC, and regularized
-friction formulas. DEM owns neighbor discovery and rigid-particle assembly,
-not separate copies of those constitutive laws.
-
-For an active pair, the contact model returns the force on particle $`i`$,
-
-```math
-\boldsymbol{F}_{ij}^c
-=\boldsymbol{F}_n+\boldsymbol{F}_t,
-```
-
-and optional rolling/twisting resistance $`\boldsymbol{M}_{ij}^c`$. With
-contact arms
-$`\boldsymbol{r}_i=\boldsymbol{x}_c-\boldsymbol{x}_i`$ and
-$`\boldsymbol{r}_j=\boldsymbol{x}_c-\boldsymbol{x}_j`$, pair contributions
-to the rigid-particle balances are
+The [contact laws](../physics_model/contact_model/README.md) derive signed gap,
+relative velocity, spring/dashpot forces, Coulomb history and resistance
+moments. A force on one body is accompanied by its opposite on the other.
+Using one common application point and opposite pure couples preserves total
+linear and angular momentum. Damping and sliding contribute nonpositive
+mechanical power; local numerical damping is an additional selected model.
 
 ```math
-\boldsymbol{F}_i^c=\boldsymbol{F}_{ij}^c,
-\qquad
-\boldsymbol{F}_j^c=-\boldsymbol{F}_{ij}^c,
+\boldsymbol F_j^c=-\boldsymbol F_i^c \tag{DEM-A3}
 ```
+
+Here $`\boldsymbol F_i^c`$ full normal/tangential pair force on body $`i`$. Its opposite acts on $`j`$ at the same common contact point.
 
 ```math
-\boldsymbol{M}_i^c
-=\boldsymbol{r}_i\times\boldsymbol{F}_{ij}^c
-+\boldsymbol{M}_{ij}^c,
+\boldsymbol M_i^c=\boldsymbol r_i\times\boldsymbol F_i^c+\boldsymbol M_{ij}^c \tag{DEM-A4}
 ```
+
+Here $`\boldsymbol r_i`$ center-to-contact arm and $`\boldsymbol M_{ij}^c`$ pure rolling/twisting couple. Together with (SEARCH-1) and (DEM-A3), this preserves total pair angular momentum.
 
 ```math
-\boldsymbol{M}_j^c
-=-\boldsymbol{r}_j\times\boldsymbol{F}_{ij}^c
--\boldsymbol{M}_{ij}^c.
+\boldsymbol M_j^c=-\boldsymbol r_j\times\boldsymbol F_{ij}^c-\boldsymbol M_{ij}^c \tag{SEARCH-1}
 ```
 
-Thus internal contact forces cancel exactly. The remaining angular-momentum
-balance follows from using one common contact point and equal/opposite contact
-moments.
+Here $`\boldsymbol F_{ij}^c`$ force on body $`i`$, $`\boldsymbol r_j`$ its common contact arm on body $`j`$ and $`\boldsymbol M_{ij}^c`$ pure resistance couple on $`i`$. The first body uses the positive arm-force/couple expression; opposite force and couple preserve total angular momentum.
 
-### 3. Neighbor search and Verlet lists
-
-#### Verlet skin
-
-Let $`s>0`$ be the full pairwise Verlet skin. A sphere pair is stored as a
-candidate when
+For LSDEM, first map the spatial query into the fixed body SDF. Uniform scale restores physical distance; differentiating the inverse transform gives the raw spatial gap gradient.
 
 ```math
-\|\boldsymbol{x}_i-\boldsymbol{x}_j\|
-\leq R_i+R_j+s.
+\boldsymbol X=s_i^{-1}\boldsymbol R_i^T(\boldsymbol x-\boldsymbol x_i) \tag{DEM-8}
 ```
 
-Suppose $`\Delta\boldsymbol{x}_i`$ is the displacement since the list was
-built. No omitted pair can enter contact while
+Here $`\boldsymbol x`$ is a queried surface point, $`s_i>0`$ uniform geometry scale and $`\boldsymbol X`$ body-frame SDF coordinate.
 
 ```math
-\|\Delta\boldsymbol{x}_i\|
-+\|\Delta\boldsymbol{x}_j\|<s
+\phi_i(\boldsymbol x)=s_i\phi_i^0(\boldsymbol X) \tag{DEM-9}
 ```
 
-for every pair. A simple global sufficient condition is
+Here $`\phi_i^0`$ is negative inside the reference body; its scaled value is signed gap. Interpolation makes it distance-like rather than necessarily an exact signed distance.
 
 ```math
-\max_i\|\Delta\boldsymbol{x}_i\|<\frac{s}{2}.
+\nabla_x\phi_i=\boldsymbol R_i\nabla_X\phi_i^0 \tag{DEM-10}
 ```
 
-For a non-spherical rigid body with bounding radius $`r_i^b`$, translation
-alone is insufficient. If its accumulated rotation angle is
-$`\Delta\theta_i`$, a conservative surface-displacement bound is
+Here $`\nabla_X\phi_i^0`$ is the gradient of the interpolant. Differentiate the preceding two equations to obtain this spatial gradient; normalize it only for a unit normal, not when differentiating an energy with respect to gap.
+
+Inside an SDF cell, interpolate the stored corner values and differentiate that interpolant. The resulting gradient supplies the normal direction, while its magnitude remains in the energy derivative.
 
 ```math
-u_i
-\leq
-\|\Delta\boldsymbol{x}_i\|
-+2r_i^b\sin\left(\frac{|\Delta\theta_i|}{2}\right).
+\phi_h(\xi,\eta,\zeta)=\sum_{a,b,c\in\{0,1\}}\phi_{abc}N_a(\xi)N_b(\eta)N_c(\zeta) \tag{LSD-1}
 ```
 
-The safe pair condition then becomes $`u_i+u_j<s`$. For deformable bodies, the
-bound must additionally include outward growth of the bounding volume.
-
-#### Uniform linked cells
-
-For maximum particle radius $`R_{max}`$, choose the cubic cell width
+Here $`\phi_{abc}`$ eight corner SDF values and $`N_0(u)=1-u`$, $`N_1(u)=u`$ linear interval shapes. Reduced cell coordinates lie in the unit cube.
 
 ```math
-h\geq2R_{max}+s.
+\partial_x\phi_h=h^{-1}\sum_{a,b,c}(2a-1)\phi_{abc}N_b(\eta)N_c(\zeta) \tag{LSD-2}
 ```
 
-The integer cell coordinate of a particle is
+Here $`h`$ x-direction cell spacing and the sum uses the same corner indices. Differentiate the x shape to derive this raw gradient component; other components follow by permuting coordinates.
 
 ```math
-\boldsymbol{c}_i
-=\left\lfloor
-\frac{\boldsymbol{x}_i-\boldsymbol{x}_{min}}{h}
-\right\rfloor.
+g_a=\phi_j(\boldsymbol p_a) \tag{LSD-3}
 ```
 
-All possible neighbors lie in the particle's own cell or one of the adjacent
-cells
+Here $`\boldsymbol p_a`$ current master surface sample and $`\phi_j`$ target spatial SDF. The normal is its nonzero normalized gradient; negative gap activates a penetration law.
 
 ```math
-\boldsymbol{c}_j
-\in
-\boldsymbol{c}_i+\{-1,0,1\}^d,
+\overline{\boldsymbol p}_a=\boldsymbol p_a-g_a\boldsymbol n_a \tag{DEM-A5}
 ```
 
-where $`d=2`$ or $`3`$. The exact Verlet-distance test is still required
-after the cell lookup; the grid only removes impossible pairs.
-
-For strongly polydisperse particles, one grid wastes work because $`h`$ is
-set by the largest radius. A hierarchical grid assigns particle $`i`$ to the
-smallest level $`\ell`$ satisfying
+Here $`\boldsymbol p_a`$ queried master sample, $`g_a`$ signed target gap and $`\boldsymbol n_a`$ unit target normal. This is the normal projection estimate; the symmetric application point (LSD-4) uses only half the gap.
 
 ```math
-R_i\leq R_\ell,
-\qquad
-h_\ell=2R_\ell+s.
+\boldsymbol x_{c,a}=\boldsymbol p_a-\tfrac12g_a\boldsymbol n_a \tag{LSD-4}
 ```
 
-Pairs are searched within a level and across compatible coarser levels, then
-filtered by the exact distance inequality. This retains small cells for small
-particles without missing large--small contacts.
+Here $`\boldsymbol n_a`$ target outward normal and $`\boldsymbol x_{c,a}`$ symmetric common contact point. Full subtraction of gap instead projects to the target surface to first order.
 
-#### Bounding-volume hierarchy
-
-An alternative broad phase encloses each object in a skin-expanded axis-aligned
-box
+Apply the selected scalar gap potential at each surface quadrature sample. Differentiate it using the raw interpolated gradient, then accumulate sample force and its common-point torque with the same measure.
 
 ```math
-\boldsymbol{B}_i
-=
-\left[
-\boldsymbol{x}_i-\left(R_i+\frac{s}{2}\right)\boldsymbol{1},
-\;
-\boldsymbol{x}_i+\left(R_i+\frac{s}{2}\right)\boldsymbol{1}
-\right].
+E_{ij}=\sum_aw_a\Psi(g_a) \tag{LSD-5}
 ```
 
-Two boxes overlap when, in every coordinate $`k`$,
+Here $`w_a`$ surface quadrature coefficient and $`\Psi`$ selected gap energy, for example a quadratic penetration spring. Differentiate this weighted energy to obtain force with the raw SDF gradient; unit-normal replacement is exact only for unit-gradient distance data.
 
 ```math
-\max(B_{i,k}^{min},B_{j,k}^{min})
-\leq
-\min(B_{i,k}^{max},B_{j,k}^{max}).
+\boldsymbol f_a^{el}=w_ak_n\max(-g_a,0)\nabla\phi_j(\boldsymbol p_a) \tag{DEM-A6}
 ```
 
-A linear BVH orders box centroids by a Morton key. If
-$`\boldsymbol{u}_i\in[0,1)^3`$ is the normalized centroid and $`Q`$ is an
-integer quantizer, then
+Here $`w_a`$ surface quadrature coefficient, $`k_n`$ quadratic gap-energy stiffness and $`\nabla\phi_j`$ raw target interpolant gradient. Differentiate the quadratic summand of (LSD-5) to obtain this force. A unit-normal expression is equivalent only for unit-gradient data; the quadrature coefficient must appear once.
 
 ```math
-\boldsymbol{q}_i=\lfloor Q\boldsymbol{u}_i\rfloor,
-\qquad
-z_i=\mathrm{interleave}(q_{i,x},q_{i,y},q_{i,z}).
+\boldsymbol F_i^c=\sum_{a\in\mathcal S_i}A_a\boldsymbol t_a \tag{DEM-11}
 ```
 
-The binary tree is formed from common prefixes of the sorted $`z_i`$. Query
-traversal rejects a complete subtree whenever its box does not overlap the
-query box. The resulting candidate set must still pass the exact geometric
-test.
-
-### 4. Level-set DEM
-
-#### Signed-distance representation
-
-A level-set rigid body is described in its material frame by a signed-distance
-field
+Here $`\mathcal S_i`$ is the selected surface quadrature, $`A_a`$ area weight and $`\boldsymbol t_a`$ contact traction. Surface resolution and weights are part of LSDEM discretization; the corresponding torque uses each sample arm.
 
 ```math
-\phi^0(\boldsymbol{X})<0
-\quad\text{inside the body},
+\boldsymbol M_{ij}=\sum_aw_a(\boldsymbol x_{c,a}-\boldsymbol x_i)\times\boldsymbol F_a \tag{LSD-6}
 ```
+
+Here $`\boldsymbol F_a`$ sample force per selected quadrature convention and $`\boldsymbol x_i`$ body center. Use the same $`w_a`$ in force, energy and torque; do not apply it twice.
+
+### 3. Conservative neighbor support
+
+Candidate discovery precedes the local laws but does not define their force. Pair skin bounds omitted-pair approach; translation and rotation must both be included in surface motion.
 
 ```math
-\phi^0(\boldsymbol{X})=0
-\quad\text{on the surface},
+\|\boldsymbol x_i-\boldsymbol x_j\|\leq R_i+R_j+s \tag{SEARCH-2}
 ```
+
+Here $`R_i,R_j`$ sphere radii and $`s`$ full pair skin. This is the conservative sphere candidate predicate; exact overlap still determines force.
 
 ```math
-\phi^0(\boldsymbol{X})>0
-\quad\text{outside the body}.
+\|\Delta\boldsymbol x_i\|+\|\Delta\boldsymbol x_j\|<s \tag{SEARCH-3}
 ```
 
-For an exact signed-distance field,
+Here each displacement is measured since neighbor construction. The triangle inequality proves no omitted translating sphere pair can enter contact while this condition holds.
 
 ```math
-\|\nabla_{\boldsymbol{X}}\phi^0\|=1
+u_i\leq\|\Delta\boldsymbol x_i\|+2r_i^b\sin(|\Delta\theta_i|/2) \tag{SEARCH-4}
 ```
 
-away from medial-axis singularities. Under translation
-$`\boldsymbol{x}_i`$, rotation $`\boldsymbol{R}_i`$, and uniform scale $`s_i`$,
+Here $`r_i^b`$ body bounding radius and $`\Delta\theta_i`$ net principal rotation angle. The chord length bounds surface motion from rotation; use total motion variation rather than an arbitrarily unwrapped angle when accumulating a conservative bound.
 
 ```math
-\boldsymbol{X}
-=\frac{1}{s_i}\boldsymbol{R}_i^T
-\left(\boldsymbol{x}-\boldsymbol{x}_i\right),
+\max_i u_i<s/2 \tag{DEM-12}
 ```
+
+Here $`s>0`$ is the full pairwise Verlet skin and $`u_i`$ a bound on surface displacement since candidate construction. This sufficient criterion prevents omitted pairs from entering contact. Non-spherical bodies require rotation as well as translation in the bound.
+
+Choose linked-cell width from the largest interaction range, map centers to integer cells, and search adjacent cells. Hierarchical levels change that range per size class. Alternatively, bound the same interactions by padded boxes and Morton-ordered BVH traversal; exact geometry remains the final filter.
 
 ```math
-\phi_i(\boldsymbol{x})=s_i\phi_i^0(\boldsymbol{X}),
-\qquad
-\nabla_{\boldsymbol{x}}\phi_i
-=\boldsymbol{R}_i\nabla_{\boldsymbol{X}}\phi_i^0.
+h\geq2R_{max}+s \tag{SEARCH-5}
 ```
 
-#### Trilinear SDF interpolation
-
-Inside one Cartesian grid cell, let
-$`\boldsymbol{\xi}=(\xi,\eta,\zeta)\in[0,1]^3`$ be the reduced coordinate and
-define
+Here $`h`$ uniform linked-cell width and $`R_{max}`$ maximum sphere radius. This choice limits candidate neighbors to adjacent cells.
 
 ```math
-N_0(u)=1-u,
-\qquad
-N_1(u)=u.
+\boldsymbol c_i=\lfloor(\boldsymbol x_i-\boldsymbol x_{min})/h\rfloor \tag{SEARCH-6}
 ```
 
-The trilinear signed distance is
+Here $`\boldsymbol c_i`$ integer cell index and $`\boldsymbol x_{min}`$ domain origin. Candidate cells differ by at most one index in each of the $`d`$ directions.
 
 ```math
-\phi_h(\boldsymbol{\xi})
-=\sum_{a,b,c\in\{0,1\}}
-\phi_{abc}N_a(\xi)N_b(\eta)N_c(\zeta).
+\boldsymbol c_j\in\boldsymbol c_i+\{-1,0,1\}^d \tag{DEM-A7}
 ```
 
-For grid spacing $`h`$, its first gradient component is
+Here $`\boldsymbol c_i`$ linked-cell index and $`d`$ dimension. Under (SEARCH-5), these adjacent cells contain every possible candidate; an exact distance filter still follows.
 
 ```math
-\frac{\partial\phi_h}{\partial x}
-=\frac{1}{h}
-\sum_{a,b,c\in\{0,1\}}
-(2a-1)\phi_{abc}N_b(\eta)N_c(\zeta),
+h_\ell=2R_\ell+s\quad(R_i\leq R_\ell) \tag{SEARCH-7}
 ```
 
-with cyclic expressions for the other two components. The outward normal is
+Here $`\ell`$ the smallest hierarchical level bounding particle radius and $`R_\ell`$ its radius bound. Search compatible coarser levels too, or large–small pairs can be lost.
 
 ```math
-\boldsymbol{n}
-=\frac{\nabla\phi_h}{\|\nabla\phi_h\|}.
+B_i=[\boldsymbol x_i-(R_i+s/2)\boldsymbol1,\boldsymbol x_i+(R_i+s/2)\boldsymbol1] \tag{SEARCH-8}
 ```
 
-Trilinear interpolation is continuous, but its gradient is generally
-discontinuous across cell boundaries. Grid resolution therefore controls both
-surface accuracy and contact-normal smoothness.
-
-#### Surface-node contact
-
-Let $`\boldsymbol{p}_a`$ be a quadrature point on body $`i`$, evaluated in the
-signed-distance field of body $`j`$. Its signed gap is
+Here $`B_i`$ skin-expanded sphere AABB and $`\boldsymbol1`$ all-ones coordinate vector. Pair boxes collectively include the full skin.
 
 ```math
-g_a=\phi_j(\boldsymbol{p}_a).
+\boldsymbol q_i=\lfloor Q\boldsymbol u_i\rfloor \tag{SEARCH-9}
 ```
 
-For $`g_a<0`$, the penetration, outward normal, closest-point approximation,
-and symmetric contact point are
+Here $`\boldsymbol u_i\in[0,1)^d`$ normalized box centroid, $`Q`$ integer quantizer and $`\boldsymbol q_i`$ integer coordinates. Interleaving their bits gives the Morton code used by the [BVH derivation](../contact_detection/README.md).
 
 ```math
-\delta_a=-g_a,
-\qquad
-\boldsymbol{n}_a
-=\frac{\nabla\phi_j(\boldsymbol{p}_a)}
-       {\|\nabla\phi_j(\boldsymbol{p}_a)\|},
+\phi_j(\boldsymbol p_a)<s_p \tag{LSD-7}
 ```
+
+Here $`s_p`$ point-level search skin. This second-level condition only screens body-pair samples and does not itself create force.
+
+Linked cells or a BVH only discover conservative candidates. Exact contact
+geometry filters them; candidate capacity overflow is a failure. The
+[collision-detection theory](../contact_detection/README.md) derives bounding
+boxes, distance queries and swept feasibility. A search update does not reset
+persistent tangential history of a surviving contact.
+
+### 4. Explicit rigid-body time integration
+
+Assemble the pair forces/torques above, add external loads and selected componentwise local damping, then divide by mass for acceleration. Symplectic Euler advances velocity before position.
 
 ```math
-\overline{\boldsymbol{p}}_a
-=\boldsymbol{p}_a-g_a\boldsymbol{n}_a,
-\qquad
-\boldsymbol{x}_{c,a}
-=\boldsymbol{p}_a-\frac{g_a}{2}\boldsymbol{n}_a.
+F_k^d=F_k[1-\alpha_f\operatorname{sgn}(F_kv_k)] \tag{DEM-7}
 ```
 
-If $`w_a`$ is the surface quadrature weight, the resultant contact force and
-moment are
+Here $`k`$ is a spatial component, $`F_k`$ resultant force, $`v_k`$ its conjugate velocity and $`\alpha_f`$ local damping factor. The same componentwise construction applies to moment/angular velocity with its rotational damping factor; it is not a viscous contact law.
 
 ```math
-\boldsymbol{F}_{ij}
-=\sum_a w_a
-\left(
-f_{n,a}\boldsymbol{n}_a+\boldsymbol{F}_{t,a}
-\right),
+\boldsymbol v_i^{n+1}=\boldsymbol v_i^n+\Delta t\boldsymbol F_i^n/m_i \tag{DEM-13}
 ```
+
+Here $`\boldsymbol F_i^n`$ is the complete selected resultant, including gravity and external/coupling loads, and $`\Delta t`$ the step.
 
 ```math
-\boldsymbol{M}_{ij}
-=\sum_a w_a
-\left(\boldsymbol{x}_{c,a}-\boldsymbol{x}_i\right)
-\times
-\left(
-f_{n,a}\boldsymbol{n}_a+\boldsymbol{F}_{t,a}
-\right).
+\boldsymbol x_i^{n+1}=\boldsymbol x_i^n+\Delta t\boldsymbol v_i^{n+1} \tag{DEM-14}
 ```
 
-For a penalty potential $`\Psi(g)`$, a compact conservative form is
+Here $`n,n+1`$ are physical time levels. Rotational advancement uses Euler balance and the proper orientation update from Section 1.
+
+Velocity Verlet is an alternative two-force scheme: predict position from accepted acceleration, refresh contact force at the predicted endpoint, and average the two accelerations for the velocity corrector. Coupled external loads keep their owner’s sampling time.
 
 ```math
-E_{ij}
-=\sum_a w_a\Psi(g_a),
-\qquad
-\Psi(g)=\frac{1}{2}k_n\langle-g\rangle_+^2.
+\boldsymbol x_i^{n+1}=\boldsymbol x_i^n+\Delta t\boldsymbol v_i^n+\tfrac12\Delta t^2\boldsymbol a_i^n \tag{DEM-15}
 ```
 
-The nodal contact force follows from
+Here $`\boldsymbol a_i^n=\boldsymbol F_i^n/m_i`$ is accepted acceleration. This is the alternative velocity-Verlet predictor, not an extra position update after symplectic Euler.
 
 ```math
-\boldsymbol{f}_a
-=-\frac{\partial E_{ij}}{\partial\boldsymbol{p}_a}
-=k_n\langle-g_a\rangle_+\boldsymbol{n}_a
+\boldsymbol v_i^{n+1}=\boldsymbol v_i^n+\tfrac12\Delta t(\boldsymbol a_i^n+\boldsymbol a_i^{n+1}) \tag{DEM-16}
 ```
 
-when $`\phi`$ is an exact signed-distance field. Tangential, rolling, and
-twisting laws use the same contact-frame kinematics as sphere contact.
+Here $`\boldsymbol a_i^{n+1}`$ requires refreshed contact geometry/force at the predicted position. External coupled loads retain the coupling owner’s sampling time; refreshing DEM contacts must not advance the other solver or accumulate contact history twice.
 
-#### Two-level LSDEM search
-
-Level-set contact uses two conservative filters. First, body bounding volumes
-must overlap after expansion by the body skin $`s_b`$. Second, a surface point
-is retained only when
+Contact stiffness bounds explicit step size. A stress servo closes a separate load-control loop after measuring current wall area, force and stiffness; its prescribed motion is boundary data for the next update.
 
 ```math
-\phi_j(\boldsymbol{p}_a)<s_p,
+\Delta t\lesssim C\sqrt{m^*/k_{eff}} \tag{DEM-18}
 ```
 
-where $`s_p`$ is the point-level skin. The body list is rebuilt when its
-bounding-volume displacement exhausts $`s_b`$; the point list is rebuilt when
-the accumulated relative motion at a candidate point exhausts $`s_p`$. This
-separates inexpensive rigid-body culling from the more expensive SDF queries.
-
-### 5. Affine-body mechanics and IPC
-
-#### Affine kinematics
-
-Let a body use four vector controls
-$`\boldsymbol{y}_0,\boldsymbol{y}_1,\boldsymbol{y}_2,\boldsymbol{y}_3`$.
-For material coordinate
-$`\boldsymbol{X}=(X_1,X_2,X_3)`$, define
+Here $`m^*`$ is contact effective mass, $`k_{eff}`$ relevant tangent stiffness and $`C`$ a stability factor depending on the integrator/network. Nonlinear contact, rotation and damping may impose tighter limits; this is not an unconditional stability guarantee.
 
 ```math
-w_0=1-X_1-X_2-X_3,
-\qquad
-w_1=X_1,
-\qquad
-w_2=X_2,
-\qquad
-w_3=X_3.
+v_w=\operatorname{clip}\left(\frac{\alpha_w(\sigma_tA-F_w)}{\Delta t K_w},-v_{max},v_{max}\right) \tag{DEM-17}
 ```
 
-The current position and velocity are
+Here $`v_w`$ is servo wall-normal velocity, $`\sigma_t`$ target stress, $`A`$ current area, $`F_w`$ measured normal force, $`K_w>0`$ aggregate normal stiffness, $`\alpha_w`$ feedback relaxation and $`v_{max}`$ speed cap. Linearizing force change as stiffness times displacement gives this feedback law; prescribed tangential velocity is independent.
+
+### 5. Affine-body kinematics and energy
+
+Affine bodies approximate rigidity with a stiff objective energy. They are
+not exactly rigid at finite penalty. Four vector controls reproduce each
+three-dimensional material point using fixed affine weights.
 
 ```math
-\boldsymbol{x}(\boldsymbol{X})
-=\sum_{a=0}^{3}w_a(\boldsymbol{X})\boldsymbol{y}_a,
-\qquad
-\boldsymbol{v}(\boldsymbol{X})
-=\sum_{a=0}^{3}w_a(\boldsymbol{X})\dot{\boldsymbol{y}}_a.
+\boldsymbol x(\boldsymbol X)=\sum_{a=0}^{3}w_a(\boldsymbol X)\boldsymbol y_a \tag{DEM-19}
 ```
 
-Equivalently,
+Here $`\boldsymbol y_a`$ are four spatial control vectors, $`w_0=1-X_1-X_2-X_3`$ and $`w_1,w_2,w_3`$ the three material coordinates. Their sum is one; the controls contain twelve scalar unknowns.
 
 ```math
-\boldsymbol{x}(\boldsymbol{X})
-=\boldsymbol{y}_0+\boldsymbol{F}\boldsymbol{X},
-\qquad
-\boldsymbol{F}
-=
-\left[
-\boldsymbol{y}_1-\boldsymbol{y}_0,\;
-\boldsymbol{y}_2-\boldsymbol{y}_0,\;
-\boldsymbol{y}_3-\boldsymbol{y}_0
-\right].
+\boldsymbol F=[\boldsymbol y_1-\boldsymbol y_0,\boldsymbol y_2-\boldsymbol y_0,\boldsymbol y_3-\boldsymbol y_0] \tag{DEM-20}
 ```
 
-The map contains translation, rotation, stretch, and shear while retaining
-only twelve scalar degrees of freedom per body.
-
-The consistent $`4\times4`$ control mass matrix is
+Here $`\boldsymbol F`$ is the constant affine deformation matrix. It maps translation-free reference directions to their current directions.
 
 ```math
-M_{ab}
-=\int_{\Omega_0}\rho_0w_aw_b\,\mathrm dV.
+\boldsymbol v(\boldsymbol X)=\sum_{a=0}^3w_a(\boldsymbol X)\dot{\boldsymbol y}_a \tag{DEM-A8}
 ```
 
-The kinetic energy is
+Here $`w_a`$ fixed affine material weights and $`\dot{\boldsymbol y}_a`$ control velocities. Differentiate the affine position map (DEM-19) in physical time to obtain this velocity field.
+
+Substitute the affine velocity into continuum kinetic energy and integrate its fixed weights to obtain consistent control mass and kinetic energy. Apply the same virtual-work map to external acceleration.
 
 ```math
-T
-=\frac{1}{2}
-\sum_{a=0}^{3}\sum_{b=0}^{3}
-M_{ab}\,
-\dot{\boldsymbol{y}}_a\cdot\dot{\boldsymbol{y}}_b.
+M_{ab}=\int_{\Omega_0}\rho_0w_aw_b\,dV_0 \tag{DEM-21}
 ```
 
-For a body force $`\boldsymbol{b}`$, the generalized force is
+Here $`M_{ab}`$ is consistent control mass. Substituting the affine velocity expansion into continuum kinetic energy gives the quadratic mass form; independent diagonal point masses would change that model.
 
 ```math
-\boldsymbol{f}_a
-=\int_{\Omega_0}\rho_0w_a\boldsymbol{b}\,\mathrm dV.
+T=\tfrac12\sum_{a,b}M_{ab}\dot{\boldsymbol y}_a\cdot\dot{\boldsymbol y}_b \tag{ABD-1}
 ```
 
-#### Affine rigidity
-
-A rotation-invariant rigidity potential is
+Here $`M_{ab}`$ consistent control mass and $`\dot{\boldsymbol y}_a`$ control velocity. Substitute the affine velocity expansion into continuum kinetic energy to obtain this form.
 
 ```math
-E_r(\boldsymbol{F})
-=\frac{VE}{8}
-\left\|
-\boldsymbol{F}^T\boldsymbol{F}-\boldsymbol{1}
-\right\|_F^2,
+\boldsymbol f_a=\int_{\Omega_0}\rho_0w_a\boldsymbol b\,dV_0 \tag{ABD-2}
 ```
 
-where $`V`$ is the reference volume and $`E`$ controls affine rigidity. It
-vanishes for every $`\boldsymbol{F}\in SO(3)`$, penalizes stretch and shear,
-and does not penalize rigid rotation.
-
-Let
+Here $`\boldsymbol b`$ prescribed body acceleration and $`w_a`$ affine shape. The load potential for a dead load is minus the dot product of these generalized forces with their controls.
 
 ```math
-\boldsymbol{C}
-=\boldsymbol{F}^T\boldsymbol{F}-\boldsymbol{1}.
+U_{ext}=-\sum_a\boldsymbol f_a\cdot\boldsymbol y_a \tag{DEM-A10}
 ```
 
-The derivative with respect to the affine matrix is
+Here $`\boldsymbol f_a`$ dead generalized load from (ABD-2) and $`\boldsymbol y_a`$ current control. Its negative derivative gives the applied generalized force.
+
+The objective rigidity density penalizes stretch/shear. Differentiating through the affine matrix gives its control force/tangent without penalizing proper rigid rotation.
 
 ```math
-\frac{\partial E_r}{\partial\boldsymbol{F}}
-=\frac{VE}{2}\boldsymbol{F}\boldsymbol{C}.
+E_r=\frac{V_0E}{8}\|\boldsymbol F^T\boldsymbol F-\boldsymbol I\|_F^2 \tag{DEM-22}
 ```
 
-#### Incremental potential
-
-With
+Here $`V_0`$ is reference volume and $`E`$ affine rigidity modulus. This energy penalizes stretch/shear and vanishes on proper rotations; positive determinant must separately exclude reflection/inversion.
 
 ```math
-\widetilde{\boldsymbol{y}}
-=\boldsymbol{y}^n+\Delta t\,\dot{\boldsymbol{y}}^n,
+\partial E_r/\partial\boldsymbol F=\tfrac12V_0E\boldsymbol F(\boldsymbol F^T\boldsymbol F-\boldsymbol I) \tag{DEM-23}
 ```
 
-one implicit step minimizes
+Here the derivative is a matrix with energy units. Apply the chain rule through the constant control-to-affine map to obtain generalized force and tangent.
+
+### 6. Joints, motors and implicit affine stepping
+
+Reconstruct each joint’s anchors and material directions from the same controls before defining joint energy. Anchor/axis penalties leave one revolute degree of freedom; transverse directions measure its angle and set a motor target.
 
 ```math
-\Pi(\boldsymbol{y})
-=\frac{1}{2}
-\|\boldsymbol{y}-\widetilde{\boldsymbol{y}}\|_{\boldsymbol{M}}^2
-+\Delta t^2
-\left[
-E_r(\boldsymbol{y})
-+E_c(\boldsymbol{y})
-+E_j(\boldsymbol{y})
-+U_{ext}(\boldsymbol{y})
-\right]
-+D(\boldsymbol{y};\boldsymbol{y}^n).
+\boldsymbol a_s=\sum_cw_{s,c}^{a}\boldsymbol y_{s,c} \tag{JOINT-1}
 ```
 
-Here
+Here $`s=A,B`$ joint side, $`c`$ affine control index and $`w_{s,c}^a`$ fixed anchor interpolation weights. Their sum is one for a position.
 
 ```math
-\|\boldsymbol{z}\|_{\boldsymbol{M}}^2
-=\boldsymbol{z}^T\boldsymbol{M}\boldsymbol{z},
-\qquad
-U_{ext}
-=-\sum_a\boldsymbol{f}_a\cdot\boldsymbol{y}_a,
+\boldsymbol d_s=\sum_cw_{s,c}^{d}\boldsymbol y_{s,c} \tag{JOINT-2}
 ```
 
-and $`D`$ collects optional damping or friction potentials. The accepted
-velocity is
+Here $`w_{s,c}^d`$ fixed material-direction weights. Their sum is zero, so translating the body does not rotate its axis.
 
 ```math
-\dot{\boldsymbol{y}}^{n+1}
-=\frac{\boldsymbol{y}^{n+1}-\boldsymbol{y}^n}{\Delta t}.
+E_j=\tfrac12k_a\|\boldsymbol a_A-\boldsymbol a_B\|^2+\tfrac12k_d\|\boldsymbol d_A-\boldsymbol d_B\|^2 \tag{DEM-26}
 ```
 
-Newton's method solves
+Here $`A,B`$ label joint sides, $`\boldsymbol a_s`$ anchors reconstructed by affine position weights, $`\boldsymbol d_s`$ material axis vectors reconstructed by direction weights, and $`k_a,k_d`$ penalty coefficients. Coincident anchors/axes leave relative axial rotation free.
 
 ```math
-\boldsymbol{H}\Delta\boldsymbol{y}
-=-\nabla\Pi,
-\qquad
-\boldsymbol{H}=\nabla^2\Pi,
+\theta=\operatorname{atan2}(\boldsymbol u_B\cdot\boldsymbol v_A,\boldsymbol u_B\cdot\boldsymbol u_A) \tag{DEM-27}
 ```
 
-followed by a feasible, energy-decreasing line search.
-
-#### Shared IPC contact law
-
-The scalar BarrierIPC, regularized-friction, and CCD feasibility
-equations are maintained in the
-[shared contact-model theory](../physics_model/contact_model/README.md#incremental-potential-contact).
-For affine bodies, each primitive position is first mapped from the four
-control vectors by the affine weights; the resulting contact energy,
-gradient, and Hessian then enter the incremental potential above. Lagged
-friction freezes its contact frame in an outer iteration, while a fully
-implicit law differentiates the current normal force and frame.
-
-### 6. Explicit rigid-body integration and stress-controlled servo walls
-
-For translational acceleration
-$`\boldsymbol{a}_i^n=\boldsymbol{F}_i^n/m_i`$, symplectic Euler uses
+Here $`\boldsymbol u_A,\boldsymbol v_A`$ are transverse directions of side A and $`\boldsymbol u_B`$ the corresponding side-B direction. The sign follows this ordered basis; angles in the equations are radians.
 
 ```math
-\boldsymbol{v}_i^{n+1}
-=\boldsymbol{v}_i^n+\Delta t\boldsymbol{a}_i^n,
-\qquad
-\boldsymbol{x}_i^{n+1}
-=\boldsymbol{x}_i^n+\Delta t\boldsymbol{v}_i^{n+1}.
+E_m=\tfrac12k_m\|\boldsymbol u_B-\cos\theta_t\boldsymbol u_A-\sin\theta_t\boldsymbol v_A\|^2 \tag{DEM-28}
 ```
 
-Velocity Verlet instead uses
+Here $`k_m`$ is motor stiffness and $`\theta_t`$ target angle. For a violated angle limit the same direction penalty uses the clipped bound as target; inactive limits contribute zero.
 
 ```math
-\boldsymbol{x}_i^{n+1}
-=\boldsymbol{x}_i^n
-+\Delta t\boldsymbol{v}_i^n
-+\frac{\Delta t^2}{2}\boldsymbol{a}_i^n,
+\theta_c=\min(\theta_{max},\max(\theta_{min},\theta)) \tag{JOINT-3}
 ```
+
+Here $`\theta_{min},\theta_{max}`$ joint limits. Activate the direction penalty at clipped target $`\theta_c`$ only outside the interval; inside it contributes zero.
+
+Now all conservative energy terms are defined. Build the inertial predictor, add rigidity, contact, joint and load energies with the common time scale, and linearize stationarity. A collision-feasible line search follows each Newton direction; endpoint velocity is recovered only after acceptance.
 
 ```math
-\boldsymbol{v}_i^{n+1}
-=\boldsymbol{v}_i^n
-+\frac{\Delta t}{2}
-\left(\boldsymbol{a}_i^n+\boldsymbol{a}_i^{n+1}\right).
+\widetilde{\boldsymbol y}=\boldsymbol y^n+\Delta t\dot{\boldsymbol y}^n \tag{DEM-A9}
 ```
 
-The rotational state obeys the same angular-momentum balance from Section 1;
-for a unit quaternion $`\boldsymbol{q}`$ its kinematic equation is
+Here $`n`$ accepted time level and $`\widetilde{\boldsymbol y}`$ backward-Euler inertial predictor used in (DEM-24). Newmark instead uses its acceleration-aware predictor.
+
+Backward Euler relates endpoint velocity to control displacement:
 
 ```math
-\dot{\boldsymbol{q}}
-=\frac12\boldsymbol{q}\otimes(0,\boldsymbol{\omega}^b),
-\qquad
-\|\boldsymbol{q}\|=1.
+\dot{\boldsymbol y}^{n+1}=(\boldsymbol y^{n+1}-\boldsymbol y^n)/\Delta t \tag{ABD-3}
 ```
 
-For a servo wall of current area $`A`$, measured normal force $`F`$, target stress
-$`\sigma_t`$, and aggregate normal contact stiffness $`K`$, define the force
-error and adaptive gain
+Here this endpoint velocity follows the backward-Euler incremental potential. The selectable Newmark route instead uses its endpoint acceleration/velocity relations; the two are alternatives.
+
+For backward Euler, let the endpoint control velocity satisfy the momentum
+balance with constant reference control mass. Write the energy-derived forces
+and the lagged dissipative term on the same side:
 
 ```math
-e_F=\sigma_tA-F,
-\qquad
-G=\frac{\alpha}{\Delta t\,K},
+\boldsymbol M\frac{\dot{\boldsymbol y}^{n+1}-\dot{\boldsymbol y}^n}{\Delta t}+\nabla_yE(\boldsymbol y^{n+1})+\Delta t^{-2}\nabla_yD(\boldsymbol y^{n+1})=\boldsymbol0 \tag{ABD-D1}
 ```
 
-where $`0<\alpha\leq1`$ is the relaxation factor. The bounded wall-normal
-velocity is
+Here $`E=E_r+E_c+E_j+U_{ext}`$ is the summed potential energy, $`\boldsymbol M`$ the constant affine control mass, and $`D`$ the already time-scaled lagged friction/damping potential in (DEM-24). Superscripts $`n,n+1`$ denote accepted start and unknown endpoint.
+
+Use endpoint velocity (ABD-3) to eliminate velocity. With predictor (DEM-A9), multiply the force balance by the squared step:
 
 ```math
-v_n
-=\mathrm{clip}
-\left(Ge_F,-v_{max},v_{max}\right).
+\boldsymbol M(\boldsymbol y-\widetilde{\boldsymbol y})+\Delta t^2\nabla_yE(\boldsymbol y)+\nabla_yD(\boldsymbol y)=\boldsymbol0 \tag{ABD-D2}
 ```
 
-Prescribed tangential wall velocity is retained independently. Recomputing
-$`A`$, $`F`$, and $`K`$ closes the discrete stress-feedback loop as the specimen
-deforms.
-
-### 7. Affine-body revolute joints, motors, and angle limits
-
-Let the two sides of a joint reconstruct their anchor and material direction
-vectors from affine controls,
+Here $`\boldsymbol y=\boldsymbol y^{n+1}`$ and $`\widetilde{\boldsymbol y}`$ is the known inertial predictor. The first term is the gradient of a quadratic because the reference mass is constant; integrating each term gives (DEM-24).
 
 ```math
-\boldsymbol{a}_s=\sum_{c=0}^{3}w_{s,c}^{a}\boldsymbol{y}_{s,c},
-\qquad
-\boldsymbol{d}_s=\sum_{c=0}^{3}w_{s,c}^{d}\boldsymbol{y}_{s,c},
-\qquad s\in\{A,B\}.
+\Pi_{BE}=\tfrac12(\boldsymbol y-\widetilde{\boldsymbol y})^T\boldsymbol M(\boldsymbol y-\widetilde{\boldsymbol y})+\Delta t^2(E_r+E_c+E_j+U_{ext})+D \tag{DEM-24}
 ```
 
-Coincident anchors and axes are imposed by quadratic energies
+Here $`\widetilde{\boldsymbol y}=\boldsymbol y^n+\Delta t\dot{\boldsymbol y}^n`$ is backward-Euler prediction, $`E_c`$ IPC energy, $`E_j`$ joint energy, $`U_{ext}`$ conservative load potential and $`D`$ the consistently scaled lagged friction/damping potential. Differentiating and dividing by $`\Delta t^2`$ gives physical force balance.
 
 ```math
-E_{joint}
-=\frac{k_a}{2}\|\boldsymbol{a}_A-\boldsymbol{a}_B\|^2
-+\frac{k_d}{2}\|\boldsymbol{d}_A-\boldsymbol{d}_B\|^2.
+\boldsymbol H\Delta\boldsymbol y=-\nabla\Pi \tag{DEM-25}
 ```
 
-Choose orthogonal transverse directions
-$`\boldsymbol{u}_A,\boldsymbol{v}_A`$ on side $`A`$ and
-$`\boldsymbol{u}_B`$ on side $`B`$. The signed revolute angle is
+Here $`\boldsymbol H`$ is the assembled exact or selected projected Newton tangent and $`\Pi`$ the applicable incremental potential. Line search is limited by continuous collision detection and material orientation; a projected tangent does not replace the physical residual.
 
-```math
-\theta
-=\mathrm{atan2}
-\left(
-\boldsymbol{u}_B\cdot\boldsymbol{v}_A,
-\boldsymbol{u}_B\cdot\boldsymbol{u}_A
-\right).
-```
+For the selectable three-coefficient Newmark scheme, replace the inertial
+term by its Newmark predictor and acceleration factor as in the
+[FEM time discretization](../fem/README.md#time-discretization-and-nonlinear-solve).
+All coupled blocks must use physical force units after scaling. Fully implicit
+friction differentiates endpoint velocity, current force and frame; it is a
+residual equation rather than a frozen-frame potential minimization.
 
-A motor target $`\theta_t`$ is represented by
+### 7. Computational sequence and equation correspondence
 
-```math
-E_m
-=\frac{k_m}{2}
-\left\|
-\boldsymbol{u}_B
--\cos\theta_t\boldsymbol{u}_A
--\sin\theta_t\boldsymbol{v}_A
-\right\|^2.
-```
-
-For limits $`\theta_{min}\leq\theta\leq\theta_{max}`$, set
-
-```math
-\theta_c
-=\min\left(\theta_{max},\max(\theta_{min},\theta)\right)
-```
-
-and activate the same quadratic direction penalty with target $`\theta_c`$
-only when $`\theta\ne\theta_c`$. These joint energies enter the affine
-incremental potential and therefore share its Newton solve and feasible line
-search.
+| Branch / stage | Read and evaluate | Write and next consumer |
+| --- | --- | --- |
+| Setup: mass and frames | Integrate (RB-1)–(RB-4), (DEM-6); transform orientation/spin using (DEM-A1)–(DEM-A2), (RB-5)–(RB-6). | Constant material inertia and current rigid frame. Level-set query geometry uses (DEM-8)–(DEM-10). |
+| Explicit 1: `update_neighbor_list` / level-set variant | Compare accumulated translation/rotation with (SEARCH-3)–(SEARCH-4), (DEM-12); rebuild/refit candidate support using (SEARCH-2), (SEARCH-5)–(SEARCH-9). | Candidate and surviving-history tables. A rebuild transfers surviving history; it does not integrate it. |
+| Explicit 2: `system_resolve` | Narrow-phase geometry evaluates gaps, application points and relative velocities. LSDEM samples (LSD-1)–(LSD-4). Each contact law updates its force/history and scatters by (DEM-A3)–(DEM-A4), (SEARCH-1), (DEM-11), (LSD-6). | Particle force/torque and per-contact energy/work. Include the raw SDF gradient and quadrature measure once in elastic force (DEM-A6). |
+| Explicit 3: `integration` | Assemble (DEM-2)–(DEM-4), apply damping (DEM-7), then Euler (DEM-13)–(DEM-14) or the Verlet position predictor (DEM-15). Servo feedback (DEM-17) supplies prescribed wall motion. | Euler endpoint, or a Verlet trial endpoint whose contact force is not yet current. Respect (DEM-18). |
+| Explicit 4: Verlet corrector | At the predicted geometry, rebuild/resolve contacts as needed, restore the externally sampled coupled load and use both accelerations in (DEM-16). | Corrected velocity/orientation and once-advanced contact history. The force refresh does not add the external coupling load a second time. |
+| Affine 1: `_step_once` | Save accepted controls/velocities, build predictor (DEM-A9), current affine map (DEM-19)–(DEM-20) and joint geometry (JOINT-1)–(JOINT-2). | Fixed attempted-step reference and trial controls. Each contact/friction evaluation reads this same trial. |
+| Affine 2: `_assemble_system_device` | Integrate control mass (DEM-21), load (ABD-2), rigidity (DEM-22)–(DEM-23), joint/motor terms (DEM-26)–(DEM-28), (JOINT-3), and selected barrier/friction. Compose (DEM-24). | One force-scaled residual and all control stiffness blocks. The geometric control map supplies virtual work (DEM-A10). |
+| Affine 3: solve / CCD / refresh | Solve (DEM-25), bound current control motion by CCD, evaluate a new trial and reassemble. Lagged friction repeats its inner equilibrium after refreshing force/frame; fully implicit friction differentiates the current frame in its force Jacobian. | Continue until physical force and represented motion converge; these are nonlinear iterations inside one physical step. |
+| Affine 4: accept or restore | Recover endpoint velocity by (ABD-3) or the selected Newmark relation and commit histories. | Accepted controls, motion, reactions and diagnostics; restore the complete step-start state on failure. |
 
 ## Typical workflow
 
@@ -916,6 +686,18 @@ Set `scheme="AffineBody"` and configure nonlinear options with
 gradient, Hessian, CCD, line search, and Krylov paths. Assembly can be
 `"MatrixFree"`, `"COO"`, or `"HashTriplet"` depending on the selected solver.
 
+AffineBody mesh IPC sizes the global PT and EE buffers from the assembled
+surface triangle count. Each capacity is `max(1, ceil(triangles * coordination))`.
+Set `point_triangle_coordination_number` and `edge_edge_coordination_number`
+(defaults 32 and 128), or use `contact_coordination_number` for both. These settings are separate from body-level coordination.
+
+AffineBody matrix capacity is derived from the assembly stencils; remove the
+old `affine_contact_block_capacity` allocation key. Lagged mesh friction in
+HashTriplet groups contacts by body pair and reserves at most 56 non-diagonal
+blocks per pair. Fully implicit friction writes at most 216 PT or 224 EE raw
+non-diagonal blocks per contact. COO also stores the diagonal contributions.
+The body-pair barrier reserves its Hessian and projection workspace separately.
+
 IPC initial states must be strictly feasible: body-body and body-wall gaps
 must be positive and inside the configured barrier activation distance only
 when contact is intended.
@@ -938,7 +720,131 @@ the connected pair is removed from body--body IPC, but each link still collides
 with other links and walls. `set_joint_target_angle(...)` may update a motor
 after initialization.
 
-Implicit AffineBody and LSMPM Soft-Affine IPC runs accept
+For time-dependent drives in `dem.run`, use
+`preintegration_function=controller` and decorate the controller with
+`geotaichi.python_callback` when it calls Python setup/control APIs such as
+`set_joint_target_angles`. ABD executes it before each step, including the
+initial physical/JIT step. The `function` callback runs after the accepted
+solve; the solver increments its clock afterward, so endpoint commands and
+observations use `current_time + delta`. Default callbacks remain Taichi
+kernels. Neither callback changes the nonlinear solver's numerical method.
+
+`add_joint` returns the zero-based joint ID. `JointType="Fixed"` constrains
+the anchor, axis and one transverse director, locking relative rigid motion;
+`JointType="Spherical"` constrains only the anchor. For these two types,
+`WorldAxis` defaults to `[0, 0, 1]`; motors, angular limits and angular damping
+are rejected. All three types use soft quadratic constraints, with errors
+set by load and stiffness. They share the existing Taichi assembly and are
+available in standalone ABD, finite-strain MPM--ABD, and FEM--ABD coupling.
+
+`set_joint_target_angles(jointIDs, target_angles)` updates a subset of revolute
+motors between steps. Both arguments are equal-length vectors; IDs must be
+unique integers and angles finite degrees. Invalid batches leave every target
+unchanged. `get_joint_states()` requires an initialized engine and returns
+arrays in joint-ID order: `joint_type`, `angle` (degrees in `[-180, 180]`),
+`angular_velocity` (degrees/s), `target_angle` (degrees), `anchor_error` (m),
+and `axis_error` (dimensionless director difference). Body--body angles measure
+side `BodyID2` relative to `BodyID1`; world joints measure `BodyID1` relative
+to the world frame. These angles are relative to the initial joint frames.
+The angular speed is the analytic derivative of that coordinate, including
+affine deformation. Fixed/spherical joints report zero angle and speed;
+`axis_error` is unconstrained for spherical joints. The scalar angle wraps at
+180 degrees and does not count accumulated turns. Motor targets enter through
+sine/cosine and are not restricted to that reporting interval. This does not
+establish reliable continuous-wheel operation: repeated turns, phase tracking
+and any angle-limit interaction still need a dedicated regression. There is
+currently no public prescribed-angular-speed or joint-torque drive.
+
+### Robot control and differentiable trajectories
+
+The same joint model can drive an arm, an excavator linkage or a floating-base
+leg mechanism. Use finite-strain MPM--ABD IPC for continuum soil interaction; see
+[coupled trajectory adjoints](../mpdem/README.md#continuum-mpm--abd-trajectory-adjoints).
+Keep a walking robot's base free and let contact carry support loads.
+
+```python
+trajectory = dem.differentiable_affine(steps=len(commands))
+for target_angles in commands:  # degrees, one vector per fixed time step
+    dem.set_joint_target_angles(motor_ids, target_angles)
+    trajectory.step()
+    feedback = dem.get_joint_states()
+gradients = trajectory.backward(terminal_control_gradient)
+du = gradients["joint_target_angle_degrees_per_step"]
+```
+
+Standalone ABD, finite-strain MPM--ABD and FEM--ABD tapes record the exact motor
+targets for each accepted step. Their backward results include
+`joint_target_angle_radians_per_step` and
+`joint_target_angle_degrees_per_step`, shaped `(recorded_steps, joint_count)`.
+The existing `joint_target_angle_radians`/`joint_target_angle_degrees` arrays
+sum these rows: they differentiate a common offset added to all recorded
+targets. Unactuated and non-revolute columns are zero. Backward replay restores
+the caller's current targets even if they changed after the last forward step.
+The derivatives treat commands as independent inputs; differentiation through
+a feedback controller requires the controller's own chain rule. Stiffness,
+damping, gravity and other model parameters must stay fixed during recording
+and replay. Existing backward-Euler, contact-branch and friction restrictions
+still apply.
+
+The [arm example](../../examples/dem/AffineBody/robot_multilink_arm/robot_multilink_arm.py)
+accepts `--differentiable --motion-amplitude 5 --steps 20 --output-dir /tmp/arm`
+to exercise changing targets and save their per-step gradients.
+Focused evidence is in
+[joint/control tests](../../tests/unit/dem/test_affine_robot_controls.py) and
+[plastic coupling gradients](../../tests/integration/mpdem/test_direct_affine_trajectory_gradients.py).
+
+Standalone mesh-ABD trajectories reverse every executed lagged-friction outer
+solve, including the refresh of normal load, tangent projection and closest
+weights. Fixed plane and triangular walls retain their wall identity in the
+friction cache. Replay uses one step's outer-iterate workspace alongside the
+position/velocity tape. The single-equilibrium `differentiate_affine_step`
+interface retains its frozen-cache meaning; use `trajectory.backward` for the
+derivative of a complete step with refreshed friction.
+
+Contact activation, closest-feature choices and iteration counts are discrete.
+The returned derivative is local to the executed branches. A trajectory may
+create and lose contacts over time, but this does not supply a derivative of
+every possible change in contact sequence. The
+[complete grasp check and small trajectory optimization](../../examples/dem/AffineBody/robot_grasp/README.md)
+compare against perturbed complete forward runs.
+
+The minimum application model depends on the requested observable. Prescribed
+joint motion can represent an ideal actuator without an electric motor,
+hydraulic cylinder or powertrain model. Current angle motors are compliant
+position servos; integrating a speed command into their target angle supplies
+a position reference, not an exactly enforced angular-speed constraint.
+
+| Application | Minimum model for the task | Detail to add only when required |
+| --- | --- | --- |
+| Arm grasping an object | Links with mass/inertia, joints and a supplied motion sequence; an actuated gripper; a dynamically free object; frictional gripper/object/environment contact | A prismatic joint only if the chosen gripper needs one; IK for Cartesian commands, URDF import, motor/electrical models and effort caps for hardware feasibility |
+| Excavator digging soil | Bucket and driven boom/stick/bucket links; plastic MPM soil with appropriate parameters; two-way bucket--soil contact and friction; a fixed base for stationary digging, or a free supported base when machine motion matters | Explicit cylinders and hydraulics for pressure/flow/actuator studies; detailed bucket linkage, tracks or powertrain when those are the observable |
+| Wheeled vehicle on soil | Free chassis and wheels with mass/inertia; wheel-axis joints; a rotation drive; plastic MPM soil and two-way wheel--soil contact/friction; steering only for turning | Suspension for ride/load-transfer studies; deformable tires when tire compliance matters; torque limits/powertrain for power-limited mobility |
+| Robot walking on soil | Free base, leg/foot geometry and inertias, driven joints, a supplied gait that maintains support/balance, and two-way foot--soil frictional contact | Sensor emulation, adaptive balance control, MPC/RL, actuator detail and effort caps according to the task |
+
+For vehicle mobility and walking, let chassis/base translation follow the
+computed forces; prescribing it would remove the soil-dependent slip,
+sinkage or loss of support being investigated. A speed-driven wheel can still
+slip or spin while the vehicle barely moves. For grasping, let the payload
+follow contact forces rather than attaching it to the hand when testing grip.
+Rigid wheels and feet suffice for a first soil-interaction model. Detailed
+hydraulics, deformable tires, IK, URDF and virtual sensors are not prerequisites
+for the supplied-motion tasks above.
+
+Current shared foundations cover joints, angle-reference sequences, contact
+and the supported coupled state/control VJPs. The next application evidence
+should be a grip/lift test, a driven bucket soil sweep, repeated wheel turns
+with a free chassis, and a free-base gait on soil. The existing small derivative
+tests do not establish those application outcomes. Add a torque input or
+bounded servo when the question includes stalling, motor feasibility or
+available traction at a given actuator limit. Prescribed-motion runs instead
+answer what soil/contact response that imposed motion requires.
+
+Angle motors are director springs, not ideal torque sources. Angle limits are
+soft penalties. Contact switches and angle-wrap crossings are nonsmooth, so
+trajectory derivatives are local to the recorded branches; these capabilities
+do not establish successful excavation or stable walking.
+
+Implicit AffineBody IPC runs accept
 `enable_step_retry`, `step_retry_max_retries`, `step_retry_reduction`, and
 `step_retry_minimum_timestep` in `set_solver`. Retry is bounded, restores the
 device/host step-start transaction, and catches only solve/line-search
@@ -972,8 +878,8 @@ Set these through `dem.set_affine_body_parameters(...)`. The fixed linear target
 is `max(linear_tolerance, linear_relative_tolerance * initial_residual)`;
 setting only `linear_tolerance` selects absolute-only stopping, including when
 replacing an earlier relative setting. Supply both keys to use both branches.
-Either tolerance may be zero, but not both. Both HashTriplet and COO, supported
-adjoints, and LSMPM soft--ABD consume these controls. Fully implicit force checks
+Either tolerance may be zero, but not both. Both HashTriplet and COO and supported
+adjoints consume these controls. Fully implicit force checks
 can require a tighter inner solve; failure never increases a threshold.
 Explicit values remain authoritative within that force safeguard.
 For BackwardEuler, `newton_tolerance * dt` bounds the unapplied Newton
@@ -1002,7 +908,7 @@ the other integration triples. The outer friction test applies the same
 correction-velocity measure after rebuilding
 the frozen normal force and tangent basis. The line search starts from the CCD
 feasible step and halves it until the frozen incremental potential is
-non-increasing. ABD, soft-affine and Direct MPM--ABD also accept f64 reduction
+non-increasing. ABD and finite-strain MPM--ABD also accept f64 reduction
 roundoff only when both the predicted decrease and observed increase fit
 `1e-12 * max(abs(E_old), abs(E_trial))`. There is no absolute energy floor;
 Newton convergence remains mandatory. The outer friction threshold is mandatory

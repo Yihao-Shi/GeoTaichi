@@ -11,16 +11,24 @@ compatibility, and numerical acceptance criteria as one model contract.
 
 ## Required outcome
 
-Deliver:
+For an ordinary example, deliver one self-contained Python script using the
+public facade. Define model parameters, geometry, materials, boundaries,
+capacities, solver setup and execution directly in that script, following a
+nearby maintained example. Do not create a model/configuration JSON, a separate
+model-factory module, or an example README.
 
-1. a completed model contract with assumptions and unresolved physical choices;
-2. a repository-relative Python script using the public `geotaichi` facade;
-3. an evidence ledger for every non-default API choice;
-4. syntax, configuration, reduced-run, and physics-validation results as available;
-5. a handoff separating verified behavior from production-only checks.
+Keep units, assumptions and essential setup validation in concise model comments.
+Put postprocessing, benchmark comparison, acceptance criteria and evaluation in
+a separate Python file, under the existing `draw/` directory where applicable.
+The model may write physical outputs and solver diagnostics; it must not score
+its own results or automatically invoke evaluation. Keep actual validation
+results and skipped checks in the handoff or separate evaluation record.
 
-Do not call a script complete merely because it parses or advances without an
-exception.
+A physical model contract is still a planning checklist; it need not be a JSON
+artifact. JSON schemas and contract-driven assets are interchange boundaries
+for explicitly requested Blender/MCP/SolverJob work only. They do not determine
+the layout of ordinary examples. Never declare a model validated merely because
+it parses or advances without an exception.
 
 ## Source authority
 
@@ -49,21 +57,17 @@ Choose one primary operation:
 - update API/theory documentation;
 - prepare or monitor a long production run.
 
-For a new or materially changed model, create the contract before composing
-the script. Read [model-contract.md](references/model-contract.md), copy
-`assets/model-contract.json`, and validate it with:
+For a new or materially changed model, resolve the physical checklist in
+[model-contract.md](references/model-contract.md) before writing the script.
+Keep model inputs directly in Python and evaluation criteria in its separate
+evaluation file. Do not copy `assets/model-contract.json` for an ordinary example.
 
-```bash
-python agent/geotaichi-model-builder/scripts/validate_model_contract.py model-contract.json
-```
+When the requested deliverable is explicitly a Blender/MCP/SolverJob bundle,
+read [solver-job.md](references/solver-job.md); its versioned exchange schemas
+remain the supported tool boundary.
 
-When handing the model to Blender, MCP, or the local job CLI, also read
-[solver-job.md](references/solver-job.md) and copy the versioned
-`assets/solver-job.json`/`assets/scene-manifest.json` boundaries.
-
-Use `[AGENT]` for discovery, implementation, validation, and ordinary
-diagnosis. Use `[USER ACTION REQUIRED]` only when a missing choice changes the
-physical problem or requires authority outside the request.
+Use `[AGENT]` for ordinary discovery, implementation and validation.
+Use `[USER ACTION REQUIRED]` only for a missing physical choice or authority.
 
 ### 2. Select the owning facade
 
@@ -138,7 +142,8 @@ browse/query/inspection implementation.
 
 ### 4. Build an evidence ledger
 
-For each non-default feature, record:
+For each non-default feature, retain the following evidence in the handoff
+or separate evaluation record; do not create a sidecar solely for this ledger:
 
 ```text
 physical intent -> facade method/full key path -> accepted value/default
@@ -172,34 +177,19 @@ If the script creates or remeshes a FEM volume mesh, insert a preflight before
 the production run. Record finite coordinates, connectivity bounds, consistent
 orientation, positive element measures, minimum/mean element quality, the
 explicit critical timestep when applicable, and one zero-load solver step.
-Declare these as a required `mesh_quality` invariant in the model contract and
+Declare these as required mesh-quality criteria in the separate evaluation and
 reject the candidate when the predeclared quality bound or first-step check
 fails.
 
-Use nearby examples for style and call order. Use the templates under `assets/`
-only as lifecycle scaffolds; populate their dictionaries from the contract and
-current source.
+Use one to three nearby maintained examples for public call order and style.
+Write each requested model as one Python file in its owning example directory.
+Keep scene construction in that file; do not import or dynamically execute a
+second example or an example-specific factory. Ordinary library imports and
+external geometry/data files remain allowed.
 
-Deliver one self-contained script under each requested module's example directory.
-Do not import or dynamically execute other example scripts for geometry, scene
-setup, solver orchestration, or output. Import solver/library APIs normally;
-keep example-specific setup in the owning script even for comparable variants.
-
-Select the asset matching the facade rather than relying on a generic name:
-
-- `mpm_model_template.py` for `MPM`;
-- `dem_model_template.py` for `DEM`, including LSDEM/LSMPM/AffineBody;
-- `mpdem_model_template.py` for Lagrangian `DEMPM`/MPDEM;
-- `fem_model_template.py` for volume or cloth `FEM`;
-- `fedem_model_template.py` for explicit `FEDEM`/`DEMFEM`; adapt it to the
-  documented implicit lifecycle for FEM--AffineBody IPC;
-- `fempm_model_template.py` for `FEMPM`/`MPMFEM` (the canonical asset is
-  explicit; use `examples/fempm/implicit_ipc_elastic_contact/implicit_ipc_elastic_contact.py` for the
-  Direct-MPM implicit IPC lifecycle);
-- `iga_model_template.py` for pure `IGA` with a Python problem factory;
-- `igampm_model_template.py` for coupled IGA--MPM;
-- `coupled_model_template.py` only as the compatibility scaffold for older
-  MPDEM/CFDEM generation flows.
+The `*_model_template.py` assets implement contract-driven SolverJob integration.
+Use them only for an explicitly requested job bundle, rather than copying their
+JSON loading, dynamic factories or live-task scaffolding into an ordinary example.
 
 Treat capacity as correctness. Estimate particles, bodies, grid/surface nodes,
 constraints, and contact candidates with a stated margin. Never handle overflow
@@ -230,8 +220,7 @@ unresolved, report that uncertainty instead of guessing.
 Run the static inspector:
 
 ```bash
-python agent/geotaichi-model-builder/scripts/inspect_example.py path/to/model.py \
-  --contract path/to/model-contract.json
+python agent/geotaichi-model-builder/scripts/inspect_example.py path/to/model.py
 ```
 
 Resolve errors before runtime. Treat warnings as items requiring evidence, not
@@ -248,7 +237,7 @@ Read [validation-and-runs.md](references/validation-and-runs.md). Apply gates in
 order:
 
 1. parse/compile;
-2. contract and API inspection;
+2. physical-checklist and API inspection;
 3. GPU-pool estimation when capacity or device fit is in scope;
 4. facade construction and configuration validation;
 5. reduced run in `/private/tmp`;
@@ -256,11 +245,12 @@ order:
 7. production resolution and duration.
 
 After static inspection, follow
-[agent-validation-loop.md](references/agent-validation-loop.md). Write a
-`validation-evidence.json`, score it without changing the contract, and use the
-returned decision to select the next bounded action. A SolverJob with a staged
-contract automatically writes `physics-score.json`; a completed process with
-missing evidence remains `insufficient_evidence`.
+[agent-validation-loop.md](references/agent-validation-loop.md). For an ordinary
+example, run its separate evaluation script against saved output and report
+unchanged acceptance criteria and results there or in the handoff. Do not
+create `validation-evidence.json` or embed a scoring pipeline in the model.
+For an explicitly requested staged SolverJob, the existing contract/evidence
+scoring remains available and missing evidence remains `insufficient_evidence`.
 
 Use synchronous foreground commands for fast diagnostics. Use a tracked
 background process or the repository's established cluster launcher for long
@@ -285,7 +275,7 @@ without path placeholders retain environment-path compatibility.
 
 Use `geotaichi_execute_code` without `task_id` for short isolated diagnostics.
 Pass a running task's ID to execute against its shared `__main__` namespace at
-the next cooperative solver checkpoint. Bundled templates publish `model` and
+the next cooperative solver checkpoint. The SolverJob integration templates publish `model` and
 `contract`; FEM/IGA also publish `problem`, and IGAMPM publishes `iga` and `mpm`.
 For a custom loop, call `geotaichi_mcp.execution.live.checkpoint()` after a
 complete numerical step and use `publish(...)` for function-local objects.

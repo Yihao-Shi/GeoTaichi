@@ -7,9 +7,8 @@ import pytest
 import src.mpm.config as config
 from src.mpm.generator.Body import Body
 from src.mpm.generator.Ground import Ground
-from src.mpm.soft_particle.IPCULMPM import IPCULMPM
-from src.mpm.soft_particle.IPCTLMPM import IPCTLMPM
-
+from src.mpm.engines.ULIPCEngine import ULIPCEngine
+from src.mpm.engines.TLIPCEngine import TLIPCEngine
 
 pytestmark = [
     pytest.mark.verification,
@@ -117,10 +116,7 @@ def _check_records(label, records):
     if any(record["failed"] or not record["success"] for record in records):
         raise AssertionError(f"{label}: line search failed: {records}")
 
-    active_records = [
-        record for record in records
-        if not record["stop"] or record["stop_reason"] == "stagnation"
-    ]
+    active_records = [record for record in records if not record["stop"] or record["stop_reason"] == "stagnation"]
     if not active_records:
         raise AssertionError(f"{label}: no finite line-search step was accepted")
     max_increase = max(record["E"] - record["E0"] for record in active_records)
@@ -157,25 +153,25 @@ def test_mpm_ipc_line_search_accepts_wall_and_particle_contact_modes(
 ):
     config.set_dimension(2)
     _run_case(
-        IPCULMPM,
+        ULIPCEngine,
         _build_wall_case,
         "ul_wall_ipc",
         tmp_path / "ul_wall",
     )
     _run_case(
-        IPCTLMPM,
+        TLIPCEngine,
         _build_wall_case,
         "tl_wall_ipc",
         tmp_path / "tl_wall",
     )
     _run_case(
-        IPCULMPM,
+        ULIPCEngine,
         _build_particle_case,
         "ul_particle_ipc",
         tmp_path / "ul_particle",
     )
     _run_case(
-        IPCTLMPM,
+        TLIPCEngine,
         _build_particle_case,
         "tl_particle_ipc",
         tmp_path / "tl_particle",

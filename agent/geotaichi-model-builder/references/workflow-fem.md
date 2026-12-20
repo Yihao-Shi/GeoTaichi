@@ -1,5 +1,9 @@
 # FEM Workflow Profile
 
+For ordinary examples, define the complete model directly in one Python script;
+keep evaluation separate and do not create JSON configuration or README sidecars.
+Contract-driven assets below are for explicitly requested SolverJob integration.
+
 ## Contents
 
 1. Ownership and lifecycle
@@ -14,7 +18,9 @@
 
 Use `geotaichi.FEM`. Initialize Taichi first, then configure, add one mesh and
 material, add boundaries/contact or cloth energies, set the solver, and call
-`build()` or `run()`. Start from `assets/fem_model_template.py`.
+`build()` or `run()`. Keep mesh construction and boundary objects in the same
+ordinary model script. `assets/fem_model_template.py` is only a scaffold for an
+explicitly requested contract-driven SolverJob integration.
 
 ## 2. Mesh, rest shape, and material
 
@@ -34,6 +40,12 @@ preprocessing modulus, currently Modified Cam-Clay, require a user-specified
 finite `dt` instead of `dt="auto"`.
 
 ## 3. Assembly and solvers
+
+Explicit 3D Neo-Hookean TET4 accepts `FEM.set_solver(fbar=True)` for nodally
+averaged finite-strain F-bar; it defaults to `False`. `FEDEM.set_solver`
+forwards the same key. Other elements/materials and implicit solvers reject
+`True`; strings are not booleans. Preserve the physical element Jacobian
+checks and timestep bound, and validate contact accuracy separately.
 
 The runtime backend is Taichi. Choose `assemble_type="COO"` or
 `"HashTriplet"`. Choose device `PCG`/`BiCGSTAB`, or explicitly use Scipy only

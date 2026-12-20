@@ -14,11 +14,11 @@ def test_nodal_inertia_and_damping_potential_matches_force_and_tangent(
     taichi_runtime, monkeypatch, integration, timestep, damping
 ):
     import src.mpm.config as config
-    from src.mpm.engines.direct.ImplicitMPM import ImplicitMPM
+    from src.mpm.engines.FiniteStrainImplicitOperator import FiniteStrainImplicitOperator
 
     config.set_dimension(2)
     monkeypatch.setattr(config, "DYNAMIC", True)
-    engine = object.__new__(ImplicitMPM)
+    engine = object.__new__(FiniteStrainImplicitOperator)
     engine.damping = damping
     engine.val_lim = 1e-12
     node = ti.types.struct(m=ti.f64, v=ti.types.vector(2, ti.f64), a=ti.types.vector(2, ti.f64))

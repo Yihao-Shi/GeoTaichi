@@ -36,14 +36,12 @@ class Simulation(object):
         self.step_retry_reduction = 0.5
         self.step_retry_minimum_timestep = 0.0
         self._affine_body_parameters_frozen = False
-        self._lsmpm_soft_rigid_contact_frozen = False
         self.affine_assemble_type = "MatrixFree"
         self.affine_young_modulus = 1.0e6
         self.affine_dhat = 1.0e-2
         self.affine_barrier_stiffness = 1.0e6
         self.affine_contact_model = "BarrierIPC"
         self.affine_contact_damping_stiffness = 0.0
-        self.affine_contact_block_capacity = 256
         self.affine_force_local_damping = None
         self.affine_torque_local_damping = None
         self.affine_friction_epsv = 1.0e-4
@@ -105,14 +103,6 @@ class Simulation(object):
         self.affine_levelset_initial_maximum_stages = 8
         self.affine_levelset_initial_stiffness_growth = 10.0
         self.affine_levelset_initial_maximum_iterations = 300
-        self.lsmpm_soft_rigid_contact = "DEM"
-        self.soft_background_damping = 0.0
-        self.soft_affine_contact_triplet_budget = 4_000_000
-        self.soft_affine_hash_triplet_capacity = 0
-        self.soft_affine_soft_friction_capacity = None
-        self.soft_affine_mixed_friction_capacity = None
-        self.soft_affine_soft_contact_capacity = None
-        self.soft_affine_mixed_contact_capacity = None
         self.soft_pic_fraction = 0.0
         self.soft_shape_function = "QuadBSpline"
         self.soft_shape_function_type = 1
@@ -188,10 +178,8 @@ class Simulation(object):
         self.max_soft_template_sdf_num = 0
         self.max_soft_velocity_constraint_num = 0
         self.max_surface_node_num = 0
-        # Fixed primitive-contact capacities for AffineBody triangle-mesh IPC.
-        # They are independent of coarse body-pair coordination.
-        self.max_point_triangle_pairs = 0
-        self.max_edge_edge_pairs = 0
+        self.point_triangle_coordination_number = 32.0
+        self.edge_edge_coordination_number = 128.0
         self.max_ls_contact_node_num = 0
         self.max_rigid_template_num = 0
         self.max_wall_num = 0
@@ -495,30 +483,6 @@ class Simulation(object):
         """Freeze settings captured by affine IPC operators at initialization."""
         self._affine_body_parameters_frozen = True
 
-    def freeze_lsmpm_soft_rigid_contact(self):
-        """Freeze the LSMPM soft--rigid engine route after it is selected."""
-        self._lsmpm_soft_rigid_contact_frozen = True
-
-    def set_lsmpm_soft_rigid_contact(self, contact):
-        if getattr(self, "_lsmpm_soft_rigid_contact_frozen", False):
-            raise SimulationStateError(
-                "LSMPM soft-rigid contact cannot be changed after engine "
-                "initialization; configure it before add_essentials()"
-            )
-        key = str(contact).replace("_", "").replace("-", "").replace(" ", "").lower()
-        aliases = {
-            "dem": "DEM",
-            "explicit": "DEM",
-            "explicitdem": "DEM",
-            "ipc": "IPC",
-            "implicit": "IPC",
-            "implicitipc": "IPC",
-            "barrieripc": "IPC",
-        }
-        if key not in aliases:
-            raise ConfigurationError("LSMPM soft-rigid contact must be one of ['DEM', 'IPC']")
-        self.lsmpm_soft_rigid_contact = aliases[key]
-
     def set_affine_body_parameters(self, **kwargs):
         removed = {"penalty", "constraint_tolerance"}.intersection(kwargs)
         if removed:
@@ -820,26 +784,6 @@ class Simulation(object):
                 if not math.isfinite(numeric) or numeric != value or value <= 0:
                     raise ConfigurationError(f"AffineBody {key} must be a positive integer")
                 setattr(self, attribute, value)
-        for key in ("soft_background_damping", "background_damping", "BackgroundDamping"):
-            if key in kwargs:
-                self.soft_background_damping = float(kwargs[key])
-        for key, attribute in (
-            ("contact_triplet_budget", "soft_affine_contact_triplet_budget"),
-            ("hash_triplet_capacity", "soft_affine_hash_triplet_capacity"),
-            ("soft_friction_capacity", "soft_affine_soft_friction_capacity"),
-            ("mixed_friction_capacity", "soft_affine_mixed_friction_capacity"),
-            ("soft_contact_capacity", "soft_affine_soft_contact_capacity"),
-            ("mixed_contact_capacity", "soft_affine_mixed_contact_capacity"),
-        ):
-            if key in kwargs:
-                try:
-                    numeric = float(kwargs[key])
-                    value = int(numeric) if math.isfinite(numeric) else 0
-                except (TypeError, ValueError, OverflowError) as exc:
-                    raise ConfigurationError(f"AffineBody {key} must be a positive integer") from exc
-                if not math.isfinite(numeric) or numeric != value or value <= 0:
-                    raise ConfigurationError(f"AffineBody {key} must be a positive integer")
-                setattr(self, attribute, value)
 
     def set_visualize(self, visualize):
         self.visualize = visualize
@@ -880,21 +824,6 @@ class Simulation(object):
                 )
         else:
             self.body_coordination_number = max(body_coordination_number, 1)
-
-    def set_affine_primitive_pair_capacity(self, point_triangle_pairs, edge_edge_pairs):
-        self.max_point_triangle_pairs = int(point_triangle_pairs)
-        self.max_edge_edge_pairs = int(edge_edge_pairs)
-        if self.max_point_triangle_pairs < 0:
-            raise ValueError("AffineBody max_point_triangle_pairs must be non-negative")
-        if self.max_edge_edge_pairs < 0:
-            raise ValueError("AffineBody max_edge_edge_pairs must be non-negative")
-
-    def set_affine_contact_block_capacity(self, capacity):
-        numeric_capacity = float(capacity)
-        block_capacity = int(numeric_capacity)
-        if not math.isfinite(numeric_capacity) or numeric_capacity != block_capacity or block_capacity <= 0:
-            raise ValueError("AffineBody contact block capacity must be a positive integer")
-        self.affine_contact_block_capacity = block_capacity
 
     def set_wall_coordination_number(self, wall_coordination_number):
         if self.search == "HierarchicalLinkedCell":

@@ -81,7 +81,7 @@ def test_soft_material_manager_derivatives_and_commit(taichi_runtime, name):
     ],
 )
 def test_direct_implicit_material_response_and_history(taichi_runtime, tmp_path, name):
-    from src.mpm.engines.direct.ImplicitULMPM import ImplicitULMPM
+    from src.mpm.engines.ULFiniteStrainOperator import ULFiniteStrainOperator
     from src.mpm.generator.Body import Body
 
     parameters = material_parameters("StateDependentMohrCoulomb" if name == "StateDependentDruckerPrager" else name)
@@ -91,7 +91,7 @@ def test_direct_implicit_material_response_and_history(taichi_runtime, tmp_path,
         parameters.update(pc0=2e5, OverConsolidationRatio=2.0)
     bodies = Body()
     bodies.add_particles(np.array([[0.45, 0.45, 0.45]]), volume=1e-3, init_v=[0.0] * 3, xmin=[0.0] * 3, xmax=[1.0] * 3)
-    solver = ImplicitULMPM(
+    solver = ULFiniteStrainOperator(
         bodies=bodies,
         material=name,
         material_parameters=parameters,

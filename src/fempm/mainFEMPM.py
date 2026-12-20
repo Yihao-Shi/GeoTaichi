@@ -24,6 +24,7 @@ from src.utils.SolverConsole import (
     print_solver_section,
     runtime_architecture,
 )
+from src.utils.DistributedRuntime import require_single_rank
 from src.utils.SolverDiagnostics import SolverDiagnosticsMixin
 from src.utils.StepRetry import StepRetryPolicy
 
@@ -39,7 +40,7 @@ class FEMPM(SolverDiagnosticsMixin):
         log=True,
     ):
         self.log = bool(log)
-        if not mpm.sims.is_direct_backend():
+        if not mpm.sims.uses_particle_input():
             if mpm.scene.particle is not None and mpm.sims.coupling != "Lagrangian":
                 raise SimulationStateError(
                     "construct FEMPM before MPM particle fields, or configure " "MPM coupling='Lagrangian' first"
@@ -136,7 +137,6 @@ class FEMPM(SolverDiagnosticsMixin):
                 ("Dimension", self.sims.dimension),
                 ("Simulation Domain", self.sims.domain),
                 ("Neighbor Search Type", self.sims.search),
-                ("MPM Backend", self.mpm.sims.mpm_backend),
                 ("MPM Solver Type", self.mpm.sims.solver_type),
                 ("FEM Solver Type", self.fem.sims.solver_type),
                 ("Axisymmetric", self.sims.is_axisymmetric),
@@ -278,7 +278,7 @@ class FEMPM(SolverDiagnosticsMixin):
         if self.surface_faces is None:
             self.add_surface()
         memory = dict(memory)
-        if self.mpm.sims.is_direct_backend():
+        if self.mpm.sims.uses_particle_input():
             direct_bodies = self.mpm.direct_bodies
             if direct_bodies is None:
                 raise SimulationStateError("add Direct MPM bodies before FEMPM.memory_allocate")
@@ -377,11 +377,11 @@ class FEMPM(SolverDiagnosticsMixin):
         if self.mpm.sims.dimension not in (2, 3):
             raise ConfigurationError("FEMPM IPC requires dimension=2 or 3")
         if isinstance(self.contactor.model, IPCModel):
-            if self.mpm.sims.soft_particle and bool(getattr(self.fem.scene.material, "is_cloth", False)):
-                raise NotImplementedError("soft-particle MPM--cloth IPC coupling is intentionally unsupported")
-            if not self.mpm.sims.is_direct_backend():
+            if self.mpm.sims.soft_particle:
+                raise NotImplementedError("FEMPM IPC requires continuum MPM")
+            if not self.mpm.sims.uses_particle_input():
                 raise BackendError(
-                    "FEMPM IPC requires mpm_backend='Direct' so MPM active "
+                    "FEMPM IPC requires particle-coordinate input so MPM active "
                     "grid DOFs can enter the monolithic Newton system"
                 )
             if self.mpm.sims.solver_type != "Implicit":
@@ -400,9 +400,9 @@ class FEMPM(SolverDiagnosticsMixin):
             self.fem.engine.time = self.sims.current_time
             self.fem.engine.step_count = self.sims.current_step
             self.mpm.add_essentials(**kwargs)
-            from src.mpm.engines.direct.ImplicitMPM import ImplicitMPM
+            from src.mpm.engines.FiniteStrainImplicitOperator import FiniteStrainImplicitOperator
 
-            if not isinstance(self.mpm.enginer, ImplicitMPM):
+            if not isinstance(self.mpm.enginer.particle_scene, FiniteStrainImplicitOperator):
                 raise ConfigurationError("FEMPM IPC requires the Direct finite-strain implicit " "MPM engine")
             if self.enginer is None:
                 from src.fempm.ImplicitEngine import FEMPMImplicitEngine
@@ -428,7 +428,7 @@ class FEMPM(SolverDiagnosticsMixin):
             )
         if self.mpm.sims.solver_type != "Explicit":
             raise SimulationStateError("FEMPM supports explicit MPM integration only")
-        if self.mpm.sims.is_direct_backend():
+        if self.mpm.sims.uses_particle_input():
             raise BackendError("FEMPM requires the particle/grid MPM backend")
         if self.fem.sims.solver_type != "Explicit":
             raise SimulationStateError("FEMPM supports explicit FEM integration only")
@@ -482,7 +482,7 @@ class FEMPM(SolverDiagnosticsMixin):
                 self.fem.engine.dt = float(timestep)
             if isinstance(self.contactor.model, IPCModel) and self.enginer is not None:
                 self.enginer.dt = float(timestep)
-                self.mpm.enginer.dt = float(timestep)
+                self.mpm.enginer.particle_scene.dt = float(timestep)
         if self.fem.engine is not None and (simulation_time is not None or timestep is not None):
             total_step = int(math.ceil(self.sims.time / self.sims.delta))
             self.fem.engine.reconfigure_device_boundary_timeline(self.sims.delta, total_step)
@@ -512,6 +512,7 @@ class FEMPM(SolverDiagnosticsMixin):
             self.fem.engine.reconfigure_device_boundary_timeline(stable, total_step)
 
     def run(self, **kwargs):
+        require_single_rank("FEMPM")
         self.add_essentials(**kwargs)
         if isinstance(self.contactor.model, IPCModel):
             print_simulation_start("FEMPM")

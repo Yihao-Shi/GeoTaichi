@@ -30,9 +30,12 @@ Run:
 
 ```bash
 python -m py_compile path/to/model.py
-python agent/geotaichi-model-builder/scripts/validate_model_contract.py contract.json
-python agent/geotaichi-model-builder/scripts/inspect_example.py model.py --contract contract.json
+python agent/geotaichi-model-builder/scripts/inspect_example.py model.py
 ```
+
+Ordinary examples need no contract JSON or README. Define inputs in the model
+Python file and implement result comparison in a separate evaluation file.
+Use the contract validator only for an explicitly requested interchange bundle.
 
 Then construct the smallest scene that reaches facade validation. Keep runtime
 output out of the repository and record effective backend and precision.
@@ -69,8 +72,12 @@ observable and at least one invariant:
 Use tolerances derived from precision, scale, discretization, and solver
 criteria. Do not widen a tolerance before diagnosing the discrepancy.
 
-Encode these results using the evidence contract in
-`agent-validation-loop.md`, then run:
+For an ordinary example, run its separate evaluation script against physical
+output. Keep its expected values/tolerances independent of the observed result;
+do not invoke it from the model or create an evidence JSON sidecar.
+
+For an explicitly requested SolverJob/scoring bundle, encode these results using
+the evidence contract in `agent-validation-loop.md`, then run:
 
 ```bash
 python agent/geotaichi-model-builder/scripts/score_physics.py \

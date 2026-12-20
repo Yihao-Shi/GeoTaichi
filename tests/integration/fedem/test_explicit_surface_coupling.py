@@ -419,7 +419,8 @@ def test_explicit_fedem_can_decimate_host_safety_flag_reads(tmp_path, monkeypatc
     ]
 
 
-def test_fem_fem_only_coupling_needs_no_dummy_dem_body(tmp_path):
+@pytest.mark.parametrize("fbar", [False, True])
+def test_fem_fem_only_coupling_needs_no_dummy_dem_body(tmp_path, fbar):
     dem = DEM(log=False)
     dem.set_configuration(
         domain=[1.0, 1.0, 1.0],
@@ -514,6 +515,7 @@ def test_fem_fem_only_coupling_needs_no_dummy_dem_body(tmp_path):
             "SaveInterval": 1.0,
             "SavePath": str(tmp_path),
             "initial_velocity": initial_velocity,
+            "fbar": fbar,
         },
         log=False,
     )
@@ -555,6 +557,14 @@ def test_fem_fem_only_coupling_needs_no_dummy_dem_body(tmp_path):
     )
     assert len(contact_files) == 1
     assert len(checkpoint_files) == 1
+    coupling.enginer.step(update_diagnostics=False)
+    expected_position = coupling.fem.engine.state.position.to_numpy()
+    expected_velocity = coupling.fem.engine.state.velocity.to_numpy()
+    metadata = coupling.read_restart(checkpoint_files[0])
+    assert metadata["fem_fbar"] == fbar
+    coupling.enginer.step(update_diagnostics=False)
+    np.testing.assert_allclose(coupling.fem.engine.state.position.to_numpy(), expected_position, atol=1e-14)
+    np.testing.assert_allclose(coupling.fem.engine.state.velocity.to_numpy(), expected_velocity, atol=1e-14)
     with np.load(contact_files[0]) as archive:
         assert str(archive["contact_kind"]) == "FEM-FEM"
         assert "point_triangle" in archive

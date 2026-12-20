@@ -26,6 +26,7 @@ from src.mpm.engines.ULExplicitEngine import ULExplicitEngine
 from src.mpm.structs.ImplicitParticle2D import ImplicitParticle2D
 from src.mpm.structs.ImplicitParticle import ImplicitParticle
 from src.mpm.structs.ParticleCloud2D import ParticleCloud2D
+from src.mpm.structs.ParticleCloud import ParticleCloud
 
 DIMENSIONS = [
     pytest.param(2, marks=pytest.mark.isolated_dimension(2)),
@@ -66,7 +67,11 @@ def test_native_coo_uses_configured_relative_residual(taichi_runtime):
 
 def _split_scene(dimension, implicit=True, traction=False, contact=False):
     count = 2**dimension
-    particle_type = (ImplicitParticle2D if dimension == 2 else ImplicitParticle) if implicit else ParticleCloud2D
+    particle_type = (
+        (ImplicitParticle2D if dimension == 2 else ImplicitParticle)
+        if implicit
+        else (ParticleCloud2D if dimension == 2 else ParticleCloud)
+    )
     particle = (
         ti.Struct.field(dict(particle_type.members, contact_traction=ti.types.vector(2, float)), shape=count)
         if contact
@@ -434,3 +439,11 @@ def test_split_conserves_dem_contact_history(taichi_runtime, traction):
     scene, _, split = _split_scene(2, implicit=False, traction=traction, contact=True)
     split()
     np.testing.assert_allclose(scene.particle.contact_traction.to_numpy(), [[3.0, -1.0]] * 4)
+
+
+@pytest.mark.parametrize("dimension", DIMENSIONS)
+def test_split_copies_assumed_fbar_history(taichi_runtime, dimension):
+    scene, _, split = _split_scene(dimension, implicit=False)
+    scene.particle[0].fbar_volume_change = -0.003
+    split()
+    np.testing.assert_array_equal(scene.particle.fbar_volume_change.to_numpy(), -0.003)

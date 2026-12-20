@@ -13,6 +13,7 @@ from src.fedem.Simulation import FEDEMSimulation
 from src.fedem.contact.AffineIPCAssembler import FEMAffineIPCAssembler
 from src.fem.engines.ClassicalAssembler import ClassicalAssembler
 from src.fempm.ImplicitEngine import FEMPMImplicitEngine
+from src.linear_solver.BuildTriplet import BuildTriplet
 from src.linear_solver.CoordinateSparseMatrix import CoordinateSparseMatrix
 from src.mpdem.engines.DirectAffineIPCAssembler import (
     DirectAffineIPCAssembler,
@@ -35,7 +36,7 @@ def test_mpdem_accepts_three_dimensional_direct_mpm_affine_ipc():
         dimension=3,
         solver_type="Implicit",
         ipc_contact=True,
-        is_direct_backend=lambda: True,
+        uses_particle_input=lambda: True,
     )
     dem = SimpleNamespace(scheme="AffineBody")
 
@@ -140,7 +141,7 @@ def test_affine_pressure_servo_moves_inward_when_pressure_is_low_and_reverses_wh
 def test_affine_source_capacity_uses_fixed_primitive_pair_capacities():
     calls = []
 
-    def estimate(_sims, **kwargs):
+    def estimate(**kwargs):
         calls.append(kwargs)
         return 8_192
 
@@ -163,9 +164,6 @@ def test_affine_source_capacity_uses_fixed_primitive_pair_capacities():
         {
             "vf_candidate_capacity": 123,
             "ee_candidate_capacity": 456,
-            "full_symmetric_input": True,
-            "safety_factor": 1.0,
-            "minimum_capacity": 1,
         }
     ]
 
@@ -215,24 +213,25 @@ def test_mixed_contact_capacity_uses_declared_pair_capacity_and_friction():
     engine.simulation.max_point_triangle_pairs = 4_096
     engine.simulation.max_edge_edge_pairs = 4_096
     engine.contact = SimpleNamespace(activate_friction=True)
-    assert engine._configured_contact_raw_capacity() == 2 * (169 + 100) * 4_096
+    assert engine._configured_contact_raw_capacity() == 2 * (132 + 82) * 4_096
 
     engine.contact.activate_friction = False
-    assert engine._configured_contact_raw_capacity() == (169 + 100) * 4_096
+    assert engine._configured_contact_raw_capacity() == (132 + 82) * 4_096
 
 
 def test_direct_mpm_affine_contact_capacity_covers_basis_pullback():
     assembler = object.__new__(DirectAffineIPCAssembler)
     assembler.mpm = SimpleNamespace(shape_func=SimpleNamespace(max_node_per_particle=8))
     assembler.friction_count = 3
+    assembler.dimension = 3
     assembler.activate_friction = True
     assembler.max_point_triangle_pairs = 11
 
-    assert assembler.contact_block_capacity(5) == 8 * 20**2
-    assert assembler.configured_contact_block_capacity() == 2 * 11 * 20**2
+    assert assembler.contact_block_capacity(5) == 8 * 356
+    assert assembler.configured_contact_block_capacity() == 2 * 11 * 356
 
 
-def test_direct_mpm_affine_gradient_uses_grid_shape_and_abd_basis(
+def test_direct_mpm_affine_scatter_uses_grid_shape_and_abd_basis(
     taichi_runtime,
 ):
     import taichi as ti
@@ -266,6 +265,7 @@ def test_direct_mpm_affine_gradient_uses_grid_shape_and_abd_basis(
         LnID=local_nodes,
         node2dof=node2dof,
         shape=shape,
+        shape_func=SimpleNamespace(max_node_per_particle=2),
     )
     rhs = ti.field(ti.f64, shape=18)
     gradient_values = np.arange(1.0, 13.0)
@@ -286,6 +286,26 @@ def test_direct_mpm_affine_gradient_uses_grid_shape_and_abd_basis(
     expected[4] = -0.25 * gradient_values[:3]
     expected[5] = -0.75 * gradient_values[:3]
     np.testing.assert_allclose(rhs.to_numpy().reshape(6, 3), expected)
+
+    capacity = assembler._raw_blocks_per_contact()
+    matrix = BuildTriplet(
+        dim=3,
+        max_pairs_num=capacity,
+        max_nonzeros=1,
+        max_active_nodes=6,
+        symmetric=False,
+        device_reduction=True,
+        raw_only=True,
+    )
+
+    @ti.kernel
+    def scatter_hessian():
+        for i, j in ti.ndrange(4, 4):
+            assembler._scatter_hessian_block(ti.Vector([0, 1, 2, 3]), 0, i, j, ti.Matrix.identity(ti.f64, 3), matrix)
+
+    scatter_hessian()
+    assert int(matrix.overflow[0]) == 0
+    assert int(matrix.raw_non_diag_count[0]) == capacity == 158
 
 
 def test_direct_mpm_affine_ccd_maps_control_direction_to_vertices(
@@ -858,21 +878,32 @@ def test_direct_affine_nonsymmetric_dirichlet_elimination(taichi_runtime, trial_
     np.testing.assert_allclose(actual, dense)
 
 
-@pytest.mark.parametrize("pending", ["dirichlet"])
-def test_direct_affine_force_convergence_still_finishes_constraints(pending):
+@pytest.mark.parametrize("pending", ["dirichlet", "newmark_velocity"])
+@pytest.mark.parametrize("inexact", [False, True])
+def test_direct_affine_force_convergence_still_finishes_constraints(pending, inexact):
     system = object.__new__(DirectAffineIPCSystem)
+    system.friction_relaxation = 1.0
     system.mpm = SimpleNamespace(
         dt=0.001, active_dof=3, linear_solver_relative_tolerance=0.0, begin_lagged_material_state=lambda: None
     )
     system.force_atol, system.force_rtol = 1e-10, 1e-8
-    system.inexact_newton = False
+    system.inexact_newton = inexact
     state = {"done": False, "updates": []}
     system.begin_step_device = lambda _dt: None
     system.assemble_linearization_device = lambda **_kwargs: None
     system.refresh_lagged_friction_device = lambda: None
-    system.residual_metrics_device = lambda _dof: (0.0, 0.001 if pending == "dirichlet" and not state["done"] else 0.0)
+    system.residual_metrics_device = lambda _dof: (
+        1e-12 if pending == "newmark_velocity" and not state["done"] else 0.0,
+        0.001 if pending == "dirichlet" and not state["done"] else 0.0,
+    )
     system.solve_direction_device = lambda *_args, **_kwargs: {"iterations": 1}
-    system.direction_inf_norm = lambda _dof, velocity=False: 1.0 if velocity else 0.001
+    system.direction_inf_norm = lambda _dof, velocity=False: (
+        ((0.0 if state["done"] else 1.5e-7) if velocity else 0.75e-7 * system.mpm.dt)
+        if pending == "newmark_velocity"
+        else (1.0 if velocity else 0.001)
+    )
+    system.affine = SimpleNamespace(device_restore_step_start=lambda: None)
+    system.mpm.grid_disp = SimpleNamespace(fill=lambda _value: None)
 
     def update(*_args, **kwargs):
         state["done"] = True
@@ -897,6 +928,7 @@ def test_direct_affine_force_convergence_still_finishes_constraints(pending):
 @pytest.mark.parametrize("requested", [-1, 4])
 def test_direct_affine_positive_friction_count_is_exact(physical, requested):
     system = object.__new__(DirectAffineIPCSystem)
+    system.friction_relaxation = 1.0
     system.nonassociated_newton, system.inexact_newton = physical, False
     system.force_atol, system.force_rtol = 1e-10, 1e-8
     system.mpm = SimpleNamespace(dt=0.001, active_dof=3, begin_lagged_material_state=lambda: None)
@@ -921,6 +953,48 @@ def test_direct_affine_positive_friction_count_is_exact(physical, requested):
     assert result["friction_converged"]
     assert result["friction_iterations"] == expected
     assert records == list(range(expected + 1))
+
+
+def test_direct_affine_refreshed_force_failure_returns_to_newton_before_strict_probe():
+    system = object.__new__(DirectAffineIPCSystem)
+    system.friction_relaxation = 1.0
+    system.mpm = SimpleNamespace(dt=0.001, active_dof=3, begin_lagged_material_state=lambda: None)
+    system.force_atol, system.force_rtol, system.inexact_newton = 1e-10, 1e-8, True
+    state = {"residual": 0.0, "refreshes": 0, "updates": 0}
+    system.begin_step_device = lambda _dt: None
+    system._record_friction_iterate = lambda _record: None
+    system.assemble_linearization_device = lambda **_kwargs: None
+    system.residual_metrics_device = lambda _dof: (state["residual"], 0.0)
+    system.direction_inf_norm = lambda _dof, velocity=False: 1.0 if velocity else 0.001
+
+    def solve(*_args, **kwargs):
+        assert "relative_tolerance" in kwargs, "A failed force check already excludes friction convergence"
+        return {"iterations": 1}
+
+    def refresh():
+        state["refreshes"] += 1
+        state["residual"] = 1.0 if state["refreshes"] == 1 else 0.0
+
+    def update(*_args, **_kwargs):
+        state["residual"] = 0.0
+        state["updates"] += 1
+        return 0.0, 1.0
+
+    system.solve_direction_device, system.refresh_lagged_friction_device, system._line_search_device = (
+        solve,
+        refresh,
+        update,
+    )
+    system.affine = SimpleNamespace(device_restore_step_start=lambda: None)
+    system.mpm.grid_disp = SimpleNamespace(fill=lambda _value: None)
+    sims = SimpleNamespace(
+        affine_max_newton_iteration=3,
+        affine_max_step=0.02,
+        affine_friction_tolerance=1e-7,
+        affine_newton_tolerance=1e-7,
+    )
+    result = system._solve_nonassociated_equilibrium_device(sims, max_outer=2, requested_outer=-1, record_adjoint=False)
+    assert result["friction_converged"] and result["friction_iterations"] == 2 and state["updates"] == 1
 
 
 def test_classical_fem_reduced_capacity_uses_unique_mesh_edges():

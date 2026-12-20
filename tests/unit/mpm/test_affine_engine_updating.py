@@ -125,7 +125,7 @@ def test_fdm_taylor_keeps_affine_reconstruction_and_requested_blend(taichi_runti
         ULSemiImplicitTwoPhaseDoubleLayerEngine,
     ],
 )
-@pytest.mark.parametrize("mapping", ["USF", "USL", "MUSL", "G2P2G"])
+@pytest.mark.parametrize("mapping", ["USF", "USL", "MUSL"])
 def test_affine_dispatch_ignores_mapping(taichi_runtime, engine_type, mapping):
     sims = Simulation()
     sims.dimension = 2
@@ -145,6 +145,7 @@ def test_affine_dispatch_ignores_mapping(taichi_runtime, engine_type, mapping):
 @pytest.mark.parametrize("stabilize", [None, "Displacement F-Bar Method"])
 def test_explicit_affine_saves_matrix_after_stress_before_particle_motion(stabilize):
     engine = object.__new__(ULExplicitEngine)
+    engine.distributed_mpm = None
     events = []
     callbacks = [
         "calculate_interpolation",
@@ -173,8 +174,6 @@ def test_explicit_affine_saves_matrix_after_stress_before_particle_motion(stabil
         mode="Normal", stabilize=stabilize, timer=SimpleNamespace(begin=lambda *a: None, end=lambda *a: None)
     )
     engine.affine_updating(sims, SimpleNamespace())
-    if stabilize == "Displacement F-Bar Method":
-        callbacks.insert(callbacks.index("compute_affine_velocity_gradient"), "calculate_interpolation")
     assert events == callbacks
 
 

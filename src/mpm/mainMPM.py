@@ -1,3 +1,4 @@
+from src.utils.RuntimeHook import normalize_callbacks
 from src.utils.errors import BackendError, ConfigurationError, SimulationStateError
 from src.mpm.PostPlot import write_vtk_file
 import numpy as np
@@ -21,7 +22,6 @@ from src.utils.ObjectIO import DictIO
 from src.utils.RegionFunction import RegionFunction
 from src.utils.SolverDiagnostics import SolverDiagnosticsMixin
 from src.utils.SolverConsole import (
-    print_simulation_start,
     print_solver_section,
     runtime_architecture,
 )
@@ -47,6 +47,7 @@ class MPM(SolverDiagnosticsMixin):
         self.recorder = None
         self.solver = None
         self.first_run = True
+        self._restart_checkpoint = None
         self.direct_bodies = None
         self.direct_ground = None
         self.direct_dirichlet = None
@@ -56,25 +57,25 @@ class MPM(SolverDiagnosticsMixin):
         self.direct_element = {}
 
     def set_configuration(self, log=True, **kwargs):
+        mixed = kwargs.get("mixed", self.sims.mixed)
+        if not isinstance(mixed, (bool, np.bool_)):
+            raise TypeError("MPM mixed must be a boolean")
+        self.sims.mixed = bool(mixed)
+        if self.sims.mixed and self.sims.assemble_type == "MatrixFree":
+            self.sims.set_assemble_type("HashTriplet")
+        obsolete = {"mpm_backend", "solver_backend", "backend"}.intersection(kwargs)
+        if obsolete:
+            raise ConfigurationError(
+                "MPM selects its engine from the model inputs; remove " + ", ".join(sorted(obsolete))
+            )
         dimension = DictIO.get_optional(kwargs, "dimension")
         if dimension is not None:
             GlobalVariable.DIMENSION = int(dimension)
         self.sims.set_dimension()
-        self.sims.set_mpm_backend(
-            DictIO.get_alternative(
-                kwargs,
-                "mpm_backend",
-                DictIO.get_alternative(
-                    kwargs, "solver_backend", DictIO.get_alternative(kwargs, "backend", self.sims.mpm_backend)
-                ),
-            )
-        )
         self.sims.set_ipc_contact(
             DictIO.get_alternative(kwargs, "ipc", DictIO.get_alternative(kwargs, "ipc_contact", self.sims.ipc_contact))
         )
-        self.sims.set_direct_static_twophase(
-            DictIO.get_alternative(kwargs, "static_twophase", self.sims.direct_static_twophase)
-        )
+        self.sims.set_static_twophase(DictIO.get_alternative(kwargs, "static_twophase", self.sims.static_twophase))
         self.sims.set_is_2d_axisy(
             bool(
                 DictIO.get_alternative(
@@ -106,8 +107,7 @@ class MPM(SolverDiagnosticsMixin):
             domain = DictIO.get_optional(kwargs, "domain")
             if domain is not None:
                 self.sims.set_domain(domain)
-            elif not self.sims.is_direct_backend():
-                self.sims.set_domain(DictIO.get_essential(kwargs, "domain"))
+
         self.sims.set_boundary(DictIO.get_alternative(kwargs, "boundary", [None, None, None]))
         self.sims.set_gravity(
             DictIO.get_alternative(kwargs, "gravity", [0.0, 0.0, -9.8] if self.sims.dimension == 3 else [0.0, -9.8])
@@ -160,6 +160,13 @@ class MPM(SolverDiagnosticsMixin):
         self.sims.set_random_field(DictIO.get_alternative(kwargs, "random_field", False))
         self.sims.set_drift_correct(DictIO.get_alternative(kwargs, "drift_correct", True))
         self.sims.set_track_energy(DictIO.get_alternative(kwargs, "track_energy", self.sims.energy_tracking))
+        if (
+            self.sims.mixed
+            or self.sims.ipc_contact
+            or self.sims.static_twophase
+            or (self.sims.configuration == "TLMPM" and self.sims.solver_type == "Implicit")
+        ):
+            self._use_particle_input()
         self.sims.validate_configuration(require_solver_parameters=False)
         if log:
             self.print_basic_simulation_info()
@@ -177,7 +184,7 @@ class MPM(SolverDiagnosticsMixin):
                 "linear_solver_relative_tolerance",
                 (
                     0.0
-                    if "residual_tolerance" in implicit_parameters and not self.sims.is_direct_backend()
+                    if "residual_tolerance" in implicit_parameters and not self.sims.uses_particle_input()
                     else self.sims.linear_solver_relative_tolerance
                 ),
             )
@@ -204,7 +211,11 @@ class MPM(SolverDiagnosticsMixin):
                 DictIO.get_alternative(implicit_parameters, "newmark_parameter", [0.5, 0.25])
             )
             self.sims.set_max_iteration(DictIO.get_alternative(implicit_parameters, "max_iteration_number", 50))
-            self.sims.set_assemble_type(DictIO.get_alternative(implicit_parameters, "assemble_type", "MatrixFree"))
+            self.sims.set_assemble_type(
+                DictIO.get_alternative(
+                    implicit_parameters, "assemble_type", "HashTriplet" if self.sims.mixed else "MatrixFree"
+                )
+            )
             self.sims.set_hash_triplet_matrix_symmetric(
                 DictIO.get_alternative(implicit_parameters, "matrix_symmetric", None)
             )
@@ -215,10 +226,12 @@ class MPM(SolverDiagnosticsMixin):
             self.sims.set_max_iteration(
                 DictIO.get_alternative(implicit_parameters, "max_iteration_number", self.sims.iter_max)
             )
-        if self.sims.is_direct_backend() and "residual_tolerance" in implicit_parameters:
+        if "residual_tolerance" in implicit_parameters:
             self.direct_solver["residual"] = self.sims.residual_tolerance
-        if self.sims.is_direct_backend() and "linear_solver_relative_tolerance" in implicit_parameters:
+        if "linear_solver_relative_tolerance" in implicit_parameters:
             self.direct_solver["linear_solver_relative_tolerance"] = self.sims.linear_solver_relative_tolerance
+        if self.sims.mixed and "max_iteration_number" in implicit_parameters:
+            self.direct_solver["max_iters"] = self.sims.iter_max
         self.sims.set_linear_solver(linear_solver)
         if self.sims.linear_solver == "MGPCG":
             self.sims.set_multigrid_paramter(
@@ -260,29 +273,32 @@ class MPM(SolverDiagnosticsMixin):
         self.sims.validate_configuration()
 
     def set_fbar_parameters(self, **kwargs):
-        self.sims.set_fbar_fraction(DictIO.get_alternative(kwargs, "fbar_fraction", 0.99))
-        self.sims.set_jacobian_clamp(DictIO.get_alternative(kwargs, "jacobian_clamp", [0.1, 10]))
+        if "jacobian_clamp" in kwargs:
+            raise ConfigurationError("Zhao F-Bar does not clamp Jacobians; remove jacobian_clamp")
+        self.sims.set_fbar_fraction(DictIO.get_alternative(kwargs, "fbar_fraction", 1.0))
 
     def set_solver(self, solver, log=True):
+        if any(key in solver for key in ("dt", "dx", "step", "domain", "initial_deformation_gradient", "plane_strain")):
+            self._use_particle_input()
         if "small_mass_ratio" in solver:
             ratio = float(solver["small_mass_ratio"])
             if not np.isfinite(ratio) or not 0.0 <= ratio < 1.0:
                 raise ValueError("small_mass_ratio must be finite and in [0, 1)")
             if ratio > 0.0 and not (
-                self.sims.is_direct_backend()
+                self.sims.uses_particle_input()
                 and self.sims.solver_type == "Implicit"
                 and self.sims.configuration == "ULMPM"
             ):
-                raise ValueError("small_mass_ratio requires Direct implicit ULMPM")
+                raise ValueError("small_mass_ratio requires finite-strain implicit ULMPM")
         retry_policy = StepRetryPolicy(
             enabled=DictIO.get_alternative(solver, "enable_step_retry", False),
             maximum_retries=DictIO.get_alternative(solver, "step_retry_max_retries", 2),
             reduction=DictIO.get_alternative(solver, "step_retry_reduction", 0.5),
             minimum_timestep=DictIO.get_alternative(solver, "step_retry_minimum_timestep", 0.0),
         )
-        if retry_policy.enabled and not self.sims.is_direct_backend():
+        if retry_policy.enabled and not self.sims.uses_particle_input():
             raise ValueError(
-                "MPM step retry currently requires mpm_backend='Direct'; "
+                "MPM step retry currently requires particle-coordinate input; "
                 "the native implicit backend does not yet expose a complete "
                 "accepted-state rollback transaction"
             )
@@ -295,7 +311,7 @@ class MPM(SolverDiagnosticsMixin):
             step_retry_reduction=retry_policy.reduction,
             step_retry_minimum_timestep=retry_policy.minimum_timestep,
         )
-        if self.sims.is_direct_backend():
+        if self.sims.uses_particle_input():
             self._set_direct_solver(solver)
             if log:
                 self.print_solver_info()
@@ -312,7 +328,7 @@ class MPM(SolverDiagnosticsMixin):
             print("\n")
 
     def memory_allocate(self, memory, log=True):
-        if self.sims.is_direct_backend():
+        if self.sims.uses_particle_input():
             self.sims.max_material_num = int(
                 DictIO.get_alternative(memory, "max_material_number", self.sims.max_material_num)
             )
@@ -346,7 +362,6 @@ class MPM(SolverDiagnosticsMixin):
                 ("Simulation Domain", self.sims.domain),
                 ("Boundary Condition", self.sims.boundary),
                 ("Gravity", self.sims.gravity),
-                ("MPM Backend", self.sims.mpm_backend),
                 ("Solver Type", self.sims.solver_type),
             ],
         )
@@ -365,10 +380,9 @@ class MPM(SolverDiagnosticsMixin):
                 ("Free Surface Detection", self.sims.free_surface_detection),
                 ("Fluid Level Set", self.sims.fluid_level_set),
                 ("Sparse Grid", self.sims.sparse_grid),
-                ("MPM Backend", self.sims.mpm_backend),
             ]
         )
-        if self.sims.is_direct_backend():
+        if self.sims.uses_particle_input():
             entries.append(("IPC Contact", self.sims.ipc_contact))
         if self.sims.sparse_grid:
             entries.extend(
@@ -377,9 +391,12 @@ class MPM(SolverDiagnosticsMixin):
                     ("Sparse Block Size", self.sims.sparse_grid_block_size),
                 ]
             )
+        mapping = self.sims.mapping
+        if self.sims.mode != "Lightweight" and self.sims.velocity_projection_scheme == "Affine":
+            mapping = "Affine"
         entries.extend(
             [
-                ("Mapping Scheme", "Affine" if self.sims.velocity_projection_scheme == "Affine" else self.sims.mapping),
+                ("Mapping Scheme", mapping),
                 ("Shape Function", self.sims.shape_function),
                 ("Velocity Projection", self.sims.velocity_projection_scheme),
             ]
@@ -395,13 +412,15 @@ class MPM(SolverDiagnosticsMixin):
     def print_solver_info(self):
         entries = [
             ("Solver Type", self.sims.solver_type),
-            ("MPM Backend", self.sims.mpm_backend),
         ]
         if self.sims.solver_type in ("Implicit", "SemiImplicit", "SemiImplicit_u_p"):
             entries.extend(
                 [
                     ("Assembly Type", self.sims.assemble_type),
-                    ("Linear Solver", self.sims.linear_solver),
+                    (
+                        "Stress Solver" if self.sims.mixed else "Linear Solver",
+                        "Colored Gauss-Seidel" if self.sims.mixed else self.sims.linear_solver,
+                    ),
                 ]
             )
         entries.extend(
@@ -497,13 +516,17 @@ class MPM(SolverDiagnosticsMixin):
         self.scene.activate_contact(self.sims, contact_phys)
 
     def add_material(self, model=None, material=None, **kwargs):
-        if self.sims.is_direct_backend():
+        if kwargs or isinstance(material, str) or model in ("VonMises", "StateDependentDruckerPrager"):
+            self._use_particle_input()
+        if self.sims.uses_particle_input():
             self._add_direct_material(model, material, **kwargs)
             return
         self.scene.activate_material(self.sims, model, material)
 
     def add_element(self, element):
-        if self.sims.is_direct_backend():
+        if "dx" in element:
+            self._use_particle_input()
+        if self.sims.uses_particle_input():
             self._add_direct_element(element)
             return
         self.scene.activate_element(self.sims, element)
@@ -517,27 +540,28 @@ class MPM(SolverDiagnosticsMixin):
                 self.generator.add_my_region(self.sims.dimension, self.sims.domain, region_dict)
 
     def add_body(self, body):
-        if self.sims.is_direct_backend():
+        from src.mpm.generator.Body import Body
+
+        if isinstance(body, Body):
+            self._use_particle_input()
+        if self.sims.uses_particle_input():
             self._add_direct_body(body)
             return
         self.scene.check_materials(self.sims)
         self.generator.add_body(body, self.sims, self.scene)
 
     def add_ground(self, ground):
-        if not self.sims.is_direct_backend():
-            raise SimulationStateError("MPM.add_ground is only available for mpm_backend='Direct'")
+        self._use_particle_input()
         self.direct_ground = ground
 
     def create_body(self):
-        if not self.sims.is_direct_backend():
-            raise SimulationStateError("MPM.create_body is only available for mpm_backend='Direct'")
+        self._use_particle_input()
         from src.mpm.generator.Body import Body
 
         return Body()
 
     def create_ground(self):
-        if not self.sims.is_direct_backend():
-            raise SimulationStateError("MPM.create_ground is only available for mpm_backend='Direct'")
+        self._use_particle_input()
         from src.mpm.generator.Ground import Ground
 
         return Ground()
@@ -552,7 +576,7 @@ class MPM(SolverDiagnosticsMixin):
     def read_restart(
         self, file_number, file_path, is_continue=True, *, particle_size=None, current_step=None, **kwargs
     ):
-        """Restore a snapshot; legacy two-phase files need original sizes and the saved step count."""
+        """Restore a snapshot. Supply current_step when the checkpoint lacks it."""
         old_continue, old_print = self.sims.is_continue, self.sims.current_print
         try:
             self.sims.set_is_continue(is_continue)
@@ -573,9 +597,16 @@ class MPM(SolverDiagnosticsMixin):
         except BaseException:
             self.sims.is_continue, self.sims.current_print = old_continue, old_print
             raise
+        self._restart_checkpoint = (file_number, file_path) if is_continue else None
 
     def add_boundary_condition(self, boundary=None, dirichlet=None, neumann=None):
-        if self.sims.is_direct_backend():
+        if self.sims.mixed and boundary is not None:
+            raise ValueError(
+                "Mixed MPM uses DirichletBoundary/NeumannBoundary objects with prescribed velocities/forces"
+            )
+        if dirichlet is not None or neumann is not None:
+            self._use_particle_input()
+        if self.sims.uses_particle_input():
             if dirichlet is not None:
                 self.direct_dirichlet = dirichlet
             if neumann is not None:
@@ -646,7 +677,23 @@ class MPM(SolverDiagnosticsMixin):
             if "alphaPIC" in kwargs:
                 self.sims.set_alpha(DictIO.get_essential(kwargs, "alphaPIC"))
 
+    def _use_particle_input(self):
+        if self.sims.particle_input:
+            return
+        if self.enginer is not None or self.scene.material is not None or self.scene.element is not None:
+            raise SimulationStateError(
+                "Create particle-coordinate bodies before allocating region/template materials or grids; "
+                "the two particle state layouts cannot be mixed."
+            )
+        self.sims.particle_input = True
+        self.sims.set_mpm_coupling(False)
+
     def _set_direct_solver(self, solver):
+        if self.sims.mixed and "assemble_type" in solver:
+            self.sims.set_assemble_type(solver["assemble_type"])
+            if self.sims.assemble_type not in ("COO", "HashTriplet"):
+                raise ValueError("Mixed MPM assemble_type must be COO or HashTriplet")
+            solver = {**solver, "assemble_type": self.sims.assemble_type}
         if "linear_solver_tolerance" in solver:
             solver = dict(solver)
             solver.setdefault("linear_solver_relative_tolerance", 0.0)
@@ -720,6 +767,8 @@ class MPM(SolverDiagnosticsMixin):
         self.direct_material.update(parameters)
 
     def _direct_material_name(self, model):
+        if self.sims.solver_type == "Explicit":
+            return model
         if model not in (
             "LinearElastic",
             "NeoHookean",
@@ -732,6 +781,8 @@ class MPM(SolverDiagnosticsMixin):
         return model
 
     def _add_direct_element(self, element):
+        if self.sims.mixed and element.get("AdaptiveGrid"):
+            raise ValueError("Mixed MPM does not support AdaptiveGrid")
         self.direct_element.update(element)
         dx = DictIO.get_optional(element, "ElementSize")
         if dx is None:
@@ -751,7 +802,7 @@ class MPM(SolverDiagnosticsMixin):
             body.body_counter = max(int(body.body_counter), len(body.bodies))
             self.direct_bodies = body
             return
-        raise SimulationStateError("mpm_backend='Direct' expects a Body created by mpm.create_body().")
+        raise SimulationStateError("particle-coordinate input expects a Body created by mpm.create_body().")
 
     def _direct_shape_function(self, shape_function):
         key = str(shape_function).replace("-", "").replace("_", "").replace(" ", "").lower()
@@ -772,7 +823,9 @@ class MPM(SolverDiagnosticsMixin):
             domain = self.sims.domain
         domain = np.asarray(domain, dtype=float).reshape(-1)
         if domain.size < self.sims.dimension or np.linalg.norm(domain[: self.sims.dimension]) < 1e-14:
-            raise BackendError("mpm_backend='Direct' requires domain in set_configuration(...) or set_solver(...).")
+            raise BackendError(
+                "particle-coordinate input requires domain in set_configuration(...) or set_solver(...)."
+            )
         return domain[: self.sims.dimension].tolist()
 
     def _direct_gravity(self):
@@ -781,9 +834,9 @@ class MPM(SolverDiagnosticsMixin):
             gravity = np.pad(gravity, (0, self.sims.dimension - gravity.size), mode="constant")
         return gravity[: self.sims.dimension].tolist()
 
-    def _build_direct_engine(self):
+    def _build_particle_engine(self):
         if self.direct_bodies is None:
-            raise BackendError("mpm_backend='Direct' requires add_body(mpm.create_body()).")
+            raise BackendError("particle-coordinate input requires add_body(mpm.create_body()).")
         if self.sims.ipc_contact and len(self.direct_bodies.bodies) > 1:
             raise NotImplementedError(
                 "ordinary Direct MPM self/multibody IPC contact is intentionally unsupported; "
@@ -811,59 +864,89 @@ class MPM(SolverDiagnosticsMixin):
         kwargs.setdefault("visualize", self.sims.visualize)
         kwargs.setdefault("damping", self.sims.background_damping)
         kwargs.setdefault("alphaPIC", self.sims.alphaPIC)
-        kwargs.setdefault("velocity_projection", self.sims.velocity_projection_scheme == "Affine")
+        kwargs.setdefault("velocity_projection", self.sims.mixed or self.sims.velocity_projection_scheme == "Affine")
         kwargs.setdefault("track_energy", self.sims.energy_tracking)
-        kwargs.setdefault("residual", 1.0e-8 if self.sims.ipc_contact else self.sims.residual_tolerance)
-        kwargs.setdefault("max_iters", self.sims.iter_max)
+        kwargs.setdefault(
+            "residual",
+            1.0e-4 if self.sims.mixed else (1.0e-8 if self.sims.ipc_contact else self.sims.residual_tolerance),
+        )
+        kwargs.setdefault("max_iters", 250 if self.sims.mixed else self.sims.iter_max)
         kwargs.setdefault("newmark", [0.5, self.sims.newmark_beta, self.sims.newmark_gamma])
         kwargs.setdefault("is_2DAxisy", self.sims.is_2DAxisy)
         kwargs.setdefault("axis_offset", self.sims.axis_offset)
 
-        if self.sims.direct_static_twophase:
-            from src.mpm.engines.direct.StaticTwoPhaseULMPM import (
-                StaticTwoPhaseULMPM,
+        if self.sims.mixed:
+            from src.mpm.engines.MixedImplicitEngine import MixedImplicitOperator
+
+            engine_cls = MixedImplicitOperator
+            kwargs.setdefault("assemble_type", self.sims.assemble_type)
+        elif self.sims.static_twophase:
+            from src.mpm.engines.ULStaticTwoPhaseEngine import (
+                StaticTwoPhaseOperator,
             )
 
-            engine_cls = StaticTwoPhaseULMPM
+            engine_cls = StaticTwoPhaseOperator
         elif self.sims.ipc_contact:
             from src.mpm.generator.Ground import Ground
 
             if self.sims.configuration == "TLMPM":
-                from src.mpm.soft_particle.IPCTLMPM import IPCTLMPM
+                from src.mpm.engines.TLIPCEngine import TLIPCEngine
 
-                engine_cls = IPCTLMPM
+                engine_cls = TLIPCEngine
             else:
-                from src.mpm.soft_particle.IPCULMPM import IPCULMPM
+                from src.mpm.engines.ULIPCEngine import ULIPCEngine
 
-                engine_cls = IPCULMPM
+                engine_cls = ULIPCEngine
             if self.direct_ground is None:
                 self.direct_ground = Ground()
         elif self.sims.solver_type == "Explicit":
             if self.sims.configuration == "TLMPM":
-                from src.mpm.engines.direct.ExplicitTLMPM import ExplicitTLMPM
+                from src.mpm.engines.ExplicitParticleOperator import TLExplicitParticleOperator
 
-                engine_cls = ExplicitTLMPM
+                engine_cls = TLExplicitParticleOperator
             else:
-                from src.mpm.engines.direct.ExplicitULMPM import ExplicitULMPM
+                from src.mpm.engines.ExplicitParticleOperator import ULExplicitParticleOperator
 
-                engine_cls = ExplicitULMPM
+                engine_cls = ULExplicitParticleOperator
         elif self.sims.solver_type == "Implicit":
             if self.sims.configuration == "TLMPM":
-                from src.mpm.engines.direct.ImplicitTLMPM import ImplicitTLMPM
+                from src.mpm.engines.TLImplicitEngine import TLFiniteStrainOperator
 
-                engine_cls = ImplicitTLMPM
+                engine_cls = TLFiniteStrainOperator
             else:
-                from src.mpm.engines.direct.ImplicitULMPM import ImplicitULMPM
+                from src.mpm.engines.ULFiniteStrainOperator import ULFiniteStrainOperator
 
-                engine_cls = ImplicitULMPM
+                engine_cls = ULFiniteStrainOperator
         else:
-            raise SimulationStateError("mpm_backend='Direct' supports Explicit or Implicit solver_type.")
+            raise SimulationStateError("particle-coordinate input supports Explicit or Implicit solver_type.")
 
         if self.sims.ipc_contact:
-            return engine_cls(
-                self.direct_bodies, self.direct_ground, self.direct_dirichlet, self.direct_neumann, **kwargs
+            engine = engine_cls(
+                self.direct_bodies,
+                self.direct_ground,
+                self.direct_dirichlet,
+                self.direct_neumann,
+                sims=self.sims,
+                **kwargs,
             )
-        return engine_cls(self.direct_bodies, self.direct_dirichlet, self.direct_neumann, **kwargs)
+            return engine
+        particle_scene = engine_cls(self.direct_bodies, self.direct_dirichlet, self.direct_neumann, **kwargs)
+        if self.sims.mixed:
+            from src.mpm.engines.MixedImplicitEngine import MixedImplicitEngine
+
+            return MixedImplicitEngine(self.sims, particle_scene)
+        if self.sims.static_twophase:
+            from src.mpm.engines.ULStaticTwoPhaseEngine import ULStaticTwoPhaseEngine
+
+            return ULStaticTwoPhaseEngine(self.sims, particle_scene)
+        if self.sims.solver_type == "Implicit":
+            if self.sims.configuration == "TLMPM":
+                from src.mpm.engines.TLImplicitEngine import TLImplicitEngine
+
+                return TLImplicitEngine(self.sims, particle_scene)
+            return ImplicitEngine(self.sims, particle_scene)
+        engine_type = TLExplicitEngine if self.sims.configuration == "TLMPM" else ULExplicitEngine
+        return engine_type(self.sims, particle_scene)
 
     def add_spatial_grid(self):
         if self.sims.coupling == "Lagrangian" or self.sims.neighbor_detection:
@@ -873,11 +956,10 @@ class MPM(SolverDiagnosticsMixin):
 
     def add_engine(self):
         self.sims.validate_configuration()
-        if self.sims.is_direct_backend():
+        if self.sims.uses_particle_input():
             if self.enginer is None:
-                self.enginer = self._build_direct_engine()
-                self.enginer.timer = self.sims.timer
-            return
+                self.enginer = self._build_particle_engine()
+                self.enginer.particle_scene.timer = self.sims.timer
         if self.sims.soft_particle:
             raise SimulationStateError(
                 "MPM soft_particle mode has its TLMPM kernels under "
@@ -919,8 +1001,9 @@ class MPM(SolverDiagnosticsMixin):
                         "Total lagrangian material point method only have explicit version currently"
                     )
         self.enginer.choose_engine(self.sims)
-        self.enginer.choose_boundary_constraints(self.sims, self.scene)
-        self.enginer.valid_contact(self.sims, self.scene)
+        engine_scene = self.enginer.particle_scene if self.sims.uses_particle_input() else self.scene
+        self.enginer.choose_boundary_constraints(self.sims, engine_scene)
+        self.enginer.valid_contact(self.sims, engine_scene)
 
     def add_recorder(self):
         if self.recorder is None:
@@ -938,17 +1021,17 @@ class MPM(SolverDiagnosticsMixin):
 
     def differentiable(self, steps=None):
         """Create a fixed-step tape for Direct ULMPM BarrierIPC."""
-        if not self.sims.is_direct_backend():
-            raise BackendError("MPM.differentiable requires mpm_backend='Direct'")
+        if not self.sims.uses_particle_input():
+            raise BackendError("MPM.differentiable requires particle-coordinate input")
         self.add_essentials()
-        from src.mpm.soft_particle.IPCULMPM import IPCULMPM
+        from src.mpm.engines.ULIPCEngine import ULIPCEngine
 
-        if not isinstance(self.enginer, IPCULMPM):
+        if not isinstance(self.enginer, ULIPCEngine):
             raise ConfigurationError("MPM.differentiable requires implicit ULMPM with BarrierIPC contact")
         if self.first_run:
             self.enginer.initial_simulation()
             self.first_run = False
-        from src.mpm.soft_particle.DifferentiableMPM import DifferentiableMPM
+        from src.mpm.DifferentiableMPM import DifferentiableMPM
 
         return DifferentiableMPM(self.enginer, steps=steps)
 
@@ -956,8 +1039,11 @@ class MPM(SolverDiagnosticsMixin):
         self.sims.set_window_parameters(window)
 
     def add_essentials(self, **kwargs):
-        if self.sims.is_direct_backend():
+        if self.sims.uses_particle_input():
             self.add_engine()
+            self.add_solver(**kwargs)
+            self.solver.verbose = DictIO.get_alternative(kwargs, "verbose", True)
+            self.solver.output_callbacks = normalize_callbacks(DictIO.get_alternative(kwargs, "postprocessing", []))
             return
         self.scene.set_initial_gravity_field(self.sims, DictIO.get_alternative(kwargs, "gravity_field", False))
         self.scene.boundary.copy_dict_to_field(self.sims)
@@ -992,22 +1078,43 @@ class MPM(SolverDiagnosticsMixin):
         self.scene.calc_mass_cutoff(self.sims)
         if self.first_run:
             self.scene.boundary.set_boundary(self.sims)
-        if self.sims.mode == "Normal":
-            self.scene.boundary.set_boundary_types(self.sims, self.scene.element)
+        if (
+            self.sims.mode == "Normal"
+            or self.sims.shape_function in ("QuadBSpline", "CubicBSpline")
+            or (self.sims.mode == "Lightweight" and self.sims.is_2DAxisy)
+        ):
+            self.scene.boundary.set_boundary_types(
+                self.sims, self.scene.element, int(self.scene.particleNum[0]), self.scene.particle
+            )
         if self.sims.is_continue:
             if self.sims.coupling is False:
                 self.solver.last_save_time = 1.0 * self.sims.current_time
                 self.sims.current_print += 1
             self.sims.set_is_continue(False)
 
-    def run(self, visualize=False, **kwargs):
+    def run(self, visualize=False, *, distributed=False, **kwargs):
+        if GlobalVariable.DISTRIBUTED or distributed:
+            from src.mpm.DistributedMPM import DistributedMPM
+
+            if visualize or self.sims.coupling:
+                raise ConfigurationError("distributed MPM.run requires a standalone model without visualization")
+            exchange = DistributedMPM(self)
+            self.add_essentials(**kwargs)
+            self.enginer.distributed_mpm = exchange
+            try:
+                restart_dt = self.sims.delta
+                self.check_critical_timestep(exchange.minimum_timestep)
+                if exchange.restart_index is not None and self.sims.delta != restart_dt:
+                    raise ConfigurationError("The checkpoint timestep exceeds the current distributed stability limit")
+                self.solver.solve(self.scene, self.neighbor)
+            finally:
+                self.enginer.distributed_mpm = None
+            self._restart_checkpoint = None
+            self.first_run = False
+            return
         self.add_essentials(**kwargs)
-        if self.sims.is_direct_backend():
-            print_simulation_start("MPM")
-            self.enginer.run(
-                verbose=DictIO.get_alternative(kwargs, "verbose", True),
-                postprocessing=DictIO.get_alternative(kwargs, "postprocessing", []),
-            )
+        if self.sims.uses_particle_input():
+            self.solver.solve(self.enginer.particle_scene, self.neighbor)
             self.first_run = False
             return
         self.check_critical_timestep()
@@ -1025,14 +1132,13 @@ class MPM(SolverDiagnosticsMixin):
             self.solver.visualize(self.scene, self.neighbor)
         self.first_run = False
 
-    def check_critical_timestep(self):
+    def check_critical_timestep(self, reduce_timestep=None):
         if self.sims.solver_type == "Explicit":
             print("#", " Check Timestep ... ...".ljust(67))
             critical_timestep = self.scene.get_critical_timestep()
-            if self.sims.CFL * critical_timestep < self.sims.dt[None]:
-                self.sims.update_critical_timestep(critical_timestep)
-            else:
-                print("The prescribed time step is sufficiently small\n")
+            if reduce_timestep is not None:
+                critical_timestep = reduce_timestep(critical_timestep)
+            self.sims.update_critical_timestep(critical_timestep)
 
     def update_particle_properties(
         self, property_name, value, override=True, bodyID=None, region_name=None, function=None

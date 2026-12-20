@@ -573,13 +573,16 @@ def global_update_thb(
                             shapen1 = ShapeLinear(particle[np].x[1], node_coords[1], subLen)"""
                         # ----<
                         shapeval = shapen0 * shapen1
-                        if shapeval > THRESHOLD:
-                            dshapen0 = grad_shape_function(px, node_x, element_size[0], level_x, type_x)
-                            dshapen1 = grad_shape_function(py, node_y, element_size[1], level_y, type_y)
+                        dshapen0 = grad_shape_function(px, node_x, element_size[0], level_x, type_x)
+                        dshapen1 = grad_shape_function(py, node_y, element_size[1], level_y, type_y)
+                        if (
+                            shapeval > THRESHOLD
+                            or vec2f(dshapen0 * shapen1, shapen0 * dshapen1).norm_sqr() > THRESHOLD * THRESHOLD
+                        ):
                             # >----for rigid using Linear shape function
                             """if np >= 41200:
-                                dshapen0 = GShapeLinear(particle[np].x[0], node_coords[0], subLen)
-                                dshapen1 = GShapeLinear(particle[np].x[1], node_coords[1], subLen)"""
+                            dshapen0 = GShapeLinear(particle[np].x[0], node_coords[0], subLen)
+                            dshapen1 = GShapeLinear(particle[np].x[1], node_coords[1], subLen)"""
                             # ----<
                             ln_id[active_id] = node_id - 1
                             shape_fn[active_id] = shapeval
@@ -908,11 +911,11 @@ def global_update_spline(
                     btype[1] = 0
                 shapen0, shapen1 = shapefn(particle[np].x, node_coords, ielement_size, btype, shape_function)
                 shapeval = shapen0 * shapen1
-                if shapeval > THRESHOLD:
-                    dshapen0, dshapen1 = grad_shapefn(
-                        particle[np].x, node_coords, ielement_size, btype, grad_shape_function
-                    )
-                    grad_shapeval = vec2f([dshapen0 * shapen1, shapen0 * dshapen1])
+                dshapen0, dshapen1 = grad_shapefn(
+                    particle[np].x, node_coords, ielement_size, btype, grad_shape_function
+                )
+                grad_shapeval = vec2f([dshapen0 * shapen1, shapen0 * dshapen1])
+                if shapeval > THRESHOLD or grad_shapeval.norm_sqr() > THRESHOLD * THRESHOLD:
                     ln_id[active_id] = node_id
                     shape_fn[active_id] = shapeval
                     dshape_fn[active_id] = grad_shapeval

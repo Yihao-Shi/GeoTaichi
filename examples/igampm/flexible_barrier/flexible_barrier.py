@@ -110,7 +110,6 @@ def configure_mpm(mpm, p, output):
     xmax = np.array([12.1, 5.6] if dimension == 2 else [12.1, 0.1 + p["thickness"] + dx, 5.6])
     mpm.set_configuration(
         dimension=dimension,
-        mpm_backend="Direct",
         solver_type="Implicit",
         configuration="ULMPM",
         domain=xmax.tolist(),

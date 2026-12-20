@@ -1,5 +1,10 @@
 # Model Handoff Contract
 
+Ordinary examples deliver the model Python script and, when needed, a separate
+evaluation Python script. The structured examples below describe information
+for the handoff or an explicitly requested machine integration; they do not
+require saving JSON/README sidecars beside an example.
+
 ## Contents
 
 1. Status

@@ -47,7 +47,6 @@ Reject unsupported combinations before generating a long script.
   compact contiguous support storage.
 - WENO5 and Semi-Lagrangian are LSMPM level-set transport choices; generic
   level-set WENO order settings are a separate implementation.
-- Mixed soft--AffineBody IPC has dedicated implicit assembly/backend limits.
 - `newmark` requires exactly `[alpha, beta, gamma]` in FEM, IGA, Direct MPM
   and ABD. ABD defaults to backward Euler `[1, 0.5, 1]`; Newmark uses the same
   operator for damping, mesh IPC friction, walls and FEM/MPM coupling.
@@ -77,8 +76,8 @@ Reject unsupported combinations before generating a long script.
   BiCGSTAB and residual Armijo, without a material outer loop. Its public
   solver defaults to `inexact_newton=False`; adaptive Krylov forcing requires
   explicit `True`. ABD, MPM, and mixed-contact lagged friction retain
-  their independent fixed point. Associated materials retain PCG. LSMPM
-  soft--ABD remains hyperelastic; the native/common fluid--ABD route is IBM.
+  their independent fixed point. Associated materials retain PCG. The
+  native/common fluid--ABD route is IBM. LSMPM soft particles use explicit DEM contact.
 - `FEDEM` accepts three scheme-specific routes. `DEM` and `LSDEM` require
   explicit FEM, use `Linear`/`HertzMindlin`, and do not combine with FEM
   IPC. The FEM side remains a volume or membrane mesh with a TRI3 contact

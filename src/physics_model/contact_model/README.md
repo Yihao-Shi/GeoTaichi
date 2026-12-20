@@ -9,805 +9,607 @@ integration, then link here instead of copying a constitutive law.
 
 ### Contact geometry
 
-For two spheres, let the unit normal point from particle $`j`$ to particle
-$`i`$:
+The interface law acts between material sites with a common spatial frame.
+Normal gap is positive in separation and negative in penalty overlap. IPC
+instead enforces strictly positive complete clearance. Penalty damping and
+friction require relative velocity; a conservative normal potential requires
+the raw derivative of its chosen gap. The law does not choose a global time
+integrator or a collision search.
+
+First fix a signed separation and one common application point. Their geometry determines both the relative velocity used by damping/friction and the force arms used by each body.
 
 ```math
-\boldsymbol{n}
-=\frac{\boldsymbol{x}_i-\boldsymbol{x}_j}
-       {\|\boldsymbol{x}_i-\boldsymbol{x}_j\|}.
+\boldsymbol n=(\boldsymbol x_i-\boldsymbol x_j)/\|\boldsymbol x_i-\boldsymbol x_j\| \tag{CON-1}
 ```
 
-The signed normal gap and penetration are
+Here $`i,j`$ label sphere centers and $`\boldsymbol n`$ points from $`j`$ to $`i`$. Coincident centers require an explicit degeneracy policy; this quotient is otherwise undefined.
 
 ```math
-g_n=\|\boldsymbol{x}_i-\boldsymbol{x}_j\|-(R_i+R_j),
-\qquad
-\delta_n=\langle-g_n\rangle_+,
-\qquad
-\langle z\rangle_+=\max(z,0).
+g=\|\boldsymbol x_i-\boldsymbol x_j\|-R_i-R_j \tag{CON-2}
 ```
 
-Contact exists when $`g_n<0`$. If
-$`\boldsymbol{p}_i=\boldsymbol{x}_i-R_i\boldsymbol{n}`$ and
-$`\boldsymbol{p}_j=\boldsymbol{x}_j+R_j\boldsymbol{n}`$ are the two undeformed
-surface points, a symmetric contact point is
+Here $`R_i,R_j`$ are sphere radii and $`g`$ signed surface gap. Penetration $`\delta=\max(-g,0)`$ has length units.
 
 ```math
-\boldsymbol{x}_c=\frac{\boldsymbol{p}_i+\boldsymbol{p}_j}{2}.
+\boldsymbol x_c=\tfrac12(\boldsymbol x_i-R_i\boldsymbol n+\boldsymbol x_j+R_j\boldsymbol n) \tag{CON-3}
 ```
 
-Define the contact arms
-$`\boldsymbol{r}_i=\boldsymbol{x}_c-\boldsymbol{x}_i`$ and
-$`\boldsymbol{r}_j=\boldsymbol{x}_c-\boldsymbol{x}_j`$. The relative contact
-velocity of $`i`$ with respect to $`j`$ is
+Here $`\boldsymbol x_c`$ is the symmetric common contact point between undeformed sphere surfaces. Both reaction moments must use this same point.
 
 ```math
-\boldsymbol{v}_{rel}
-=\left(\boldsymbol{v}_i+\boldsymbol{\omega}_i\times\boldsymbol{r}_i\right)
--\left(\boldsymbol{v}_j+\boldsymbol{\omega}_j\times\boldsymbol{r}_j\right).
+\boldsymbol v_{rel}=\boldsymbol v_i+\boldsymbol\omega_i\times\boldsymbol r_i-\boldsymbol v_j-\boldsymbol\omega_j\times\boldsymbol r_j \tag{CON-4}
 ```
 
-Its normal and tangential parts are
+Here $`\boldsymbol r_i,\boldsymbol r_j`$ are arms from the respective centers to $`\boldsymbol x_c`$, $`\boldsymbol v`$ translational velocity and $`\boldsymbol\omega`$ spatial angular velocity. Continuum samples omit an independent rigid spin term.
 
 ```math
-v_n=\boldsymbol{v}_{rel}\cdot\boldsymbol{n},
-\qquad
-\boldsymbol{v}_t
-=\boldsymbol{P}_t\boldsymbol{v}_{rel},
-\qquad
-\boldsymbol{P}_t
-=\boldsymbol{1}-\boldsymbol{n}\otimes\boldsymbol{n}.
+v_n=\boldsymbol v_{rel}\cdot\boldsymbol n \tag{CON-5}
 ```
 
-With this convention, $`v_n<0`$ means that the bodies are approaching. The
-effective mass and radius are
+Here $`v_n`$ is normal relative speed, negative for approach. Tangential velocity is obtained by removing this normal component.
 
 ```math
-m^*=\frac{m_im_j}{m_i+m_j},
-\qquad
-R^*=\frac{R_iR_j}{R_i+R_j}.
+\boldsymbol v_t=(\boldsymbol I-\boldsymbol n\boldsymbol n^T)\boldsymbol v_{rel} \tag{CON-6}
 ```
 
-For contact with an immovable wall, take $`m_j\rightarrow\infty`$ and
-$`R_j\rightarrow\infty`$, giving $`m^*=m_i`$ and $`R^*=R_i`$.
+Here $`\boldsymbol I`$ is spatial identity and $`\boldsymbol v_t`$ tangential relative velocity. The projector acts in the current contact plane.
+
+A force acting with equal/opposite impulses changes relative motion according to the sum of inverse masses. Curvature enters Hertz contact through the analogous reciprocal-radius combination.
+
+```math
+m^*=(m_i^{-1}+m_j^{-1})^{-1} \tag{CON-7}
+```
+
+Here $`m_i,m_j`$ are the law’s translational contact masses and $`m^*`$ effective mass. An immovable wall has infinite mass; surface-quadrature consumers may supply a sample mass instead of whole-body mass.
+
+```math
+R^*=(R_i^{-1}+R_j^{-1})^{-1} \tag{CON-8}
+```
+
+Here $`R^*`$ is effective Hertz radius; a flat wall has infinite radius. It is not a general curvature formula for arbitrary deformable surfaces.
 
 ### Linear spring--dashpot--Coulomb law
 
-The unilateral normal force magnitude is
+Start with recoverable normal spring energy. Its penetration derivative is the elastic force; add a velocity-proportional opposing force and enforce unilateral repulsion.
 
 ```math
-f_n
-=\max\left(0,\;k_n\delta_n-c_nv_n\right),
-\qquad
-\boldsymbol{F}_n=f_n\boldsymbol{n}.
+U_n=\tfrac12k_n\delta^2 \tag{WORK-1}
 ```
 
-The normal elastic energy and viscous power are
+Here $`U_n`$ linear normal elastic potential and $`\delta`$ penetration. Its derivative gives the elastic part of the normal force.
 
 ```math
-U_n=\frac{1}{2}k_n\delta_n^2,
-\qquad
-\mathcal P_n^{vis}=-c_nv_n^2\leq0.
+c_n=2\zeta_n\sqrt{m^*k_n} \tag{CON-10}
 ```
 
-A convenient damping parametrization is
+Here $`\zeta_n`$ is normal damping ratio. Tangential damping uses the same construction with tangential stiffness and its selected damping ratio.
 
 ```math
-c_n=2\zeta_n\sqrt{m^*k_n},
-\qquad
-c_t=2\zeta_t\sqrt{m^*k_t}.
+\zeta_n=-\ln e/\sqrt{\pi^2+(\ln e)^2}\quad(0<e\leq1) \tag{CON-11}
 ```
 
-For a linear underdamped normal collision, the damping ratio corresponding to
-a coefficient of restitution $`e`$ is
+Here $`e`$ is restitution of an isolated linear underdamped collision; this formula does not imply identical restitution in a nonlinear multi-contact assembly.
 
 ```math
-\zeta_n
-=\frac{-\ln e}{\sqrt{\pi^2+(\ln e)^2}}.
+f_n=\max(0,k_n\delta-c_nv_n) \tag{CON-9}
 ```
 
-Tangential contact requires a history variable
-$`\boldsymbol{\xi}_t`$ in the current contact plane. When the normal changes,
-the old history is first rotated into the new plane:
+Here $`k_n`$ normal stiffness (force/length), $`c_n`$ viscous coefficient (force time/length) and $`f_n`$ nonnegative repulsive force magnitude. Normal vector force is $`f_n\boldsymbol n`$. The clamp excludes artificial adhesion.
 
 ```math
-\boldsymbol{\xi}_t^{tr}
-=\boldsymbol{R}_c\boldsymbol{\xi}_t^n
-+\Delta t\,\boldsymbol{v}_t,
-\qquad
-\boldsymbol{\xi}_t^{tr}\cdot\boldsymbol{n}=0.
+\mathcal P_n^{vis}=-c_nv_n^2\leq0 \tag{WORK-2}
 ```
 
-Here $`\boldsymbol{R}_c`$ is the smallest rotation that maps the old contact
-normal to the new one. The elastic--viscous trial force is
+Here $`c_n\geq0`$ normal damping and $`v_n`$ relative normal speed. Dotting viscous force with its conjugate velocity gives nonpositive power before unilateral clipping.
+
+Tangential response needs a transported elastic displacement rather than only the current gap. Advance that history once, form its spring/dashpot trial, then return the force to the Coulomb limit and update the elastic history consistently.
 
 ```math
-\boldsymbol{F}_t^{tr}
-=-k_t\boldsymbol{\xi}_t^{tr}-c_t\boldsymbol{v}_t.
+\boldsymbol\xi_t^{tr}=R_c\boldsymbol\xi_t^n+\Delta t\boldsymbol v_t \tag{CON-12}
 ```
 
-The static/dynamic Coulomb return is
+Here $`\boldsymbol\xi_t^n`$ stored tangential elastic displacement, $`R_c`$ transport into the current contact plane, $`\Delta t`$ physical step and $`tr`$ trial state. Projection/transport must remove a spurious normal component before friction evaluation.
 
 ```math
-\boldsymbol{F}_t=\boldsymbol{F}_t^{tr}
-\quad\text{if}\quad
-\|\boldsymbol{F}_t^{tr}\|\leq\mu_s f_n,
+U_t=\tfrac12k_t\|\boldsymbol\xi_t\|^2 \tag{WORK-3}
 ```
 
-and
+Here $`U_t`$ tangential spring energy and $`\boldsymbol\xi_t`$ transported elastic history. Damping/sliding work is separate from this stored energy.
 
 ```math
-\boldsymbol{F}_t
-=\mu_d f_n
-\frac{\boldsymbol{F}_t^{tr}}{\|\boldsymbol{F}_t^{tr}\|}
-\quad\text{otherwise}.
+c_t=2\zeta_t\sqrt{m^*k_t} \tag{CON-A8}
 ```
 
-After sliding, the elastic history is returned to the yield surface:
+Here $`c_t`$ linear-law tangential viscous coefficient, $`\zeta_t`$ selected tangential damping ratio, $`m^*`$ contact effective mass and $`k_t`$ tangential stiffness. The Hertz–Mindlin trial instead uses its restitution-derived coefficient in (CON-A1).
 
 ```math
-\boldsymbol{\xi}_t^{n+1}
-=-\frac{\boldsymbol{F}_t}{k_t}.
+\boldsymbol F_t^{tr}=-k_t\boldsymbol\xi_t^{tr}-c_t\boldsymbol v_t \tag{CON-13}
 ```
+
+Here $`k_t,c_t`$ are tangential stiffness and damping and $`\boldsymbol F_t^{tr}`$ trial tangential force. All terms lie in the contact plane.
+
+```math
+\boldsymbol F_t=\begin{cases}\boldsymbol F_t^{tr},&\|\boldsymbol F_t^{tr}\|\leq\mu_sf_n,\\\mu_df_n\boldsymbol F_t^{tr}/\|\boldsymbol F_t^{tr}\|,&\text{otherwise},\end{cases} \tag{CON-14}
+```
+
+Here $`\mu_s,\mu_d`$ are static/dynamic Coulomb coefficients. The nonzero sliding branch returns the force to the selected friction limit; zero normal load cannot sustain a tangential spring force.
+
+```math
+\boldsymbol\xi_t^{n+1}=-\boldsymbol F_t/k_t\quad\text{after sliding} \tag{CON-15}
+```
+
+Here the stored elastic history is returned using the consumer’s force-history convention. It is retained for surviving contacts and cleared when contact ends; an intermediate Newton trial must not permanently overwrite it.
 
 ### Hertz--Mindlin law
 
-For isotropic materials, define the effective elastic moduli by
+The local elastic contact assumes isotropic bodies and a small Hertz contact
+patch relative to their curvature radii. Substitute the Hertz contact radius
+into normal/tangential tangent stiffness, then use the same history/Coulomb
+return with penetration-dependent stiffness.
+
+Combine the two elastic compliances, then evaluate the penetration-dependent contact radius. Integrating the Hertz force gives its stored energy; differentiating that elastic force gives normal tangent stiffness.
 
 ```math
-\frac{1}{E^*}
-=\frac{1-\nu_i^2}{E_i}
-+\frac{1-\nu_j^2}{E_j},
+(E^*)^{-1}=(1-\nu_i^2)/E_i+(1-\nu_j^2)/E_j \tag{CON-16}
 ```
+
+Here $`E_i,E_j`$ are Young moduli, $`\nu_i,\nu_j`$ Poisson ratios and $`E^*`$ effective normal modulus.
 
 ```math
-\frac{1}{G^*}
-=\frac{2-\nu_i}{G_i}
-+\frac{2-\nu_j}{G_j},
-\qquad
-G_i=\frac{E_i}{2(1+\nu_i)}.
+(G^*)^{-1}=(2-\nu_i)/G_i+(2-\nu_j)/G_j \tag{CON-17}
 ```
 
-The Hertz contact radius and incremental normal and tangential stiffnesses are
+Here $`G_i,G_j`$ are shear moduli and $`G^*`$ effective Mindlin shear modulus. For isotropy each shear modulus is Young modulus divided by twice one plus Poisson ratio.
 
 ```math
-a=\sqrt{R^*\delta_n},
-\qquad
-k_n=2E^*a,
-\qquad
-k_t=8G^*a.
+a=\sqrt{R^*\delta} \tag{CON-18}
 ```
 
-The elastic normal force and energy are
+Here $`a`$ is contact-patch radius, $`R^*`$ effective curvature radius and $`\delta>0`$ penetration.
 
 ```math
-f_n^{el}
-=\frac{4}{3}E^*\sqrt{R^*}\,\delta_n^{3/2}
-=\frac{2}{3}k_n\delta_n,
+U_n=\tfrac8{15}E^*\sqrt{R^*}\delta^{5/2} \tag{CON-22}
 ```
+
+Here $`U_n`$ is elastic contact energy. Integrating the Hertz elastic force from zero penetration gives this expression; viscous and sliding work are not stored in it.
 
 ```math
-U_n
-=\frac{8}{15}E^*\sqrt{R^*}\,\delta_n^{5/2}.
+k_n=2E^*a \tag{CON-19}
 ```
 
-Using
+Here $`k_n`$ is the derivative of Hertz elastic force with respect to penetration; it is not the force divided by penetration.
 
 ```math
-\beta=\frac{-\ln e}{\sqrt{\pi^2+(\ln e)^2}},
+k_t=8G^*a \tag{CON-20}
 ```
 
-the damped Hertz normal force is
+Here $`k_t`$ is tangential Mindlin trial stiffness; sliding is limited by the preceding Coulomb return.
+
+Insert these tangent stiffnesses into the restitution-based normal and tangential trials. The Coulomb return above remains the final tangential operation.
 
 ```math
-f_n
-=\max\left(
-0,\;
-\frac{2}{3}k_n\delta_n
--1.8257\,\beta\sqrt{m^*k_n}\,v_n
-\right).
+f_n=\max(0,\tfrac43E^*\sqrt{R^*}\delta^{3/2}-1.8257\zeta_n\sqrt{m^*k_n}\,v_n) \tag{CON-21}
 ```
 
-The Mindlin tangential trial force is
+Here the first term is Hertz elastic force and the second the implemented normal damping, with $`\zeta_n`$ obtained from restitution. The tangential trial uses the corresponding coefficient with $`k_t`$.
 
 ```math
-\boldsymbol{F}_t^{tr}
-=-k_t\boldsymbol{\xi}_t^{tr}
--1.8257\,\beta\sqrt{m^*k_t}\,\boldsymbol{v}_t,
+\boldsymbol F_t^{tr}=-k_t\boldsymbol\xi_t^{tr}-1.8257\zeta_n\sqrt{m^*k_t}\boldsymbol v_t \tag{CON-A1}
 ```
 
-followed by the same Coulomb return used by the linear law. Because $`a`$,
-$`k_n`$, and $`k_t`$ depend on $`\delta_n`$, the Hertz--Mindlin contact becomes
-progressively stiffer as compression increases.
+Here $`k_t`$ penetration-dependent Mindlin stiffness, $`\boldsymbol\xi_t^{tr}`$ transported tangential trial displacement, $`\zeta_n`$ restitution-derived damping ratio, $`m^*`$ contact effective mass and $`\boldsymbol v_t`$ relative tangential velocity. Apply the same Coulomb return as (CON-14) after this trial.
 
 ### Explicit energy-conserving penalty law
 
-Let $`g`$ be the signed gap, with $`g<0`$ in penetration, and define
+The following name refers to a discrete contact work–potential identity. It
+does not by itself make the global body integrator energy-conserving.
+
+Choose the scalar penetration potential, differentiate it once for force and again for tangent, then apply the spatial gap chain rule. Dotting the resulting force with relative velocity gives the continuous work identity.
 
 ```math
-\delta=\langle-g\rangle_+.
+U_n(\delta)=k_n\delta^\theta/\theta\quad(\theta\geq2) \tag{CON-23}
 ```
 
-A power-law normal potential is
+Here $`\theta`$ is selected power exponent and $`k_n`$ has units energy/length to that power. The ordinary linear-stiffness interpretation holds for exponent two.
 
 ```math
-U_n(\delta)
-=\frac{k_n}{\theta}\delta^\theta,
-\qquad
-\theta\geq2.
+Q_n=k_n\delta^{\theta-1} \tag{CON-24}
 ```
 
-Its conservative contact force, written as the scalar force conjugate to the
-gap, is
+Here $`Q_n=\partial U_n/\partial\delta`$ is the conservative gap-conjugate force magnitude. Differentiating again gives finite activation tangent for $`\theta\geq2`$.
 
 ```math
-Q_n
-=\frac{\partial U_n}{\partial\delta}
-=k_n\delta^{\theta-1}.
+k_{tan}=k_n(\theta-1)\delta^{\theta-2} \tag{DG-1}
 ```
 
-The tangent stiffness is
+Here $`k_{tan}`$ derivative of power-law force with respect to penetration and $`\theta\geq2`$ exponent. Its activation limit is finite.
 
 ```math
-k_{tan}
-=\frac{\partial Q_n}{\partial\delta}
-=k_n(\theta-1)\delta^{\theta-2}.
+\dot g=\boldsymbol v_{rel}\cdot\nabla g \tag{DG-2}
 ```
 
-The restriction $`\theta\geq2`$ keeps this tangent finite when contact is first
-activated. The choice $`\theta=2`$ gives the linear penalty law, while
-$`\theta=5/2`$ gives the same penetration exponent as Hertz contact.
-
-For a level-set gap $`g(\boldsymbol{x})`$, the force vector is
+Here $`\nabla g`$ raw geometric gradient and $`\dot g`$ conjugate gap rate. Inserting the normal force into contact power gives $`Q_n\dot g`$.
 
 ```math
-\boldsymbol{F}_n
-=Q_n\nabla g.
+\boldsymbol F_n=Q_n\nabla g \tag{CON-25}
 ```
 
-The gap rate and contact power are
+Here $`g`$ is the geometric gap and $`\nabla g`$ its raw gradient. Since active penetration decreases when gap increases, differentiating the potential with respect to position gives this repulsive force.
 
 ```math
-\dot g
-=\boldsymbol{v}_{rel}\cdot\nabla g,
-\qquad
-\mathcal P_n
-=\boldsymbol{F}_n\cdot\boldsymbol{v}_{rel}
-=Q_n\dot g.
+\mathcal P_n+dU_n/dt=0 \tag{DG-3}
 ```
 
-Since $`\dot\delta=-\dot g`$ during active contact,
+Here $`\mathcal P_n`$ conservative normal contact power. During active contact the penetration derivative is minus gap rate, proving exact continuous energy exchange even for a non-unit SDF gradient.
+
+For a finite explicit step, advance stored penetration with the same gap rate used in contact work. Replace the instantaneous force by a potential difference quotient; substituting the power-law density gives its ordinary, equal-increment and linear-spring branches.
 
 ```math
-\frac{\mathrm dU_n}{\mathrm dt}
-=-Q_n\dot g,
+\delta^{n+1}=\max(\delta^n-\dot g\Delta t,0) \tag{DG-6}
 ```
 
-and therefore
+Here $`\dot g`$ is the same relative rate used in work. Opening beyond zero stored penetration ends spring contact; newly active histories start at zero.
+
+Use the spring-history change as the work-conjugate increment. If opening clips the spring at zero in (DG-6), this increment covers only the unloading portion; it need not equal the full geometric $`\dot g\Delta t`$. Require the conservative work to balance the stored-energy change:
 
 ```math
-\mathcal P_n+\frac{\mathrm dU_n}{\mathrm dt}=0.
+\overline Q_n\Delta g+U_n(\delta^{n+1})-U_n(\delta^n)=0 \tag{CON-27}
 ```
 
-This work identity remains valid when $`\|\nabla g\|\neq1`$ because the same
-gradient appears in both the force and the gap rate.
-
-For an explicit finite step, let $`\delta^n`$ and $`\delta^{n+1}`$ be the stored
-penetrations and define
+Here $`\Delta g=-(\delta^{n+1}-\delta^n)`$ is the work-conjugate gap increment. Requiring zero conservative work plus stored-energy change gives this balance. Solve it for the unknown force to obtain (CON-26). The same relative gap rate must advance penetration history; newly active contact starts with zero stored spring energy.
 
 ```math
-\Delta g
-=g^{n+1}-g^n
-=-\left(\delta^{n+1}-\delta^n\right).
+\overline Q_n=\frac{U_n(\delta^{n+1})-U_n(\delta^n)}{\delta^{n+1}-\delta^n}\quad(\delta^{n+1}\ne\delta^n) \tag{CON-26}
 ```
 
-When $`\delta^{n+1}\neq\delta^n`$, use the discrete-gradient force
+Here $`\overline Q_n`$ is the discrete-gradient force. At equal penetrations use the continuous derivative $`Q_n`$ to avoid division by zero.
 
 ```math
-\overline Q_n
-=\frac{
-U_n(\delta^{n+1})-U_n(\delta^n)
-}{
-\delta^{n+1}-\delta^n
-}.
+\overline Q_n=\frac{k_n}{\theta}\frac{(\delta^{n+1})^\theta-(\delta^n)^\theta}{\delta^{n+1}-\delta^n} \tag{DG-4}
 ```
 
-For the power-law potential, this becomes
+Here this is the power-law substitution into the general discrete-gradient quotient. Equal penetrations use its derivative limit, rather than this zero-over-zero expression.
 
 ```math
-\overline Q_n
-=\frac{k_n}{\theta}
-\frac{
-(\delta^{n+1})^\theta-(\delta^n)^\theta
-}{
-\delta^{n+1}-\delta^n
-}.
+\overline Q_n=k_n(\delta^n)^{\theta-1}\quad(\delta^{n+1}=\delta^n) \tag{CON-A2}
 ```
 
-In the zero-increment limit,
+Here $`\overline Q_n`$ discrete-gradient normal force and $`k_n,\theta`$ power-law parameters. Take the derivative limit of (DG-4) at equal penetrations to obtain this finite branch.
 
 ```math
-\overline Q_n
-=k_n(\delta^n)^{\theta-1}.
+\overline Q_n=\tfrac12k_n(\delta^{n+1}+\delta^n)\quad(\theta=2) \tag{DG-5}
 ```
 
-The discrete contact work then satisfies, to arithmetic roundoff,
+Here factoring the difference of two squared penetrations gives the exact linear-spring average force.
+
+Damping is added after the conservative quotient. Its force times gap rate is nonpositive; unilateral clipping prevents adhesion. Tangential return and its spring energy complete the contact-work accounting. This identity assumes the same history increment and does not remove body-integrator error.
 
 ```math
-\overline Q_n\Delta g
-+U_n(\delta^{n+1})-U_n(\delta^n)
-=0.
+Q_n^{vis}=-2\zeta_n\sqrt{m^*k_n}\dot g \tag{DG-7}
 ```
 
-For $`\theta=2`$, the discrete force has the particularly simple form
+Here $`\zeta_n`$ damping ratio and $`m^*`$ selected effective mass. Its power is its force times gap rate and is nonpositive.
 
 ```math
-\overline Q_n
-=\frac{k_n}{2}
-\left(\delta^{n+1}+\delta^n\right).
+\mathcal P_n^{vis}=-2\zeta_n\sqrt{m^*k_n}\dot g^2\leq0 \tag{CON-A3}
 ```
 
-The penetration history must be advanced with the same relative velocity used
-to compute contact work:
+Here $`\dot g`$ conjugate gap rate and the coefficient is the one in (DG-7). Multiplying that viscous force by gap rate gives this dissipative power before unilateral clipping.
 
 ```math
-\delta^{n+1}
-=\left\langle
-\delta^n-\dot g\,\Delta t
-\right\rangle_+.
+Q_n^{tot}=\max(0,\overline Q_n+Q_n^{vis}) \tag{DG-8}
 ```
 
-When a contact is newly activated, its stored penetration starts from zero;
-an opening inactive pair must not inherit a stale negative geometric gap.
-
-Normal viscous damping may be added through
+Here $`Q_n^{tot}`$ unilateral total normal magnitude. Clipping excludes adhesion; the conservative quotient and viscous contribution retain their separate work accounting.
 
 ```math
-Q_n^{vis}
-=-2\zeta_n\sqrt{m^*k_n}\,\dot g,
+W_c+\Delta U_n+\Delta U_t=W_{vis}+W_{slip}\leq0 \tag{DG-9}
 ```
 
-with the unilateral total force
-
-```math
-Q_n^{tot}
-=\max\left(0,\overline Q_n+Q_n^{vis}\right).
-```
-
-Before unilateral clipping, its power is
-
-```math
-\mathcal P_n^{vis}
-=Q_n^{vis}\dot g
-=-2\zeta_n\sqrt{m^*k_n}\,\dot g^2
-\leq0.
-```
-
-Tangential elasticity uses
-
-```math
-U_t
-=\frac{1}{2}k_t\|\boldsymbol{\xi}_t\|^2
-```
-
-with the Coulomb return described above. For one contact step, the energy
-statement is
-
-```math
-W_c+\Delta U_n+\Delta U_t
-=W_{vis}+W_{slip}
-\leq0,
-```
-
-where equality holds when viscous damping and sliding are absent. The
-energy-conserving name refers to this contact work--potential identity; the
-total energy accuracy of a complete simulation still depends on the chosen
-time integrator and external work discretization.
+Here $`W_c`$ contact work under the law’s conjugate increment, $`\Delta U_n,\Delta U_t`$ stored-energy changes and the right side viscous/sliding dissipation. This statement assumes the matching history/return and work convention; it does not remove global time-integration error.
 
 ### Fluid-particle no-slip penalty law
 
-For a liquid MPM sample in contact with a solid body, decompose the relative
-velocity as
+This alternative keeps a penetration normal law but replaces tangential spring history by a prescribed fraction of one-step relative-momentum removal. Evaluate the normal branch before applying the tangential impulse.
 
 ```math
-v_n=\boldsymbol{v}_{rel}\cdot\boldsymbol{n},
-\qquad
-\boldsymbol{v}_t
-=\left(
-\boldsymbol{I}-\boldsymbol{n}\boldsymbol{n}^T
-\right)\boldsymbol{v}_{rel}.
+\boldsymbol F_n=[-k_ng-2\zeta_n\sqrt{m^*k_n}v_n]\boldsymbol n\quad(g<0) \tag{FLUIDC-1}
 ```
 
-For active penetration $`g<0`$, the normal force is
+Here $`g`$ negative overlap, $`v_n`$ normal relative speed, $`\boldsymbol n`$ solid outward normal and $`k_n`$ normal stiffness. This stated fluid branch is distinct from assuming the DEM unilateral clamp without checking the consumer.
 
 ```math
-\boldsymbol{F}_n
-=\left[
--k_ng
--2\zeta_n\sqrt{m^*k_n}\,v_n
-\right]\boldsymbol{n}.
+\boldsymbol F_t=-m^*\alpha_s\boldsymbol v_t/\Delta t\quad(0\leq\alpha_s\leq1) \tag{CON-28}
 ```
 
-The prescribed no-slip fraction $`0\leq\alpha_s\leq1`$ removes a fraction of
-the tangential relative momentum in one time step:
-
-```math
-\boldsymbol{F}_t
-=-\frac{m^*\alpha_s}{\Delta t}\boldsymbol{v}_t.
-```
-
-Thus $`\alpha_s=0`$ is tangential slip and $`\alpha_s=1`$ is the full one-step
-no-slip impulse. This model has no tangential spring history or Coulomb
-return; its tangential branch is an impulse regularized by the time step.
+Here $`\alpha_s`$ is the fraction of relative tangential momentum removed per step. Zero gives slip, one the full local one-step no-slip impulse. This branch has no tangential spring or Coulomb history; its normal branch uses the selected penetration spring/damping.
 
 ### Explicit finite-clearance logarithmic Barrier law
 
-Let $`g=-\delta`$ be clearance relative to the contact thickness, $`c>0`$ the
-admissible clearance shift, and
+This explicit signed-gap law differs from the squared-distance IPC potential
+below. Its admissible shifted gap must remain positive throughout the explicit
+step; the logarithmic singularity does not automatically enforce that step bound.
+
+Differentiate the shifted-gap potential for repulsion. Its current normal force then sets the displacement scale of the tangential smoothing profile; inserting that profile gives the regularized tangential force.
 
 ```math
-\eta=g+c,
-\qquad
-D=2c.
+U_b(\eta)=-A_c\kappa(\eta-D)^2\ln(\eta/D)\quad(0<\eta<D) \tag{CON-29}
 ```
 
-For $`0<\eta<D`$, define the normal contact potential
+Here $`\eta=g+c`$ is shifted signed gap, $`c>0`$ clearance shift, $`D=2c`$ activation gap, $`A_c`$ contact measure and $`\kappa`$ stiffness scale. The potential is zero above activation and unbounded as shifted gap approaches zero.
 
 ```math
-U_b(\eta)
-=-A_c\kappa(\eta-D)^2
-\ln\left(\frac{\eta}{D}\right).
+f_n^{el}=A_c\kappa(\eta-D)[2\ln(\eta/D)-D/\eta+1] \tag{CON-30}
 ```
 
-It vanishes for $`\eta\geq D`$ and diverges as $`\eta\rightarrow0^+`$. The
-repulsive force magnitude conjugate to penetration is
+Here $`f_n^{el}=-\partial U_b/\partial\eta`$ is repulsive force conjugate to gap. Differentiate the potential, retaining both polynomial and logarithm derivatives, to obtain this expression.
 
 ```math
-f_n^{el}
-=A_c\kappa(\eta-D)
-\left[
-2\ln\left(\frac{\eta}{D}\right)
--\frac{D}{\eta}+1
-\right].
+\xi_c=\mu f_n/(r_f\kappa A_c) \tag{CON-31}
 ```
 
-Hence the undamped normal law is conservative:
+Here $`r_f>0`$ is tangential stiffness ratio and $`\xi_c`$ smoothing displacement scale. If normal force or friction is zero the tangential force is zero without evaluating this quotient.
 
 ```math
-\mathcal P_n+\frac{\mathrm dU_b}{\mathrm dt}=0.
+q_f(s)=\begin{cases}s(2\xi_c-s)/\xi_c^2,&0\leq s<\xi_c,\\1,&s\geq\xi_c,\end{cases} \tag{CON-32}
 ```
 
-For a displacement-regularized tangential law, let $`r_f>0`$ be the tangential
-stiffness ratio and define
+Here $`s=\|\boldsymbol\xi_t\|`$ is tangential displacement magnitude. Force is opposite that displacement, with magnitude $`\mu f_nq_f(s)`$ and continuous zero-vector limit at zero.
 
 ```math
-\xi_c=\frac{\mu f_n}{r_f\kappa A_c},
-\qquad
-s=\|\boldsymbol{\xi}_t\|.
+\boldsymbol F_t=-\mu f_nq_f(s)\boldsymbol\xi_t/s\quad(s>0) \tag{ROLL-1}
 ```
 
-The smooth Coulomb factor is
-
-```math
-q_f(s)=\frac{s(2\xi_c-s)}{\xi_c^2}
-\quad\text{for}\quad 0\leq s<\xi_c,
-```
-
-and $`q_f=1`$ for $`s\geq\xi_c`$. The tangential force is
-
-```math
-\boldsymbol{F}_t
-=-\mu f_nq_f(s)
-\frac{\boldsymbol{\xi}_t}{s},
-```
-
-with its continuous zero limit at $`s=0`$. Normal damping and sliding friction
-dissipate energy; the logarithmic normal term itself stores and returns work.
+Here $`s`$ tangential history magnitude and $`q_f`$ explicit logarithmic-law smoothing profile. The continuous zero-vector limit is used at zero displacement.
 
 ### Rolling and twisting resistance
 
-Split the relative angular velocity into twisting and rolling parts:
+Relative angular velocity splits into normal-axis twisting and tangential
+rolling. Their angular-displacement histories are transported with the contact
+frame and advanced once per physical step.
 
 ```math
-\boldsymbol{\omega}_{rel}
-=\boldsymbol{\omega}_i-\boldsymbol{\omega}_j,
+\boldsymbol\omega_{tw}=[(\boldsymbol\omega_i-\boldsymbol\omega_j)\cdot\boldsymbol n]\boldsymbol n \tag{ROLL-2}
 ```
+
+Here $`\boldsymbol\omega_i,\boldsymbol\omega_j`$ spatial angular velocities. Subtract this normal-axis component from relative angular velocity to obtain rolling rate.
 
 ```math
-\boldsymbol{\omega}_{tw}
-=\left(\boldsymbol{\omega}_{rel}\cdot\boldsymbol{n}\right)\boldsymbol{n},
-\qquad
-\boldsymbol{\omega}_r
-=\boldsymbol{P}_t\boldsymbol{\omega}_{rel}.
+\boldsymbol\omega_r=(\boldsymbol I-\boldsymbol n\boldsymbol n^T)(\boldsymbol\omega_i-\boldsymbol\omega_j) \tag{CON-A4}
 ```
 
-History-dependent rolling and twisting moments may be written as
+Here $`\boldsymbol\omega_r`$ rolling rate, $`\boldsymbol n`$ current contact normal and $`\boldsymbol\omega_i,\boldsymbol\omega_j`$ spatial angular velocities. Subtracting the normal-axis twist (ROLL-2) gives this tangential component.
+
+Transport and integrate the two angular histories in their respective subspaces. Form trial moments, apply their separate moment limits, and use the history-free rolling branch only when that model is selected.
 
 ```math
-\boldsymbol{M}_r^{tr}
-=-k_r\boldsymbol{\theta}_r-c_r\boldsymbol{\omega}_r,
-\qquad
-\boldsymbol{M}_{tw}^{tr}
-=-k_{tw}\boldsymbol{\theta}_{tw}-c_{tw}\boldsymbol{\omega}_{tw}.
+\boldsymbol M_r^{tr}=-k_r\boldsymbol\theta_r-c_r\boldsymbol\omega_r \tag{CON-33}
 ```
 
-Their yield limits are
+Here $`\boldsymbol\theta_r`$ rolling-angle history, $`\boldsymbol\omega_r`$ relative rolling rate and $`k_r,c_r`$ angular stiffness/damping. The twist branch uses its own analogous normal-axis quantities.
 
 ```math
-\|\boldsymbol{M}_r\|\leq\mu_rR^*f_n,
-\qquad
-\|\boldsymbol{M}_{tw}\|\leq\mu_{tw}R^*f_n.
+\boldsymbol M_{tw}^{tr}=-k_{tw}\boldsymbol\theta_{tw}-c_{tw}\boldsymbol\omega_{tw} \tag{ROLL-3}
 ```
 
-A history-free constant-torque rolling law is the limiting case
+Here $`\boldsymbol\theta_{tw}`$ twisting-angle history and $`k_{tw},c_{tw}`$ twist stiffness/damping. Return the moment to its own limit $`\mu_{tw}R^*f_n`$ with consistent history.
 
 ```math
-\boldsymbol{M}_r
-=-\mu_rR^*f_n
-\frac{\boldsymbol{\omega}_r}{\|\boldsymbol{\omega}_r\|}
+\|\boldsymbol M_r\|\leq\mu_rR^*f_n \tag{CON-34}
 ```
 
-whenever $`\|\boldsymbol{\omega}_r\|>0`$.
+Here $`\mu_r`$ rolling coefficient and $`R^*f_n`$ moment scale. The twist branch has its own coefficient/limit. A history-free constant rolling torque acts opposite nonzero rolling rate at this limit; zero rate has zero directional torque.
+
+```math
+\|\boldsymbol M_{tw}\|\leq\mu_{tw}R^*f_n \tag{CON-A5}
+```
+
+Here $`\boldsymbol M_{tw}`$ returned twisting moment, $`\mu_{tw}`$ twisting coefficient, $`R^*`$ effective radius and $`f_n`$ normal force. This limit is separate from rolling resistance.
+
+```math
+\boldsymbol M_r=-\mu_rR^*f_n\boldsymbol\omega_r/\|\boldsymbol\omega_r\|\quad(\|\boldsymbol\omega_r\|>0) \tag{ROLL-4}
+```
+
+Here $`\boldsymbol\omega_r`$ rolling rate and $`\mu_r`$ history-free rolling coefficient. This constant opposing torque has zero directional value at zero rate.
 
 ## Incremental Potential Contact
 
-For a point--triangle, edge--edge, or point--wall stencil, let $`d>0`$ be its
-Euclidean separation, $`s=d^2`$, and
-$`\widehat{s}=\widehat{d}^{\,2}`$. The clamped logarithmic IPC barrier is
+### Barrier argument, clearance and spatial derivatives
+
+Let the scalar argument be squared distance, so activation has squared-length
+units. Contact geometry and sample measure are supplied by the consumer;
+normalization belongs to the configured law coefficient.
 
 ```math
-b(s)=0
-\quad\text{for}\quad
-s\geq\widehat{s},
+b(s)=\begin{cases}-\kappa(s-\widehat s)^2\ln(s/\widehat s),&0<s<\widehat s,\\0,&s\geq\widehat s,\\+\infty,&s\leq0,\end{cases} \tag{CON-35}
 ```
 
-```math
-b(s)
-=-\kappa(s-\widehat{s})^2
-\ln\left(\frac{s}{\widehat{s}}\right)
-\quad\text{for}\quad
-0<s<\widehat{s},
-```
+Here $`s`$ is squared gap argument, $`\widehat s>0`$ its activation value and $`\kappa`$ scalar stiffness coefficient. Its units depend on the geometric measure and any explicit consumer normalization.
 
-and $`b(s)=+\infty`$ for $`s\leq0`$. In the active region, define
-$`\Delta=s-\widehat{s}`$. Its derivatives are
-
-```math
-b'(s)
-=-\kappa
-\left[
-2\Delta\ln\left(\frac{s}{\widehat{s}}\right)
-+\frac{\Delta^2}{s}
-\right],
-```
-
-```math
-b''(s)
-=-\kappa
-\left[
-2\ln\left(\frac{s}{\widehat{s}}\right)
-+\frac{4\Delta}{s}
--\frac{\Delta^2}{s^2}
-\right].
-```
-
-The total barrier energy is a weighted sum
-
-```math
-E_c
-=\sum_{c\in\mathcal A}A_c\,b(d_c^2),
-```
-
-where $`A_c`$ is a contact measure and $`\mathcal A`$ contains stencils with
-$`d_c<\widehat d`$. Its gradient and Hessian obey
-
-```math
-\nabla b
-=b'(s)\nabla s,
-```
-
-```math
-\nabla^2 b
-=b''(s)\nabla s\nabla s^T
-+b'(s)\nabla^2s.
-```
-
-Continuous collision detection limits the line-search step
-$`\alpha\in(0,1]`$ so that
-
-```math
-d_c\left(
-\boldsymbol{y}+\alpha\Delta\boldsymbol{y}
-\right)>0
-```
-
-for every candidate stencil. The logarithmic singularity and CCD together
-keep accepted states strictly non-intersecting.
-
-### Oriented signed-gap form
-
-Plane and level-set contact supplies an oriented gap $`g`$ rather than an
-unsigned closest-point distance. Define the composed barrier
-
-```math
-\bar b(g)=b(g^2),
-\qquad g>0,
-```
-
-with $`\bar b(g)=+\infty`$ for $`g\leq0`$. Its scalar derivatives are
-
-```math
-\bar b'(g)=2g\,b'(g^2),
-```
-
-```math
-\bar b''(g)=2b'(g^2)+4g^2b''(g^2).
-```
-
-For generalized coordinates $`\boldsymbol{q}`$ and an oriented gap
-$`g(\boldsymbol{q})`$, the exact derivatives of
-$`E_c=A_c\bar b(g)`$ are
-
-```math
-\nabla E_c
-=A_c\bar b'(g)\nabla g,
-```
-
-```math
-\nabla^2E_c
-=A_c\left[
-\bar b''(g)\nabla g\nabla g^T
-+\bar b'(g)\nabla^2g
-\right].
-```
-
-This form preserves the sign needed to reject penetration while remaining
-the same ordinary clamped-log IPC barrier under the change of variable
-$`s=g^2`$.
-
-### Regularized IPC friction
-
-Let $`\lambda_n\geq0`$ be the contact normal force magnitude and
-
-```math
-\boldsymbol{v}_t
-=\left(\boldsymbol{1}
--\boldsymbol{n}\otimes\boldsymbol{n}\right)
-\boldsymbol{v}_{rel},
-\qquad
-v=\|\boldsymbol{v}_t\|.
-```
-
-The $`C^1`$ transition from static to sliding friction is
-
-```math
-f_1(v)
-=\frac{v(2\varepsilon_v-v)}{\varepsilon_v^2}
-\quad\text{for}\quad
-0\leq v<\varepsilon_v,
-```
-
-```math
-f_1(v)=1
-\quad\text{for}\quad
-v\geq\varepsilon_v.
-```
-
-The regularized Coulomb force is
-
-```math
-\boldsymbol{F}_t
-=-\mu\lambda_n f_1(v)
-\frac{\boldsymbol{v}_t}{v}
-```
-
-for $`v>0`$, with the continuous zero limit at $`v=0`$. A corresponding
-dissipation potential, up to an irrelevant additive constant, is
-
-```math
-\psi_{\varepsilon}(v)
-=\Delta t
-\left(
-\frac{v^2}{\varepsilon_v}
--\frac{v^3}{3\varepsilon_v^2}
-\right)
-\quad\text{for}\quad
-0\leq v<\varepsilon_v,
-```
-
-```math
-\psi_{\varepsilon}(v)
-=\Delta t
-\left(
-v-\frac{\varepsilon_v}{3}
-\right)
-\quad\text{for}\quad
-v\geq\varepsilon_v.
-```
-
-Thus
-
-```math
-E_f=\sum_c\mu_c\lambda_{n,c}\psi_{\varepsilon}(v_c).
-```
-
-In a lagged solve, $`\lambda_n`$, $`\boldsymbol{n}`$, and the tangent basis are
-frozen while minimizing the current incremental potential, then refreshed in
-an outer iteration. A fully implicit formulation differentiates these contact
-quantities together with the friction law.
-
-### Fully implicit Stribeck friction
-
-For tangential velocity $`\boldsymbol{v}_t`$ and speed
-$`v=\|\boldsymbol{v}_t\|`$, the compact $`C^1`$ radial profile is
-
-```math
-p(v)=\frac{2-v/\varepsilon_v}{\varepsilon_v}
-```
-
-when $`v<\varepsilon_v`$, and $`p(v)=1/v`$ otherwise. A stabilized alternative
-is $`p(v)=1/(v+0.1\varepsilon_v)`$.
-
-With Stribeck speed $`v_s`$ and $`x=v/v_s`$, define
-
-```math
-\chi(v)=(2x+1)(x-1)^2
-```
-
-for $`0\leq v\leq v_s`$, with $`\chi=0`$ above $`v_s`$. The effective friction
-coefficient and radial resistance are
-
-```math
-\mu_{eff}(v)
-=\mu_d+(\mu_s-\mu_d)\chi(v),
-```
-
-```math
-a(v,\lambda_n)
-=\lambda_n\mu_{eff}(v)p(v)+\mu_v,
-\qquad
-\boldsymbol{\eta}=a\boldsymbol{v}_t.
-```
-
-Their exact constitutive differential is
-
-```math
-\mathrm d\boldsymbol{\eta}
-=\left[
-a\boldsymbol{I}
-+\frac{a_v}{v}\boldsymbol{v}_t\boldsymbol{v}_t^T
-\right]\mathrm d\boldsymbol{v}_t
-+\mu_{eff}p\boldsymbol{v}_t\,\mathrm d\lambda_n,
-```
-
-```math
-a_v
-=\lambda_n\left[
-(\mu_s-\mu_d)\chi'(v)p(v)
-+\mu_{eff}(v)p'(v)
-\right].
-```
-
-At $`v=0`$, the continuous radial limit replaces the written $`a_v/v`$ quotient.
-Geometry-specific consumers additionally differentiate their normal, tangent
-projector, closest coordinates, and endpoint interpolation.
+For nonzero complete clearance, shift both the squared-distance argument and its activation value before evaluating the same scalar law. This preserves the domain and chain rule.
 
 ### Finite-clearance offset barrier
 
-For a prescribed minimum separation $`d_{min}\geq0`$, replace the squared
-distance and activation value by
-
 ```math
-s=d^2-d_{min}^2,
-\qquad
-\widehat{s}=(d_{min}+\widehat d)^2-d_{min}^2.
+s=d^2-d_{min}^2 \tag{CON-52}
 ```
 
-The same clamped-log barrier and its derivatives then act on this shifted
-$`s`$. A physical-unit normalization may multiply the barrier by
-$`\widehat d/\widehat{s}^2`$; this changes units and stiffness scale but not
-the chain rule used by any contact stencil.
+Here $`d`$ is primitive distance and $`d_{min}\geq0`$ complete minimum clearance. Feasibility is $`d>d_{min}`$; this shift is distinct from squaring $`d-d_{min}`$.
+
+```math
+\widehat s=(d_{min}+\widehat d)^2-d_{min}^2 \tag{CON-53}
+```
+
+Here $`\widehat d>0`$ activation thickness beyond clearance. The shifted argument and activation must be used together in the same scalar law; consumer normalization may include $`\widehat d/\widehat s^2`$.
+
+Differentiate the active scalar branch, multiply by the geometric contact coefficient, and sum active stencils. The written total-energy formula is its zero-clearance special case. Differentiating each summand through the actual geometry supplies the full force and Hessian.
+
+```math
+b^{\prime}(s)=-\kappa[2(s-\widehat s)\ln(s/\widehat s)+(s-\widehat s)^2/s] \tag{CON-36}
+```
+
+Here the derivative is with respect to squared-distance argument on its active branch. It is zero on the inactive branch.
+
+```math
+b^{\prime\prime}(s)=-\kappa[2\ln(s/\widehat s)+4(s-\widehat s)/s-(s-\widehat s)^2/s^2] \tag{CON-37}
+```
+
+Here $`b^{\prime\prime}`$ is the active second scalar derivative. Differentiating the preceding expression gives the three written terms.
+
+```math
+E_{contact}=\sum_{c\in\mathcal A}A_cb(d_c^2) \tag{CON-A6}
+```
+
+Here $`c`$ contact stencil, $`\mathcal A`$ active stencils, $`A_c`$ geometric coefficient and $`d_c`$ closest-feature distance. This is the zero-clearance composition; finite clearance uses (CON-52)–(CON-53) consistently in each summand.
+
+```math
+\nabla_qE_c=A_cb^{\prime}(s)\nabla_qs \tag{CON-38}
+```
+
+Here $`E_c=A_cb(s)`$ is contact energy, $`A_c`$ its fixed geometric coefficient during the derivative and $`\boldsymbol q`$ generalized coordinates. The derivative includes the consumer’s closest-feature/shape map.
+
+```math
+\nabla_q^2E_c=A_c[b^{\prime\prime}(s)\nabla_qs\nabla_qs^T+b^{\prime}(s)\nabla_q^2s] \tag{CON-39}
+```
+
+Here the first term is scalar barrier curvature and the second geometric distance curvature. Dropping the second term changes the tangent; a PSD projection changes the search operator but not the physical gradient.
+
+### Oriented signed-gap form
+
+A signed target needs an additional positive-gap domain restriction: squaring alone would erase penetration sign. Compose the barrier with squared signed gap, differentiate that composition twice, and then apply the generalized-coordinate chain rule.
+
+```math
+\overline b(g)=b(g^2)\quad(g>0) \tag{CON-40}
+```
+
+Here $`g`$ is oriented positive gap, with infinite energy for nonpositive gap. Squaring without this signed-domain restriction would incorrectly admit penetration.
+
+```math
+\overline b^{\prime}(g)=2g\,b^{\prime}(g^2) \tag{CON-41}
+```
+
+Here the derivative is with respect to signed gap. This chain-rule factor multiplies the raw gap gradient in generalized force.
+
+```math
+\overline b^{\prime\prime}(g)=2b^{\prime}(g^2)+4g^2b^{\prime\prime}(g^2) \tag{CON-42}
+```
+
+Here the second derivative follows by differentiating both factors in the preceding equation. The generalized Hessian additionally retains the gap’s own second derivative.
+
+```math
+\nabla E_c=A_c\overline b^{\prime}(g)\nabla g \tag{ORIENT-1}
+```
+
+Here $`A_c`$ fixed contact measure, $`g>0`$ signed gap and $`\overline b`$ squared-gap composition above. The derivative uses the raw gap gradient.
+
+```math
+\nabla^2E_c=A_c[\overline b^{\prime\prime}(g)\nabla g\nabla g^T+\overline b^{\prime}(g)\nabla^2g] \tag{ORIENT-2}
+```
+
+Here $`\nabla^2g`$ signed-gap geometry curvature. Differentiate (ORIENT-1) by the product/chain rules; retaining this term is necessary for an exact local Hessian.
+
+A logarithmic endpoint cannot certify a finite motion segment. Continuous collision detection imposes the same complete-clearance domain along the full trial trajectory before a line search evaluates its endpoint.
+
+```math
+d_c(\boldsymbol q+\eta\Delta\boldsymbol q)>d_{min}\quad(0\leq\eta\leq\eta_{safe}) \tag{CON-A7}
+```
+
+Here $`\boldsymbol q`$ current coordinates, $`\Delta\boldsymbol q`$ proposed full motion, $`d_{min}`$ required clearance and $`\eta_{safe}`$ conservative CCD limit. Feasibility is required along the swept segment, not only at its endpoint.
+
+### Regularized IPC friction
+
+Integrate the smoothed speed profile over the physical step to define a lagged friction potential. Differentiating with respect to relative displacement, including the inverse-timestep speed factor, recovers the regularized Coulomb force. Sum these potentials only with normal load and frame frozen during the inner solve.
+
+```math
+\psi_\varepsilon(v)=\begin{cases}\Delta t(v^2/\varepsilon_v-v^3/(3\varepsilon_v^2)),&0\leq v<\varepsilon_v,\\\Delta t(v-\varepsilon_v/3),&v\geq\varepsilon_v,\end{cases} \tag{CON-45}
+```
+
+Here $`\psi_\varepsilon`$ is time-integrated regularized speed (length units). Differentiating with respect to relative displacement, whose speed derivative includes $`1/\Delta t`$, gives the Coulomb force profile in (CON-43)–(CON-44).
+
+```math
+f_1(v)=\begin{cases}v(2\varepsilon_v-v)/\varepsilon_v^2,&0\leq v<\varepsilon_v,\\1,&v\geq\varepsilon_v,\end{cases} \tag{CON-43}
+```
+
+Here $`v=\|\boldsymbol v_t\|`$ is tangential relative speed and $`\varepsilon_v>0`$ smoothing speed. The function joins sticking regularization to sliding without a discontinuous force.
+
+```math
+\boldsymbol F_t=-\mu\lambda_nf_1(v)\boldsymbol v_t/v\quad(v>0) \tag{CON-44}
+```
+
+Here $`\mu`$ is Coulomb coefficient and $`\lambda_n\geq0`$ total normal force including contact measure. Use the continuous zero-vector limit at zero speed; do not multiply normal measure twice.
+
+```math
+D_f=\sum_c\mu_c\lambda_{n,c}\psi_\varepsilon(v_c) \tag{CON-46}
+```
+
+Here $`c`$ labels contacts. In a lagged inner minimization normal force, tangent frame and closest-feature weights are frozen; an outer iteration refreshes them and checks equilibrium again.
+
+### Fully implicit Stribeck friction
+
+Current geometry and endpoint velocity now determine normal force and tangent
+projection. Their derivatives are part of the force Jacobian; differentiating
+a frozen-frame potential is insufficient.
+
+Define the inverse-speed smoothing and Stribeck coefficient first. Their product defines radial resistance. Differentiate that product at fixed normal force, then include the normal-force differential to obtain the complete constitutive differential. Geometry supplies the remaining frame and closest-point derivatives.
+
+```math
+p(v)=\begin{cases}(2-v/\varepsilon_v)/\varepsilon_v,&v<\varepsilon_v,\\1/v,&v\geq\varepsilon_v,\end{cases} \tag{CON-47}
+```
+
+Here $`p(v)`$ is radial smoothing of inverse speed. The selectable stabilized alternative is reciprocal speed plus $`0.1\varepsilon_v`$ in its denominator; its derivative must match that selection.
+
+```math
+\chi(v)=\begin{cases}(2v/v_s+1)(v/v_s-1)^2,&0\leq v\leq v_s,\\0,&v>v_s,\end{cases} \tag{CON-48}
+```
+
+Here $`v_s>0`$ is Stribeck transition speed and $`\chi`$ dimensionless decay from static to dynamic friction.
+
+```math
+\mu_{eff}(v)=\mu_d+(\mu_s-\mu_d)\chi(v) \tag{CON-49}
+```
+
+Here $`\mu_s,\mu_d`$ are static/dynamic coefficients. This speed dependence is separate from near-zero radial smoothing.
+
+```math
+a(v,\lambda_n)=\lambda_n\mu_{eff}(v)p(v)+\mu_v \tag{CON-50}
+```
+
+Here $`a`$ is radial resistance coefficient and $`\mu_v`$ optional viscous tangential coefficient. Tangential force is opposite the resistance vector $`\boldsymbol\eta=a\boldsymbol v_t`$.
+
+```math
+a_v=\lambda_n[(\mu_s-\mu_d)\chi^{\prime}(v)p(v)+\mu_{eff}(v)p^{\prime}(v)] \tag{FRICD-1}
+```
+
+Here $`a_v`$ speed derivative at fixed normal force; $`\chi,p`$ are the selected Stribeck and radial profiles. Differentiate the product defining resistance coefficient to obtain both terms.
+
+```math
+d\boldsymbol\eta=[a\boldsymbol I+(a_v/v)\boldsymbol v_t\boldsymbol v_t^T]d\boldsymbol v_t+\mu_{eff}p\boldsymbol v_t\,d\lambda_n \tag{CON-51}
+```
+
+Here $`a_v`$ is the speed derivative at fixed normal force. The continuous radial limit is used at zero speed. The geometric consumer supplies differentials of tangential velocity, normal force, projector and moving closest coordinates.
+
+### Distance diagnostics
+
+Exact active distance and a conservative inactive lower bound are different
+quantities. A broad-phase lower bound may certify inactivity or safe motion,
+but it does not supply a physical active force. Continuous collision detection
+keeps every trial trajectory strictly above the selected complete clearance;
+the barrier’s singular endpoint alone does not prevent a finite trial jump
+through contact.
+
+## Local computation and state sequence
+
+| Branch / operation | Read and evaluate | Write and next consumer |
+| --- | --- | --- |
+| 1. Geometry input | Current finite closest feature gives (CON-1)–(CON-8), or the consumer's SDF/mesh equivalent. | Gap, raw gradient, normalized direction, common point, relative velocity, effective mass/radius and measure in one frame. |
+| Linear/Hertz normal trial | `_normal_force` uses current penetration/normal velocity and (CON-9)–(CON-11), or Hertz radius/stiffness (CON-16)–(CON-21). | Nonnegative normal force, stiffness and instantaneous elastic/viscous work terms. This output sets the tangential friction limit. |
+| Tangential history and return | `_tangential_force` transports the previous overlap, forms (CON-12)–(CON-13), (CON-A1), (CON-A8), applies (CON-14), then rewrites stored overlap by (CON-15). | Tangential force and new elastic overlap. Advance it once per physical contact step; a diagnostic evaluation may evaluate force with history advancement disabled. |
+| Discrete-gradient alternative | Advance penetration with the work-conjugate gap rate, evaluate (CON-26) or its equal-increment limit (CON-A2), then add damping/clipping (DG-6)–(DG-9). | Force and stored-work change satisfying (CON-27) for that same increment. The quotient cannot use a penetration change different from the history update. |
+| Rolling/twisting or no-slip alternative | Split angular velocity/history before (CON-33)–(CON-34), (CON-A4)–(CON-A5); or apply the fluid no-slip branch (FLUIDC-1), (CON-28). | Additional couple or tangential impulse for the consumer's rigid/grid balance; these are selected closures, not automatically extra terms on every contact. |
+| IPC scalar stage | `energy_term`, `grad_term`, `hess_term` evaluate one shifted scalar argument/range (CON-35)–(CON-37), (CON-52)–(CON-53). | Scalar energy and its first/two derivatives at current clearance; infeasible arguments do not produce a valid trial. |
+| IPC spatial stage | Combine scalar derivatives with current distance gradient/Hessian by (CON-38)–(CON-39), or oriented (CON-40)–(CON-42), (ORIENT-1)–(ORIENT-2). | Complete local residual/Hessian. The consumer applies its full transpose site map and enforces the swept constraint (CON-A7). |
+| IPC friction stage | Lagged friction freezes normal load/frame/closest weights and evaluates (CON-43)–(CON-46). Fully implicit friction reevaluates them and applies (CON-47)–(CON-51), (FRICD-1) plus the consumer's geometry differentials. | Lagged symmetric blocks or current generally nonsymmetric force/Jacobian. The owning nonlinear loop must use the corresponding acceptance and refresh sequence. |
+| Final transfer and acceptance | The consumer scatters force and opposite reaction/couple using the same geometry map and measure, advances its mechanical solve, then accepts or restores the attempted step. | Accepted contact history and separate stored/friction/damping diagnostics. Search rebuilds transfer surviving history but do not integrate it. |
 
 ## Solver references
 

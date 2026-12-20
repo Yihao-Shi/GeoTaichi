@@ -56,6 +56,7 @@ class ClassicalAssemblyMixin:
             linear_solver_max_iters=self.linear_solver_max_iters,
             spatial_dimension=self.dimension,
             allocate_hessian=isinstance(self, ImplicitFEM),
+            fbar=self.fbar,
         )
         self.classical_assembler.bind_positions(self.state.position)
         if isinstance(self, ImplicitFEM):

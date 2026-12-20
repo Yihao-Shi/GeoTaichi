@@ -105,7 +105,7 @@ class MomentumConservation(object):
             elif sims.assemble_type == "HashTriplet":
                 self.assemble_global_matrix = self.assemble_hash_triplet_matrix_2d
         elif sims.dimension == 3:
-            self.preconditioning_matrix = self.preconditioning_matrix
+            self.preconditioning_matrix = self.preconditioning_matrix_3d
             if sims.quasi_static:
                 self.assemble_residual_force = self.assemble_residual_force_quasi_static
             else:
@@ -430,7 +430,7 @@ class MomentumConservation(object):
                     self.mass_matrix,
                 )
 
-    def preconditioning_matrix(self, sims: Simulation, scene: SceneManager):
+    def preconditioning_matrix_3d(self, sims: Simulation, scene: SceneManager):
         sims.timer.begin("Precondition reset")
         matrix_reset(self.operator.active_dofs, self.diag_A, self.mass_matrix, self.unknow_vector)
         sims.timer.end("Precondition reset")

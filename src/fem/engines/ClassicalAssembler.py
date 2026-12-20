@@ -45,6 +45,7 @@ class ClassicalAssembler:
         spatial_dimension=3,
         allocate_hessian=True,
         linear_solver_relative_tolerance=0.0,
+        fbar=False,
     ):
         ClassicalAssembler._require_initialized_taichi()
         self.mesh = mesh
@@ -65,6 +66,16 @@ class ClassicalAssembler:
         self.is_planar = self.spatial_dimension == 2 and self.is_membrane
         self.project_pd = bool(project_pd)
         self.allocate_hessian = bool(allocate_hessian)
+        if not isinstance(fbar, (bool, np.bool_)):
+            raise TypeError("FEM fbar must be a boolean")
+        self.fbar = bool(fbar)
+        if self.fbar and (
+            not self.is_tetrahedron
+            or self.spatial_dimension != 3
+            or type(material).__name__ != "NeoHookeanModel"
+            or self.allocate_hessian
+        ):
+            raise ValueError("F-bar currently requires explicit 3D TET4 NeoHookean FEM (allocate_hessian=False)")
         self.assemble_type = assemble_type
         self.linear_solver = linear_solver
         self.linear_solver_tolerance = float(linear_solver_tolerance)
@@ -126,6 +137,18 @@ class ClassicalAssembler:
             self.reference_radii.from_numpy(element.reference_radii.astype(self.numpy_type))
         else:
             self.reference_radii.fill(1.0)
+
+        if self.fbar:
+            nodal_volume = np.zeros(self.node_count, dtype=self.numpy_type)
+            for local in range(4):
+                np.add.at(nodal_volume, element.connectivity[:, local], element.reference_weights[:, 0] / 4.0)
+            if not np.all(np.isfinite(nodal_volume) & (nodal_volume > 0.0)):
+                raise ValueError("F-bar requires positive reference nodal volumes")
+            self.fbar_reference_volume = ti.field(self.real_type, shape=self.node_count)
+            self.fbar_reference_volume.from_numpy(nodal_volume)
+            self.fbar_current_volume = ti.field(self.real_type, shape=self.node_count)
+            self.fbar_volume_gradient = ti.field(self.real_type, shape=self.node_count)
+            self.fbar_first_piola = ti.Matrix.field(3, 3, self.real_type, shape=self.cell_count)
 
     def bind_positions(self, positions):
         """Bind the assembler directly to the integrator's persistent field."""
@@ -300,6 +323,86 @@ class ClassicalAssembler:
         for local_id, component in ti.static(ti.ndrange(self.nodes_per_cell, 3)):
             coordinates[3 * local_id + component] = positions[cell[local_id]][component]
         return coordinates
+
+    @ti.kernel
+    def _fbar_gather_volumes(self, positions: ti.template()):
+        self.invalid_stress_geometry[None] = 0
+        for element_id in range(self.cell_count):
+            coordinates = ti.Matrix.zero(self.real_type, 4, 3)
+            cell = self.connectivity[element_id]
+            for local, component in ti.static(ti.ndrange(4, 3)):
+                coordinates[local, component] = positions[cell[local]][component]
+            deformation = self._tetrahedron_deformation_gradient(element_id, coordinates)
+            jacobian = deformation.determinant()
+            self.deformation_gradient[element_id, 0] = deformation
+            if not (jacobian > self.material.minimum_jacobian) or isinf(jacobian):
+                ti.atomic_max(self.invalid_stress_geometry[None], 1)
+            else:
+                for local in ti.static(range(4)):
+                    ti.atomic_add(
+                        self.fbar_current_volume[cell[local]],
+                        self.reference_weights[element_id, 0] * jacobian / 4.0,
+                    )
+
+    @ti.kernel
+    def _fbar_material_response(self, record_energy: ti.template()):
+        for element_id in range(self.cell_count):
+            cell = self.connectivity[element_id]
+            deformation = self.deformation_gradient[element_id, 0]
+            jacobian = deformation.determinant()
+            averaged_jacobian = 0.0
+            for local in ti.static(range(4)):
+                node = cell[local]
+                averaged_jacobian += self.fbar_current_volume[node] / self.fbar_reference_volume[node] / 4.0
+            scale = (averaged_jacobian / jacobian) ** (1.0 / 3.0)
+            modified_deformation = scale * deformation
+            stress = self.material.first_piola_stress(modified_deformation)
+            volume_derivative = (stress * modified_deformation).sum() / 3.0
+            self.fbar_first_piola[element_id] = scale * stress - volume_derivative * deformation.inverse().transpose()
+            weight = self.reference_weights[element_id, 0]
+            for local in ti.static(range(4)):
+                ti.atomic_add(
+                    self.fbar_volume_gradient[cell[local]],
+                    weight * volume_derivative / (4.0 * averaged_jacobian),
+                )
+            if ti.static(record_energy):
+                ti.atomic_add(
+                    self.total_energy[None], weight * self.material.strain_energy_density(modified_deformation)
+                )
+
+    @ti.kernel
+    def _fbar_scatter_force(self):
+        for element_id in range(self.cell_count):
+            cell = self.connectivity[element_id]
+            deformation = self.deformation_gradient[element_id, 0]
+            volume_derivative = 0.0
+            for local in ti.static(range(4)):
+                node = cell[local]
+                volume_derivative += self.fbar_volume_gradient[node] / self.fbar_reference_volume[node] / 4.0
+            # Differentiate both the local J and the neighboring averaged J.
+            stress = self.fbar_first_piola[element_id] + (
+                deformation.determinant() * volume_derivative * deformation.inverse().transpose()
+            )
+            self.fbar_first_piola[element_id] = stress
+            for local, component in ti.static(ti.ndrange(4, 3)):
+                value = 0.0
+                for material_component in ti.static(range(3)):
+                    value += (
+                        stress[component, material_component]
+                        * self.shape_gradients[element_id, 0, local, material_component]
+                    )
+                ti.atomic_add(
+                    self.internal_force[cell[local]][component], self.reference_weights[element_id, 0] * value
+                )
+
+    def _assemble_fbar(self, positions, record_energy):
+        self.fbar_current_volume.fill(0.0)
+        self.fbar_volume_gradient.fill(0.0)
+        self._fbar_gather_volumes(positions)
+        if self.invalid_stress_geometry[None]:
+            raise InvertedElementError("F-bar requires finite, positive physical element Jacobians")
+        self._fbar_material_response(record_energy)
+        self._fbar_scatter_force()
 
     @ti.kernel
     def _assemble_energy_force(self, positions: ti.template()):
@@ -741,6 +844,8 @@ class ClassicalAssembler:
                         jacobian = ti.sqrt((deformation.transpose() @ deformation).determinant())
                 if jacobian > minimum and not isinf(jacobian):
                     value = self.material.cauchy_stress(deformation)
+                    if ti.static(self.fbar):
+                        value = self.fbar_first_piola[element_id] @ deformation.transpose() / jacobian
                     weight = self.reference_weights[element_id, quadrature_id]
                     if ti.static(self.is_membrane):
                         coordinates = ti.Matrix.zero(self.real_type, 3, 3)
@@ -768,7 +873,10 @@ class ClassicalAssembler:
         source = self.bound_positions if positions is None else positions
         self.internal_force.fill(0.0)
         self.total_energy[None] = 0.0
-        self._assemble_energy_force(source)
+        if self.fbar:
+            self._assemble_fbar(source, True)
+        else:
+            self._assemble_energy_force(source)
         if self.is_membrane:
             # Membrane constitutive work uses a 3x2 surface map, whereas the
             # stored output is the co-rotated 2x2 map.
@@ -789,7 +897,10 @@ class ClassicalAssembler:
         """Explicit hot path; diagnostics are refreshed only when sampled."""
         source = self.bound_positions if positions is None else positions
         self.internal_force.fill(0.0)
-        self._assemble_force(source)
+        if self.fbar:
+            self._assemble_fbar(source, False)
+        else:
+            self._assemble_force(source)
         return self.internal_force
 
     def _require_hessian_storage(self):

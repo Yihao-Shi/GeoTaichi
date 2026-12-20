@@ -5,9 +5,64 @@ contains continuum constitutive responses and pair/contact potentials, while
 solver modules own discretization, topology, state integration, and global
 assembly.
 
-Constitutive implementations use the correctly spelled `constitutive_model`
-package. Low-level imports must use this path; the former misspelled package
-has no forwarding module. Public `geotaichi` solver constructors are unchanged.
+Constitutive implementations are under `constitutive_model`; low-level imports
+use that package. Users select material laws through the solver facades.
+
+## Mathematical contracts and assumptions
+
+The continuum solver owns mass/momentum balance, spatial quadrature and the
+physical time scheme. A local constitutive law closes stress; a contact law
+closes an interface force. Their measures and histories must match the caller.
+
+```math
+\boldsymbol P=\partial\Psi/\partial\boldsymbol F \tag{PHY-1}
+```
+
+Here $`\boldsymbol F`$ is deformation gradient, $`\Psi`$ hyperelastic energy per reference volume and $`\boldsymbol P`$ first Piola stress. Positive determinant and the chosen material dimensional embedding are required. Plastic laws replace this simple energy derivative by their integrated stress response.
+
+Reference and current surface tractions represent the same force. For an
+invertible orientation-preserving deformation, Nanson's area relation is:
+
+```math
+\boldsymbol n\,da=J\boldsymbol F^{-T}\boldsymbol N\,dA \tag{PHY-D1}
+```
+
+Here $`\boldsymbol N,dA`$ are outward unit normal and area in the reference configuration, $`\boldsymbol n,da`$ their current counterparts, $`\boldsymbol F`$ the deformation gradient and $`J=\det\boldsymbol F>0`$.
+
+```math
+\boldsymbol P\boldsymbol N\,dA=\boldsymbol\sigma\boldsymbol n\,da \tag{PHY-D2}
+```
+
+Here $`\boldsymbol P\boldsymbol N`$ and $`\boldsymbol\sigma\boldsymbol n`$ are traction per reference and current area, respectively. Substitute (PHY-D1), cancel $`dA`$ and use arbitrary $`\boldsymbol N`$ to get $`\boldsymbol P=J\boldsymbol\sigma\boldsymbol F^{-T}`$; multiplying by $`\boldsymbol F^T/J`$ gives (PHY-2).
+
+```math
+\boldsymbol\sigma=J^{-1}\boldsymbol P\boldsymbol F^T \tag{PHY-2}
+```
+
+Here $`\boldsymbol\sigma`$ is tension-positive Cauchy stress and $`J=\det\boldsymbol F>0`$ current/reference volume ratio. This conversion must precede force assembly in a different configuration.
+
+```math
+\boldsymbol f_c=-\nabla_qE_c \tag{PHY-3}
+```
+
+Here $`E_c`$ contact energy with its geometric measure and $`\boldsymbol q`$ the consumer’s generalized coordinates. Damping and friction may instead supply dissipative force directly; an arbitrary dissipative response is not automatically an energy gradient.
+
+The [constitutive theory](constitutive_model/README.md) derives strain measures,
+yield/flow laws, local time integration and algorithmic tangents. The
+[contact theory](contact_model/README.md) derives gap laws, drag-like no-slip
+impulses, barriers and friction. Porous/sphere hydrodynamic drag belongs to the
+owning [MPM mixture](../mpm/README.md) or [MPDEM coupling](../mpdem/README.md),
+where phase balances and force-density conventions are available.
+
+## Local computation and state sequence
+
+| Stage | Read and evaluate | Write and next consumer |
+| --- | --- | --- |
+| 1. Solver interpolation | Current trial deformation or velocity gradient, accepted history, local physical step and dimensional embedding. | A material-point input in one declared stress/reference measure; no global coordinate is advanced in this layer. |
+| 2. Constitutive response | Hyperelastic callbacks evaluate a common density/stress/tangent (PHY-1); plastic callbacks first solve their local return and differentiate that same response. | Physical stress and algorithmic tangent, plus trial history. Convert stress by (PHY-2) only when the caller assembles in the other configuration. |
+| 3. Interface response | The contact consumer supplies current gap/derivatives, relative velocity, area and effective mass to the selected law; use (PHY-3) for an energy-based contact. | Local force/couple or energy derivatives and trial contact history. A dissipative force is supplied directly with its actual Jacobian when needed. |
+| 4. Solver pullback | The consumer multiplies by the declared volume/area once and applies its basis/site map to the returned local response. | Nodal/grid/control residual and tangent for that solver's time-discrete equation. The shared law does not assemble another global momentum solve. |
+| 5. Physical acceptance | The solver tests its force/motion/divergence and material/contact feasibility. | Commit local history only for an accepted physical step; rejected trials restore accepted history. Output reads this committed state. |
 
 ## Package layout
 
@@ -34,8 +89,8 @@ classes over a shared internal Hencky-plasticity base. Drucker--Prager is
 currently perfect plastic and
 associated; von Mises optionally uses linear isotropic hardening.
 All finite-strain plastic classes require a 3-by-3 deformation gradient.
-Direct Cartesian 2D solvers provide it through plane-strain embedding, while
-Direct axisymmetric solvers provide the full no-swirl map.
+Finite-strain Cartesian 2D solvers provide it through plane-strain embedding, while
+finite-strain axisymmetric solvers provide the full no-swirl map.
 
 Infinitesimal-strain and elastoplastic models include linear elasticity,
 Drucker-Prager, Mohr-Coulomb variants, Modified Cam-Clay, NorSand, SANISAND,

@@ -16,13 +16,13 @@ def test_cpt_particle_pressure_follows_material_points(taichi_runtime, tmp_path,
     from src.igampm.engines.ImplicitEngine import ImplicitEngineMixin
     from src.mpm import MPM
     from src.mpm import config
-    from src.mpm.soft_particle.IPCULMPM import IPCULMPM
+    from src.mpm.engines.ULIPCEngine import ULIPCEngine
     from src.utils.linalg import no_operation
 
     monkeypatch.setattr(config, "DYNAMIC", False)
     mpm = MPM(log=False)
     dx, particle_count = configure_direct_axisymmetric_mpm(mpm, tmp_path, 1.0e-3, 1.0e-3, 1.0e-3, 50.0)
-    engine = mpm.enginer
+    engine = mpm.enginer.particle_scene
     engine.init_f0()
     assert particle_count == 40
     assert engine.neumann.num == 0
@@ -64,13 +64,13 @@ def test_cpt_particle_pressure_follows_material_points(taichi_runtime, tmp_path,
             engine.particle.x.from_numpy(positions)
         if transfer == "ulmpm":
             with pytest.raises(Prepared):
-                engine.substep(verbose=False)
+                mpm.enginer.integrate_particles(mpm.sims, engine)
         elif transfer == "fempm":
             FEMPMImplicitEngine._prepare_mass_mpm_transfer(context)
         elif transfer == "igampm":
             ImplicitEngineMixin._prepare_updated_lagrangian_mpm_step(context)
         else:
-            IPCULMPM.prepare_step_device(context)
+            ULIPCEngine.prepare_step_device(context)
 
         mass = engine.grid.m.to_numpy()
         active = mass > engine.val_lim

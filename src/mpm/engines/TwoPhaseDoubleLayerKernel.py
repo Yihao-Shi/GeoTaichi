@@ -722,6 +722,7 @@ def _sample_solid_grid_velocity2d(
     cal_length: ti.template(),
     node: ti.template(),
     sample_force: ti.template() = False,
+    sample_pressure_force: ti.template() = False,
 ):
     velocity = ZEROVEC2F
     weight_sum = 0.0
@@ -740,6 +741,8 @@ def _sample_solid_grid_velocity2d(
                         value = node[node_id, body_id].momentums
                         if ti.static(sample_force):
                             value = node[node_id, body_id].force / node[node_id, body_id].ms
+                        if ti.static(sample_pressure_force):
+                            value = node[node_id, body_id].drag / node[node_id, body_id].ms
                         velocity += mass_weight * value
                         weight_sum += mass_weight
     else:
@@ -764,6 +767,8 @@ def _sample_solid_grid_velocity2d(
                         value = node[node_id, body_id].momentums
                         if ti.static(sample_force):
                             value = node[node_id, body_id].force / node[node_id, body_id].ms
+                        if ti.static(sample_pressure_force):
+                            value = node[node_id, body_id].drag / node[node_id, body_id].ms
                         velocity += mass_weight * value
                         weight_sum += mass_weight
     if weight_sum > cutoff:
@@ -2304,6 +2309,8 @@ def kernel_predict_double_layer2d(
     fluid_pressure_mobility: ti.template(),
     mixture_pressure_mobility: ti.template(),
     solid_face_mass: ti.template(),
+    solid_pressure_drag_weight: ti.template(),
+    fluid_pressure_drag_weight: ti.template(),
 ):
     gnum = vec2i(fluid_velocity_x.shape[0], fluid_velocity_y.shape[1])
     # Complete every viscous stencil before applying either phase update.
@@ -2326,6 +2333,8 @@ def kernel_predict_double_layer2d(
             acc = nu * _mac_laplacian2d(I, grid_size, fluid_velocity_y) - damping * fluid_velocity_y[I]
         fluid_acceleration_y[I] = acc
     for ng, nb in node:
+        if ti.static(solid_pressure_drag_weight != None):
+            solid_pressure_drag_weight[ng, nb] = 0.0
         if ti.static(solid_pressure_factor != None):
             solid_pressure_factor[ng, nb] = 1.0
         if node[ng, nb].ms > cutoff:
@@ -2357,6 +2366,8 @@ def kernel_predict_double_layer2d(
                     node_drag_model[ng, nb],
                 )
                 acc, _ = _implicit_phase_accelerations(rel, external_s, external_f, a, b, dt[None])
+                if ti.static(solid_pressure_drag_weight != None):
+                    solid_pressure_drag_weight[ng, nb] = dt[None] * a / (1.0 + dt[None] * (a + b))
                 if ti.static(solid_pressure_factor != None):
                     mu_s, _ = _coupled_pressure_mobilities(
                         node_solid_density[ng, nb], node_fluid_density[ng, nb], a, b, dt[None]
@@ -2370,6 +2381,8 @@ def kernel_predict_double_layer2d(
             node[ng, nb].forces = ZEROVEC2F
     for I in ti.grouped(fluid_velocity_x):
         acc = 0.0
+        if ti.static(fluid_pressure_drag_weight != None):
+            fluid_pressure_drag_weight[0][I] = 0.0
         mu_s = 1.0 / ti.max(face_solid_density_x[I], 1.0e-12)
         mu_f = 1.0 / ti.max(face_fluid_density_x[I], 1.0e-12)
         if fluid_mass_x[I] > cutoff:
@@ -2397,6 +2410,8 @@ def kernel_predict_double_layer2d(
             _, coupled = _implicit_phase_accelerations(rel, external_s, external_f, a, b, dt[None])
             acc = gravity[0] + coupled[0]
             mu_s, mu_f = _coupled_pressure_mobilities(face_solid_density_x[I], face_fluid_density_x[I], a, b, dt[None])
+            if ti.static(fluid_pressure_drag_weight != None):
+                fluid_pressure_drag_weight[0][I] = dt[None] * b / (1.0 + dt[None] * (a + b))
         if ti.static(fluid_pressure_mobility != None):
             fluid_pressure_mobility[0][I] = mu_f
         if ti.static(mixture_pressure_mobility != None):
@@ -2406,6 +2421,8 @@ def kernel_predict_double_layer2d(
 
     for I in ti.grouped(fluid_velocity_y):
         acc = 0.0
+        if ti.static(fluid_pressure_drag_weight != None):
+            fluid_pressure_drag_weight[1][I] = 0.0
         mu_s = 1.0 / ti.max(face_solid_density_y[I], 1.0e-12)
         mu_f = 1.0 / ti.max(face_fluid_density_y[I], 1.0e-12)
         if fluid_mass_y[I] > cutoff:
@@ -2433,6 +2450,8 @@ def kernel_predict_double_layer2d(
             _, coupled = _implicit_phase_accelerations(rel, external_s, external_f, a, b, dt[None])
             acc = gravity[1] + coupled[1]
             mu_s, mu_f = _coupled_pressure_mobilities(face_solid_density_y[I], face_fluid_density_y[I], a, b, dt[None])
+            if ti.static(fluid_pressure_drag_weight != None):
+                fluid_pressure_drag_weight[1][I] = dt[None] * b / (1.0 + dt[None] * (a + b))
         if ti.static(fluid_pressure_mobility != None):
             fluid_pressure_mobility[1][I] = mu_f
         if ti.static(mixture_pressure_mobility != None):
@@ -2519,6 +2538,148 @@ def kernel_project_solid_grid_velocity_to_mac2d(
             )
             if weight_sum > cutoff:
                 solid_velocity_y[I] = velocity[1]
+
+
+@ti.kernel
+def kernel_build_double_layer_pressure_acceleration(
+    grid_size: ti.template(),
+    cell_type: ti.template(),
+    pressure: ti.template(),
+    fluid_sdf: ti.template(),
+    fluid_density: ti.template(),
+    acceleration: ti.template(),
+):
+    dimension = ti.static(len(cell_type.shape))
+    for axis in ti.static(range(dimension)):
+        for face in ti.grouped(acceleration[axis]):
+            left = face - ti.Vector.unit(dimension, axis)
+            inside = 0 < face[axis] < cell_type.shape[axis]
+            for d in ti.static(range(dimension)):
+                if ti.static(d != axis):
+                    inside = inside and 0 <= face[d] < cell_type.shape[d]
+            gradient = 0.0
+            if inside:
+                if cell_type[left] == FLUID_CELL and cell_type[face] == FLUID_CELL:
+                    gradient = (pressure[face] - pressure[left]) / grid_size[axis]
+                elif cell_type[left] == FLUID_CELL and cell_type[face] == AIR_CELL:
+                    gradient = -pressure[left] / (_pressure_free_surface_theta(left, face, fluid_sdf) * grid_size[axis])
+                elif cell_type[left] == AIR_CELL and cell_type[face] == FLUID_CELL:
+                    gradient = pressure[face] / (_pressure_free_surface_theta(face, left, fluid_sdf) * grid_size[axis])
+            acceleration[axis][face] = -gradient / ti.max(fluid_density[axis][face], 1.0e-12)
+
+
+@ti.kernel
+def kernel_collect_double_layer_solid_pressure_force(
+    total_nodes: int,
+    particle_count: int,
+    node: ti.template(),
+    particle: ti.template(),
+    ln_id: ti.template(),
+    shapefn: ti.template(),
+    dshapefn: ti.template(),
+    node_size: ti.template(),
+):
+    dimension = ti.static(dshapefn.n)
+    for n, body in node:
+        node[n, body].drag = ti.Vector.zero(float, dimension)
+    for p in range(particle_count):
+        if particle[p].active == 1 and particle[p].materialID > 0 and particle[p].phase == PHASE_SOLID:
+            body = int(particle[p].bodyID)
+            gradient = ti.Vector.zero(float, dimension)
+            for local in range(p * total_nodes, p * total_nodes + int(node_size[p])):
+                gradient += node[ln_id[local], body].pressure * dshapefn[local]
+            force = -particle[p].vol * (1.0 - particle[p].porosity) * gradient
+            for local in range(p * total_nodes, p * total_nodes + int(node_size[p])):
+                node[ln_id[local], body].drag += shapefn[local] * force
+
+
+@ti.kernel
+def kernel_correct_double_layer_coupled_pressure(
+    cutoff: float,
+    grid_size: ti.template(),
+    gnum: ti.template(),
+    dt: ti.template(),
+    shape_type: ti.template(),
+    influenced_node: int,
+    cal_length: ti.template(),
+    node: ti.template(),
+    fluid_mass: ti.template(),
+    fluid_velocity: ti.template(),
+    fluid_acceleration: ti.template(),
+    raw_fluid_acceleration: ti.template(),
+    solid_drag_weight: ti.template(),
+    fluid_drag_weight: ti.template(),
+):
+    dimension = ti.static(len(fluid_velocity))
+    # The drag inverse acts on both discrete forces; their gradients do not
+    # commute with transfers between solid nodes and fluid faces.
+    for n, body in node:
+        if node[n, body].ms > cutoff:
+            position = ti.Vector(vectorize_id(n, gnum)).cast(float) * grid_size
+            solid = node[n, body].drag / node[n, body].ms
+            fluid = ti.Vector.zero(float, dimension)
+            if ti.static(dimension == 2):
+                fluid = _sample_mac_velocity(
+                    position,
+                    cal_length[body],
+                    shape_type,
+                    influenced_node,
+                    grid_size,
+                    raw_fluid_acceleration[0],
+                    raw_fluid_acceleration[1],
+                )
+            else:
+                fluid = _sample_mac_velocity3d(
+                    position,
+                    cal_length[body],
+                    shape_type,
+                    influenced_node,
+                    grid_size,
+                    raw_fluid_acceleration[0],
+                    raw_fluid_acceleration[1],
+                    raw_fluid_acceleration[2],
+                )
+            acceleration = solid + solid_drag_weight[n, body] * (fluid - solid)
+            node[n, body].momentums += dt[None] * acceleration
+            node[n, body].momentum = node[n, body].momentums
+            node[n, body].forces += acceleration
+    for axis in ti.static(range(dimension)):
+        for face in ti.grouped(fluid_velocity[axis]):
+            if face[axis] == 0 or face[axis] == fluid_velocity[axis].shape[axis] - 1:
+                fluid_velocity[axis][face] = 0.0
+                fluid_acceleration[axis][face] = 0.0
+            elif fluid_mass[axis][face] > cutoff:
+                position = (face.cast(float) + 0.5) * grid_size
+                position[axis] -= 0.5 * grid_size[axis]
+                solid = ti.Vector.zero(float, dimension)
+                if ti.static(dimension == 2):
+                    solid, _ = _sample_solid_grid_velocity2d(
+                        position,
+                        grid_size,
+                        gnum,
+                        cutoff,
+                        shape_type,
+                        influenced_node,
+                        cal_length,
+                        node,
+                        sample_pressure_force=True,
+                    )
+                else:
+                    solid, _ = _sample_solid_grid_velocity3d(
+                        position,
+                        grid_size,
+                        gnum,
+                        cutoff,
+                        shape_type,
+                        influenced_node,
+                        cal_length,
+                        node,
+                        sample_pressure_force=True,
+                    )
+                fluid = raw_fluid_acceleration[axis][face]
+                acceleration = fluid + fluid_drag_weight[axis][face] * (solid[axis] - fluid)
+                fluid_velocity[axis][face] += dt[None] * acceleration
+                fluid_acceleration[axis][face] += acceleration
 
 
 @ti.kernel
@@ -3469,6 +3630,7 @@ def _sample_solid_grid_velocity3d(
     cal_length: ti.template(),
     node: ti.template(),
     sample_force: ti.template() = False,
+    sample_pressure_force: ti.template() = False,
 ):
     velocity = ZEROVEC3F
     weight_sum = 0.0
@@ -3488,6 +3650,8 @@ def _sample_solid_grid_velocity3d(
                         value = node[node_id, body_id].momentums
                         if ti.static(sample_force):
                             value = node[node_id, body_id].force / node[node_id, body_id].ms
+                        if ti.static(sample_pressure_force):
+                            value = node[node_id, body_id].drag / node[node_id, body_id].ms
                         velocity += mass_weight * value
                         weight_sum += mass_weight
     else:
@@ -3514,6 +3678,8 @@ def _sample_solid_grid_velocity3d(
                         value = node[node_id, body_id].momentums
                         if ti.static(sample_force):
                             value = node[node_id, body_id].force / node[node_id, body_id].ms
+                        if ti.static(sample_pressure_force):
+                            value = node[node_id, body_id].drag / node[node_id, body_id].ms
                         velocity += mass_weight * value
                         weight_sum += mass_weight
     if weight_sum > cutoff:
@@ -4777,6 +4943,8 @@ def kernel_predict_double_layer3d(
     fluid_pressure_mobility: ti.template(),
     mixture_pressure_mobility: ti.template(),
     solid_face_mass: ti.template(),
+    solid_pressure_drag_weight: ti.template(),
+    fluid_pressure_drag_weight: ti.template(),
 ):
     gnum = vec3i(fluid_velocity_x.shape[0], fluid_velocity_y.shape[1], fluid_velocity_z.shape[2])
     # Complete every viscous stencil before applying either phase update.
@@ -4808,6 +4976,8 @@ def kernel_predict_double_layer3d(
             acc = nu * _mac_laplacian3d(I, grid_size, fluid_velocity_z) - damping * fluid_velocity_z[I]
         fluid_acceleration_z[I] = acc
     for ng, nb in node:
+        if ti.static(solid_pressure_drag_weight != None):
+            solid_pressure_drag_weight[ng, nb] = 0.0
         if ti.static(solid_pressure_factor != None):
             solid_pressure_factor[ng, nb] = 1.0
         if node[ng, nb].ms > cutoff:
@@ -4840,6 +5010,8 @@ def kernel_predict_double_layer3d(
                     node_drag_model[ng, nb],
                 )
                 acc, _ = _implicit_phase_accelerations(rel, external_s, external_f, a, b, dt[None])
+                if ti.static(solid_pressure_drag_weight != None):
+                    solid_pressure_drag_weight[ng, nb] = dt[None] * a / (1.0 + dt[None] * (a + b))
                 if ti.static(solid_pressure_factor != None):
                     mu_s, _ = _coupled_pressure_mobilities(
                         node_solid_density[ng, nb], node_fluid_density[ng, nb], a, b, dt[None]
@@ -4853,6 +5025,8 @@ def kernel_predict_double_layer3d(
             node[ng, nb].forces = ZEROVEC3F
     for I in ti.grouped(fluid_velocity_x):
         acc = 0.0
+        if ti.static(fluid_pressure_drag_weight != None):
+            fluid_pressure_drag_weight[0][I] = 0.0
         mu_s = 1.0 / ti.max(face_solid_density_x[I], 1.0e-12)
         mu_f = 1.0 / ti.max(face_fluid_density_x[I], 1.0e-12)
         if fluid_mass_x[I] > cutoff:
@@ -4883,6 +5057,8 @@ def kernel_predict_double_layer3d(
             _, coupled = _implicit_phase_accelerations(rel, external_s, external_f, a, b, dt[None])
             acc = gravity[0] + coupled[0]
             mu_s, mu_f = _coupled_pressure_mobilities(face_solid_density_x[I], face_fluid_density_x[I], a, b, dt[None])
+            if ti.static(fluid_pressure_drag_weight != None):
+                fluid_pressure_drag_weight[0][I] = dt[None] * b / (1.0 + dt[None] * (a + b))
         if ti.static(fluid_pressure_mobility != None):
             fluid_pressure_mobility[0][I] = mu_f
         if ti.static(mixture_pressure_mobility != None):
@@ -4892,6 +5068,8 @@ def kernel_predict_double_layer3d(
 
     for I in ti.grouped(fluid_velocity_y):
         acc = 0.0
+        if ti.static(fluid_pressure_drag_weight != None):
+            fluid_pressure_drag_weight[1][I] = 0.0
         mu_s = 1.0 / ti.max(face_solid_density_y[I], 1.0e-12)
         mu_f = 1.0 / ti.max(face_fluid_density_y[I], 1.0e-12)
         if fluid_mass_y[I] > cutoff:
@@ -4922,6 +5100,8 @@ def kernel_predict_double_layer3d(
             _, coupled = _implicit_phase_accelerations(rel, external_s, external_f, a, b, dt[None])
             acc = gravity[1] + coupled[1]
             mu_s, mu_f = _coupled_pressure_mobilities(face_solid_density_y[I], face_fluid_density_y[I], a, b, dt[None])
+            if ti.static(fluid_pressure_drag_weight != None):
+                fluid_pressure_drag_weight[1][I] = dt[None] * b / (1.0 + dt[None] * (a + b))
         if ti.static(fluid_pressure_mobility != None):
             fluid_pressure_mobility[1][I] = mu_f
         if ti.static(mixture_pressure_mobility != None):
@@ -4931,6 +5111,8 @@ def kernel_predict_double_layer3d(
 
     for I in ti.grouped(fluid_velocity_z):
         acc = 0.0
+        if ti.static(fluid_pressure_drag_weight != None):
+            fluid_pressure_drag_weight[2][I] = 0.0
         mu_s = 1.0 / ti.max(face_solid_density_z[I], 1.0e-12)
         mu_f = 1.0 / ti.max(face_fluid_density_z[I], 1.0e-12)
         if fluid_mass_z[I] > cutoff:
@@ -4961,6 +5143,8 @@ def kernel_predict_double_layer3d(
             _, coupled = _implicit_phase_accelerations(rel, external_s, external_f, a, b, dt[None])
             acc = gravity[2] + coupled[2]
             mu_s, mu_f = _coupled_pressure_mobilities(face_solid_density_z[I], face_fluid_density_z[I], a, b, dt[None])
+            if ti.static(fluid_pressure_drag_weight != None):
+                fluid_pressure_drag_weight[2][I] = dt[None] * b / (1.0 + dt[None] * (a + b))
         if ti.static(fluid_pressure_mobility != None):
             fluid_pressure_mobility[2][I] = mu_f
         if ti.static(mixture_pressure_mobility != None):

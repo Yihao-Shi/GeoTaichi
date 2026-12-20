@@ -85,18 +85,29 @@ class Fluid(MaterialModel):
         return q
 
     @ti.func
-    def fluid_pressure(self, np, state_variables, strain_rate, dt):
-        volumetric_strain_rate = voigt_tensor_trace(strain_rate)
-        volumetric_strain_increment = volumetric_strain_rate * dt[None]
-        pressure = ti.max(
-            0.0,
-            -state_variables[np].pressure
-            + self.thermodynamic_pressure(state_variables[np].rho, volumetric_strain_increment),
+    def fluid_pressure_from_increment(self, np, state_variables, strain_rate, volumetric_increment):
+        pressure = -state_variables[np].pressure + self.thermodynamic_pressure(
+            state_variables[np].rho, volumetric_increment
         )
-        artifical_pressure = self.artifical_viscosity(np, volumetric_strain_rate, state_variables)
-        pressure_av = pressure + artifical_pressure
+        artificial_pressure = self.artifical_viscosity(np, voigt_tensor_trace(strain_rate), state_variables)
         state_variables[np].pressure = -pressure
-        return pressure_av
+        return pressure + artificial_pressure
+
+    @ti.func
+    def fluid_pressure(self, np, state_variables, strain_rate, dt):
+        return self.fluid_pressure_from_increment(
+            np, state_variables, strain_rate, voigt_tensor_trace(strain_rate) * dt[None]
+        )
+
+    @ti.func
+    def compute_stress_with_volume_change(self, np, velocity_gradient, volume_change, state_variables, dt):
+        strain_rate = ti.Vector.zero(float, 6)
+        if ti.static(velocity_gradient.n == 2):
+            strain_rate = calculate_strain_rate2d(velocity_gradient)
+        else:
+            strain_rate = calculate_strain_rate(velocity_gradient)
+        pressure = self.fluid_pressure_from_increment(np, state_variables, strain_rate, volume_change)
+        return -pressure * EYE + self.shear_stress(strain_rate)
 
     @ti.func
     def compute_stress2d(self, np, previous_stress, velocity_gradient, state_variables, dt):

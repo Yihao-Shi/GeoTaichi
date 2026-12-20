@@ -477,6 +477,161 @@ class FiniteStrainDruckerPragerModel(HenckyAssociatedPlasticityModel):
         print("Dilation angle (radian): ", self.dilation_angle)
         print("Yield surface type: ", self.dp_type, "\n")
 
+    def initialize_mixed_from_kwargs(self, **kwargs):
+        """Initialize compliance and perfect DP for the mixed Cauchy/rate solve."""
+        parameters = dict(kwargs.get("material_parameters") or {})
+        parameters.update(kwargs)
+        aliases = {
+            "Density": "density",
+            "YoungModulus": "young_modulus",
+            "PoissonRatio": "poisson_ratio",
+            "FrictionAngle": "friction_angle",
+            "DilationAngle": "dilation_angle",
+            "Cohesion": "cohesion",
+            "ElasticModulus": "young_modulus",
+            "Friction": "friction_angle",
+            "StaticFriction": "friction_angle",
+            "Dilation": "dilation_angle",
+        }
+        for old, new in aliases.items():
+            if old in parameters:
+                parameters.setdefault(new, parameters[old])
+        unsupported = {
+            "hardening",
+            "hardening_modulus",
+            "HardeningModulus",
+            "softening",
+            "viscosity",
+        }.intersection(parameters)
+        if unsupported:
+            raise ValueError("Mixed DP does not support: " + ", ".join(sorted(unsupported)))
+        self.density = float(parameters.get("density", 2650.0))
+        self.young = float(parameters["young_modulus"])
+        self.poisson = float(parameters.get("poisson_ratio", 0.3))
+        self.cohesion = float(parameters.get("cohesion", 0.0))
+        friction_angle = float(parameters.get("friction_angle", 30.0))
+        dilation_angle = float(parameters.get("dilation_angle", 0.0))
+        if not math.isfinite(self.density) or self.density <= 0:
+            raise ValueError("Mixed DP density must be finite and positive")
+        if math.isnan(self.young) or self.young <= 0:
+            raise ValueError("Mixed DP young_modulus must be positive (infinity is allowed)")
+        if not math.isfinite(self.poisson) or not -1 < self.poisson <= 0.5:
+            raise ValueError("Mixed DP poisson_ratio must be in (-1, 0.5]")
+        if not math.isfinite(self.cohesion) or self.cohesion < 0:
+            raise ValueError("Mixed DP cohesion must be finite and non-negative")
+        if not (
+            math.isfinite(friction_angle)
+            and math.isfinite(dilation_angle)
+            and 0 <= dilation_angle <= friction_angle < 90
+        ):
+            raise ValueError("Mixed DP requires 0 <= dilation_angle <= friction_angle < 90 degrees")
+        self.friction_angle, self.dilation_angle = math.radians(friction_angle), math.radians(dilation_angle)
+        self.dp_type = self._canonical_dp_type(
+            self._parameter(parameters, ("dpType", "DPType", "yield_surface_type"), "Circumscribed")
+        )
+        self.q_friction, self.k_cohesion = self._cone_parameters(self.cohesion, self.friction_angle, self.dp_type)
+        q_dilation = self._cone_parameters(0, self.dilation_angle, self.dp_type)[0]
+        self.alpha = math.sqrt(2.0) * self.q_friction / 3.0
+        self.beta = math.sqrt(2.0) * q_dilation / 3.0
+        self.cohesive_yield_stress = math.sqrt(2.0) * self.k_cohesion
+        self.friction = math.sqrt(2.0 / 3.0) * self.q_friction
+        self.dilation = math.sqrt(2.0 / 3.0) * q_dilation
+        self.strength = self.k_cohesion
+        self.mixed_pressure_min = -self.strength / self.friction if self.friction > 0 else -math.inf
+        self.normal_compliance = (1 - 2 * self.poisson) / self.young
+        self.shear_compliance = (1 + self.poisson) / self.young
+        self.is_nonassociated = self.dilation != self.friction
+        self.has_symmetric_tangent = not self.is_nonassociated
+        self.has_incremental_potential = False
+        self.requires_lagged_incremental_potential = False
+        return self
+
+    @ti.func
+    def compliance(self, stress):
+        strain = stress * self.shear_compliance
+        strain[0] = stress[0] * self.normal_compliance
+        return strain
+
+    @ti.func
+    def solve_mixed_sliding(self, diagonal, rhs, radius, slope):
+        """Anisotropic scalar root, Daviet (2026), Eq. (18) / Newton local solve."""
+        tangent = rhs
+        tangent[0] = 0.0
+        rhs_norm = tangent.norm()
+        target_stress = radius - slope * rhs[0] / diagonal[0]
+        gamma = slope * self.dilation / diagonal[0]
+        reference = target_stress + gamma * rhs_norm
+        plastic = tangent
+        if reference > 0:
+            scaled = diagonal * reference
+            gamma /= reference
+            target = target_stress / reference
+            minimum, maximum = scaled[1], scaled[1]
+            for k in ti.static(range(2, 6)):
+                minimum = ti.min(minimum, scaled[k])
+                maximum = ti.max(maximum, scaled[k])
+            lower = ti.max(0.0, rhs_norm - maximum * target)
+            upper = rhs_norm - minimum * target
+            if gamma > 0:
+                root = 1.0 / gamma
+                if target > 0:
+                    upper = ti.min(upper, root)
+                elif target < 0:
+                    lower = ti.max(upper, root)
+                    upper = rhs_norm - maximum * target
+                else:
+                    lower, upper = root, root
+            alpha = lower
+            for iteration in range(24):
+                denominator = scaled + alpha
+                ratio = tangent / denominator
+                ratio[0] = 0.0
+                ratio_norm = ratio.norm()
+                value = (1 - gamma * alpha) * ratio_norm - target
+                derivative = 0.0
+                for k in ti.static(range(1, 6)):
+                    derivative -= ratio[k] ** 2 / (denominator[k] * ratio_norm)
+                derivative = (1 - gamma * alpha) * derivative - gamma * ratio_norm
+                delta = ti.min(-value / derivative, upper - alpha)
+                if delta < 1e-12 * ti.max(upper, 1e-30):
+                    break
+                alpha += delta
+            plastic = tangent * alpha / (scaled + alpha)
+            plastic[0] = 0.0
+            if slope > 0:
+                plastic[0] = self.dilation * plastic.norm()
+        return plastic
+
+    @ti.func
+    def integrate_mixed_stress(self, diagonal, rhs):
+        """Newton's local flow solve on the standard, uncapped cohesive DP cone.
+
+        Compression-positive DB16: plastic = diagonal * stress + rhs.
+        sqrt(J2) + q_phi*I1/3 - k(c, phi) <= 0; the cohesive tensile
+        apex is -k/mu in DB16, rather than Newton's default zero-pressure cut.
+        """
+        trial = -rhs / diagonal
+        normal = trial[0]
+        if ti.static(self.friction > 0):
+            normal = ti.max(normal, self.mixed_pressure_min)
+        result = trial
+        result[0] = normal
+        tangent = trial
+        tangent[0] = 0.0
+        radius = ti.max(0.0, self.strength + self.friction * normal)
+        if tangent.norm() > radius:
+            local_rhs = rhs
+            local_rhs[0] = diagonal[0] * (normal - trial[0])
+            plastic = self.solve_mixed_sliding(diagonal, local_rhs, radius, self.friction)
+            result = (plastic - rhs) / diagonal
+            if ti.static(self.friction > 0):
+                if result[0] < self.mixed_pressure_min:
+                    boundary_radius = ti.max(0.0, self.strength + self.friction * self.mixed_pressure_min)
+                    plastic = self.solve_mixed_sliding(diagonal, rhs, boundary_radius, 0.0)
+                    result = (plastic - rhs) / diagonal
+                    result[0] = self.mixed_pressure_min
+        return result
+
 
 DruckerPragerModel = FiniteStrainDruckerPragerModel
 

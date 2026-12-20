@@ -11,7 +11,7 @@ import pytest
 def test_public_ipc_precision_reaches_both_solver_layers(taichi_runtime, monkeypatch, configuration, override):
     from src.mpm.mainMPM import MPM
 
-    wrapper = importlib.import_module("src.mpm.soft_particle.IPC" + configuration)
+    wrapper = importlib.import_module("src.mpm.engines." + configuration[:2] + "IPCEngine")
     captured = {}
 
     def inner(*args, **kwargs):
@@ -22,11 +22,10 @@ def test_public_ipc_precision_reaches_both_solver_layers(taichi_runtime, monkeyp
         captured["contact"] = kwargs
         return object()
 
-    monkeypatch.setattr(wrapper, "Implicit" + configuration, inner)
-    monkeypatch.setattr(wrapper, "IPCMPM", contact)
+    monkeypatch.setattr(wrapper, configuration[:2] + "FiniteStrainOperator", inner)
+    monkeypatch.setattr(wrapper, "IPCOperator", contact)
     mpm = MPM(log=False)
     mpm.set_configuration(
-        mpm_backend="Direct",
         solver_type="Implicit",
         configuration=configuration,
         ipc=True,
@@ -48,7 +47,7 @@ def test_public_ipc_precision_reaches_both_solver_layers(taichi_runtime, monkeyp
         mpm.set_implicit_solver_parameters(residual_tolerance=9e-6, linear_solver_relative_tolerance=2e-9)
         mpm.set_implicit_solver_parameters(residual_tolerance=3e-6)
         expected = 3e-6
-    mpm._build_direct_engine()
+    mpm._build_particle_engine()
     assert captured["inner"]["residual"] == expected
     assert captured["contact"]["residual"] == expected
     assert captured["inner"]["linear_solver_tolerance"] == (3e-10 if override == "direct" else 1e-12)

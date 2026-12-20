@@ -151,6 +151,7 @@ def run_level(max_level):
         dshape_fn,
         shape_linear,
         g_shape_linear,
+        None,
     )
     out = np.zeros((particle_num, 5), dtype=np.float64)
     reduce_sums(particle_num, total_nodes, node_size, shape_fn, dshape_fn, out)

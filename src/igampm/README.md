@@ -59,7 +59,7 @@ that checkpoint. Reference geometry is initialized before restoring the
 deformed state, and output numbering continues after the existing frames.
 
 The implicit Newton loop evaluates the constrained residual first and builds a
-Hessian only if another correction is needed. Within that trial, Direct ULMPM
+Hessian only if another correction is needed. Within that trial, finite-strain ULMPM
 shares its deformation and plastic spectral response between force and tangent.
 The HashTriplet path scatters IGA element blocks directly to permanent reduced
 slots; contact remains bucket-reduced and MPM uses the existing dynamic mapping.
@@ -78,7 +78,7 @@ convergence. Finite-strain plasticity refines its SVD reconstruction before
 evaluating stress and tangent; the constitutive law and tolerances are unchanged.
 
 The CPT and barrier scripts expose `--small-mass-ratio` (default zero). It uses
-the shared [Direct ULMPM cutoff](../mpm/README.md), records discarded grid mass
+the shared [finite-strain ULMPM cutoff](../mpm/README.md), records discarded grid mass
 and momentum, and rejects a restart with a different ratio. A nonzero ratio
 changes particle support and is an optional approximation, not a force-tolerance
 relaxation.
@@ -115,853 +115,432 @@ a fresh output directory can instead be used for an independent replay.
 
 ## IGA--MPM coupling theory log
 
-This section records the continuum and contact equations independently of any
-particular data structure. Superscripts $`I`$ and $`M`$ denote IGA and MPM
-quantities, respectively. Bold lower-case symbols are vectors, bold upper-case
-symbols are second-order tensors, and repeated contact samples are summed.
+### 1. Coupled balance and admissible geometry
 
-### 1. Coupled unknowns and interpolation maps
+The [IGA continuum](../iga/README.md) and [MPM continuum](../mpm/README.md)
+retain their bulk balances and material histories. Contact adds equal/opposite
+interface forces between an MPM boundary sample and a NURBS curve/surface.
+Positive rational weights, regular parameterization and feasible initial
+clearance are assumed. Axisymmetric quantities use one radian consistently
+in both children and contact. Initial state and essential/traction conditions
+are those of each child; contact is an additional unilateral interface law.
 
-The fully coupled displacement unknown is
+### 2. Spatial maps and closest-point search
 
-```math
-\boldsymbol{q}
-=\left(\boldsymbol{u}^{I},\boldsymbol{u}^{M}\right)^T.
-```
-
-For a NURBS boundary, let $`B_A(\boldsymbol{\xi})`$ be the tensor-product
-B-spline basis and $`w_A>0`$ its rational weight. The rational basis is
-
-```math
-R_A(\boldsymbol{\xi})
-=\frac{w_AB_A(\boldsymbol{\xi})}
-{\sum_Bw_BB_B(\boldsymbol{\xi})},
-\qquad
-\sum_AR_A=1.
-```
-
-The current control points and boundary position are
-
 ```math
-\boldsymbol{P}_A
-=\boldsymbol{P}_{A,n}+\boldsymbol{u}_A^I,
-\qquad
-\boldsymbol{X}(\boldsymbol{\xi})
-=\sum_AR_A(\boldsymbol{\xi})\boldsymbol{P}_A.
+\boldsymbol X(\boldsymbol\xi,\boldsymbol q)=\sum_AR_A(\boldsymbol\xi)(\boldsymbol P_A^n+\boldsymbol u_A^I) \tag{IM-1}
 ```
 
-An MPM boundary sample $`s`$ is carried by the background grid through
+Here $`\boldsymbol\xi`$ is a one-/two-dimensional boundary parameter, $`A`$ a control index, $`R_A`$ rational basis, $`\boldsymbol P_A^n`$ accepted control position and $`\boldsymbol u_A^I`$ IGA displacement. $`\boldsymbol q`$ collects both children’s displacement unknowns.
 
 ```math
-\boldsymbol{x}_s
-=\boldsymbol{x}_{s,n}+\sum_iS_{si}\boldsymbol{u}_i^M,
-\qquad
-\sum_iS_{si}=1.
+\boldsymbol x_s(\boldsymbol q)=\boldsymbol x_s^n+\sum_iS_{si}\boldsymbol u_i^M \tag{IM-2}
 ```
 
-Here $`S_{si}`$ is the MPM interpolation weight frozen for the current updated-
-Lagrangian step. In implicit IPC the sample is a point primitive and
-$`d_{min}`$ is its complete finite clearance. In explicit DEM-law coupling the
-sample is a finite-radius particle, so its radius enters the overlap directly.
+Here $`s`$ labels an MPM surface sample, $`i`$ grid node, $`S_{si}`$ its fixed interpolation weight during the step and $`\boldsymbol u_i^M`$ grid displacement. The weights sum to one on complete support.
 
-For an axisymmetric meridian calculation the distance is still evaluated in
-the $`(r,z)`$ plane, but a sample represents one radian of a ring. If $`\bar w_s`$ is its
-meridional measure and $`R_s`$ its reference radius, the contact
-measure per radian is
-
 ```math
-w_s=R_s\bar w_s.
+\boldsymbol r=\boldsymbol X-\boldsymbol x_s \tag{IM-3}
 ```
-
-Both children and contact use per-radian mass, energy and resultant forces.
-Full-revolution totals are `2*pi` times the reported values; pressure and
-material parameters are unchanged. Start axisymmetric runs from frame zero
-after changing from the previous full-revolution convention. The CPT driver
-records `axisymmetric_measure=per_radian` and rejects older IPC checkpoints
-without this convention.
 
-### 2. Point--NURBS closest-point geometry
+Here $`\boldsymbol r`$ points from the MPM sample to a NURBS boundary point. Its norm $`d`$ is geometric separation, not signed penetration.
 
-IPC updates each boundary's control-hull AABB at every query. With finite
-positive rational weights, the point--AABB distance is a conservative lower
-bound on the point--NURBS distance. Pairs with a lower bound outside the barrier
-activation distance retain that bound for ACCD and skip closest-point
-projection. Near pairs use the full span-multistart projection. Thus inactive entries in `contacts.distance`
-and an inactive global minimum may be lower bounds; active contact geometry,
-energy, force, and Hessian retain their full projection values.
-
-For 3D surfaces, knot-span control-hull boxes are refreshed once per geometry
-query and shared by all particles. The shared LBVH is rebuilt on device from
-the current control hulls for each geometry query; moving ACCD queries rebuild
-both the surface and span trees from swept hulls. Each rebuild regenerates
-the escape links used for stackless traversal. Stackless traversal
-prunes span subtrees and finds the exact nearest control point, preserving the
-smallest control ID on distance ties. Greville coordinates are precomputed from
-the fixed knots. Each point--surface pair reuses its previous `(u, v)` as an
-additional projected-Newton seed. Its distance tightens the search upper bound,
-but every span whose conservative lower bound can improve it is still searched,
-including span boundaries and the existing nearest-control-point seed. Hints
-remain valid after rollback or particle remapping because they are reevaluated
-on the current geometry. Moving ACCD queries rebuild their moving span hulls;
-stationary caches are never used along an unrefreshed trajectory.
-Before a full 3D projection, the same tree can certify that every span is
-outside the activation/strict-feasibility threshold. The minimum bound over
-the pruned subtrees then replaces the full closest distance for that inactive
-pair. Encountering any potentially near leaf retains full projection.
-After an Armijo trial is accepted, its contact table and hulls already match the
-accepted displacement, so only trial vectors are synchronized. Rejected or
-failed searches rebuild contact geometry from the accepted displacement.
-Built-in Newton iterations also reuse this accepted query in the next
-assembly and reuse the assembly query at the Armijo base. Internal callers
-pass `prepare_contacts=False` only while they own that exact geometry;
-standalone calls and external solver/energy callbacks retain preparation.
-Lagged friction
-evaluates its normal at the already computed closest parameters.
+```math
+\boldsymbol\xi^*=\operatorname*{arg\,min}_{\boldsymbol\xi\in\Omega_\xi}\tfrac12\boldsymbol r^T\boldsymbol r \tag{IM-4}
+```
 
-For a motion bound $`L`$ and clearance $`d_{min}`$, a pair can accept a whole trial
-segment of length $`\alpha`$ when $`\alpha L\le s(\underline d-d_{min})`$, where
-$`0<s<1`$ is the ACCD safety factor. The remaining clearance is then at least
-$`(1-s)(\underline d-d_{min})>0`$. All pairs remain represented; this culling
-does not discard potentially approaching contact constraints.
-The particle direction is interpolated once per sample and Newton direction.
-Each surface also bounds its control-point directions componentwise. The
-farthest corner of this direction box gives a cheap conservative relative
-motion bound. It only certifies whole segments; pairs that it cannot certify
-still compute the original `max_i ||dp-dP_i||` before ACCD, preserving the
-tighter bound for approaching contact.
+Here $`\Omega_\xi`$ is the full permitted curve/surface parameter domain. Span candidates and domain edges/corners must be considered; one local stationary root is not a global closest-point certificate.
 
-Let the parameter dimension be $`m=1`$ for a curve and $`m=2`$ for a surface.
-Define
+At an interior closest point, differentiate the squared-distance objective with respect to free boundary parameters. At a domain edge restrict this calculation to free coordinates; compare span interiors, edges and corners to identify the closest feature:
 
 ```math
-\boldsymbol{r}(\boldsymbol{\xi},\boldsymbol{q})
-=\boldsymbol{X}(\boldsymbol{\xi})-\boldsymbol{x}_s,
-\qquad
-d=\|\boldsymbol{r}\|,
+g_a=\boldsymbol r\cdot\boldsymbol t_a=0 \tag{IM-5}
 ```
 
-and obtain the closest parameter from
+Here $`\boldsymbol t_a=\partial\boldsymbol X/\partial\xi_a`$ is a free-parameter tangent and $`g_a`$ stationarity residual. Only free coordinates participate at a parameter-domain boundary; a fixed corner has no parameter derivative.
 
 ```math
-\boldsymbol{\xi}^*
-=\underset{\boldsymbol{\xi}\in\Omega_\xi}{\arg\min}
-\frac12\|\boldsymbol{r}(\boldsymbol{\xi},\boldsymbol{q})\|^2.
+H^\xi_{ab}=\boldsymbol t_a\cdot\boldsymbol t_b+\boldsymbol r\cdot\boldsymbol X_{,ab} \tag{IM-6}
 ```
 
-For an interior closest point, introduce the tangents
-$`\boldsymbol{t}_a=\boldsymbol{X}_{,a}`$ and the stationarity equations
+Here $`H^\xi`$ is the closest-parameter Hessian obtained by differentiating stationarity. The curvature term contains the second parameter derivative of the NURBS map. A unique closest point with nonsingular free-coordinate Hessian is assumed for the following derivatives.
 
-```math
-g_a=\boldsymbol{r}\cdot\boldsymbol{t}_a=0.
-```
+### 3. Explicit finite-radius contact and conservative transfer
 
-The closest-parameter Hessian is
+The explicit penalty model uses a finite sample radius and a force-on-sample normal. Obtain its gap and normal from the closest point, then interpolate the target velocity with the same rational basis:
 
 ```math
-H^\xi_{ab}
-=\boldsymbol{t}_a\cdot\boldsymbol{t}_b
-+\boldsymbol{r}\cdot\boldsymbol{X}_{,ab}.
+g=\|\boldsymbol x_s-\boldsymbol X(\boldsymbol\xi^*)\|-R_s \tag{IM-23}
 ```
 
-For a closest point on a parameter-domain edge, only the free parameter
-coordinates are retained in $`\boldsymbol{g}`$ and $`\boldsymbol{H}^\xi`$. At a
-fixed corner there is no closest-parameter derivative. This active-coordinate
-interpretation makes all formulas below apply to interior, edge, and corner
-features without inventing derivatives through a clamped parameter.
+Here $`R_s`$ is explicit sample radius and $`g`$ penalty gap. This radius is not added again to IPC clearance. The shared Linear/Hertz–Mindlin laws evaluate normal/tangential force from this gap and relative contact velocity.
 
-The differential formulas assume a unique closest point and a nonsingular
-free-coordinate $`\boldsymbol{H}^\xi`$. At an equal-distance feature switch the
-distance remains continuous, but its derivative is understood piecewise.
+```math
+\boldsymbol n_{exp}=(\boldsymbol x_s-\boldsymbol X^*)/d \tag{IMEXP-1}
+```
 
-The unit vector from the MPM point to the NURBS boundary is
+Here $`\boldsymbol X^*`$ closest NURBS point and $`d`$ separation. The explicit force-on-sample normal is opposite the relative vector used in the IPC distance derivation.
 
 ```math
-\boldsymbol{n}=\frac{\boldsymbol{r}}{d}.
+\boldsymbol v_s^I=\sum_AR_A(\boldsymbol\xi^*)\boldsymbol v_A^I \tag{IMEXP-2}
 ```
-
-### 3. Exact direct point--NURBS coupling derivatives
 
-This subsection gives the complete derivative of the minimized distance,
-including motion of the closest NURBS parameter. It is the central formula of
-the implicit IGA--MPM coupling.
+Here $`\boldsymbol v_s^I`$ boundary velocity. Relative contact velocity is sample velocity minus this interpolated value, using the same current closest coordinates as force transfer.
 
-Collect the free tangents in a matrix $`\boldsymbol{T}`$ whose row $`a`$ is
-$`\boldsymbol{t}_a^T`$. For any vector-valued generalized block
-$`\boldsymbol{y}_a`$, define the fixed-parameter residual Jacobian and the
-stationarity Jacobian by
+The [shared contact law](../physics_model/contact_model/README.md) uses that gap and relative velocity. Axisymmetry adds reference-radius measure; transfer the resulting force to IGA controls and MPM grid supports using their respective basis weights:
 
 ```math
-\boldsymbol{J}_a
-=\frac{\partial\boldsymbol{r}}{\partial\boldsymbol{y}_a},
-\qquad
-\boldsymbol{M}_a
-=\frac{\partial\boldsymbol{g}}{\partial\boldsymbol{y}_a}.
+w_s^{axi}=R_s^0\overline w_s \tag{IM-25}
 ```
 
-For IGA control point $`A`$,
+Here $`R_s^0`$ is reference radial coordinate and $`\overline w_s`$ meridional sample measure, giving contact measure per radian. This radial coordinate is distinct from the explicit contact radius in (IM-23).
 
 ```math
-\boldsymbol{J}_A=R_A\boldsymbol{I},
+\boldsymbol f_A^I=-R_A(\boldsymbol\xi^*)\boldsymbol F_s \tag{IM-24}
 ```
 
-```math
-(\boldsymbol{M}_A)_{a,:}
-=R_A\boldsymbol{t}_a^T
-+R_{A,a}\boldsymbol{r}^T.
-```
+Here $`\boldsymbol F_s`$ is force on the MPM sample and $`\boldsymbol f_A^I`$ control reaction. MPM deposits the sample force with $`S_{si}`$; both partitions of unity prove cancellation of the resultants.
 
-For MPM grid node $`i`$,
+Partition of unity cancels total force. Substituting the rational position identity proves normal-force moment balance, while substituting the velocity interpolation proves the contact-power identity:
 
 ```math
-\boldsymbol{J}_i=-S_{si}\boldsymbol{I},
-\qquad
-\boldsymbol{M}_i=-S_{si}\boldsymbol{T}.
+\boldsymbol x_s\times(f_n\boldsymbol n_{exp})+\sum_A\boldsymbol P_A\times[-R_Af_n\boldsymbol n_{exp}]=\boldsymbol0 \tag{IMEXP-3}
 ```
 
-Implicit differentiation of $`\boldsymbol{g}=\boldsymbol{0}`$ gives
+Here $`f_n`$ repulsive normal magnitude. The NURBS position identity reduces the moment sum to the cross product of parallel relative position and normal force, proving normal-force angular balance.
 
 ```math
-\frac{\partial\boldsymbol{\xi}^*}{\partial\boldsymbol{y}_a}
-=-(\boldsymbol{H}^\xi)^{-1}\boldsymbol{M}_a.
+\mathcal P_c=\boldsymbol F_s\cdot(\boldsymbol v_s-\boldsymbol v_s^I) \tag{IMEXP-4}
 ```
 
-Let the minimized squared distance be
+Here $`\boldsymbol F_s`$ full force on the sample and $`\boldsymbol v_s`$ its velocity. Substitute control reactions into the sum of child force powers to derive this contact-work identity.
 
+Combine the active contact scale with both children’s bulk stability bounds before advancing the common endpoint:
+
 ```math
-z(\boldsymbol{q})
-=\|\boldsymbol{r}(\boldsymbol{\xi}^*(\boldsymbol{q}),\boldsymbol{q})\|^2.
+\Delta t_c\sim\sqrt{m_{min}/k_{max}} \tag{IMEXP-5}
 ```
 
-The envelope theorem removes the closest-parameter derivative from the first
-derivative:
+Here $`m_{min}`$ relevant effective contact mass and $`k_{max}`$ maximum selected tangent stiffness. Combine this contact scale with both children’s bulk explicit stability limits.
 
-```math
-\frac{\partial z}{\partial\boldsymbol{P}_A}
-=2R_A\boldsymbol{r},
-\qquad
-\frac{\partial z}{\partial\boldsymbol{u}_i^M}
-=-2S_{si}\boldsymbol{r}.
-```
+<a id="3-exact-direct-point--nurbs-coupling-derivatives"></a>
+
+### 4. Implicit closest-point derivatives and barrier assembly
 
-The exact second derivative is the Schur complement of the closest-parameter
-problem:
+Implicit contact uses strictly feasible clearance rather than the explicit penalty radius. For a fixed closest-feature branch, differentiate the relative vector and parameter stationarity with respect to each child’s displacement:
 
 ```math
-\boldsymbol{H}^{z}_{ab}
-=2\left[
-\boldsymbol{J}_a^T\boldsymbol{J}_b
--\boldsymbol{M}_a^T(\boldsymbol{H}^\xi)^{-1}\boldsymbol{M}_b
-\right].
+J_A=R_A\boldsymbol I \tag{IM-7}
 ```
 
-Consequently, the three coupled block families are
+Here $`J_A`$ is the fixed-parameter derivative of $`\boldsymbol r`$ with respect to IGA control displacement. $`\boldsymbol I`$ is the spatial identity.
 
 ```math
-\boldsymbol{H}^{z}_{AB}
-=2\left[
-R_AR_B\boldsymbol{I}
--\boldsymbol{M}_A^T(\boldsymbol{H}^\xi)^{-1}\boldsymbol{M}_B
-\right],
+J_i=-S_{si}\boldsymbol I \tag{IM-8}
 ```
 
-```math
-\boldsymbol{H}^{z}_{Ai}
-=2\left[
--R_AS_{si}\boldsymbol{I}
-+\boldsymbol{M}_A^T(\boldsymbol{H}^\xi)^{-1}S_{si}\boldsymbol{T}
-\right],
-```
+Here $`J_i`$ is the corresponding derivative with respect to MPM grid displacement; the sign follows the relative-vector definition.
 
 ```math
-\boldsymbol{H}^{z}_{ij}
-=2S_{si}S_{sj}\left[
-\boldsymbol{I}
--\boldsymbol{T}^T(\boldsymbol{H}^\xi)^{-1}\boldsymbol{T}
-\right].
+(M_A)_{a,:}=R_A\boldsymbol t_a^T+R_{A,a}\boldsymbol r^T \tag{IM-9}
 ```
 
-For a curve, $`\boldsymbol{H}^\xi`$ is scalar. For a surface it is a $`2`$ by
-$`2`$ matrix, reduced to a scalar when the closest point lies on a parameter
-edge. The mixed identity
+Here $`M_A=\partial\boldsymbol g/\partial\boldsymbol u_A^I`$ at fixed parameter and $`R_{A,a}`$ is a parameter derivative. The second term accounts for the moving tangent.
 
 ```math
-\boldsymbol{H}^{z}_{iA}
-=\left(\boldsymbol{H}^{z}_{Ai}\right)^T
+M_i=-S_{si}T \tag{IM-10}
 ```
 
-is the symmetry condition that a fully coupled energy Hessian must satisfy.
+Here row $`a`$ of $`T`$ is $`\boldsymbol t_a^T`$, and $`M_i`$ is the fixed-parameter stationarity derivative for MPM node $`i`$.
 
-### 4. Offset IPC barrier and fully coupled potential
+Set the total differential of stationarity to zero and solve for closest-coordinate motion. The envelope theorem cancels that motion in the first squared-distance derivative; substituting it into the second derivative gives the Schur complement:
 
-The scalar offset barrier $`b(s)`$, its first two derivatives, activation
-distance, stiffness scaling, and admissible domain are defined in the
-[shared contact-model theory](../physics_model/contact_model/README.md#incremental-potential-contact).
-Here $`s=d^2-d_{min}^2`$ is used only to derive how that shared law pulls back
-through the point--NURBS geometry.
-For sample measure $`w_s`$, the contact energy is
+Differentiate stationarity (IM-5) along a coupled displacement change. Both the closest parameter and mechanical coordinates vary:
 
 ```math
-E_c=w_sb(s).
+H^\xi\delta\boldsymbol\xi+\sum_jM_j\delta\boldsymbol q_j=\boldsymbol0 \tag{IM-D1}
 ```
 
-The IGA and MPM contact residual blocks are therefore
+Here $`H^\xi`$ is (IM-6), $`M_j`$ is (IM-9) or (IM-10), and $`\delta\boldsymbol\xi`$ contains only free closest parameters. With a nonsingular free-coordinate Hessian, solve this equation for one mechanical variation to obtain (IM-11).
 
 ```math
-\boldsymbol{g}_A^c
-=2w_sb'(s)R_A\boldsymbol{r},
-\qquad
-\boldsymbol{g}_i^c
-=-2w_sb'(s)S_{si}\boldsymbol{r}.
+\frac{\partial\boldsymbol\xi^*}{\partial\boldsymbol q_j}=-(H^\xi)^{-1}M_j \tag{IM-11}
 ```
 
-The exact contact tangent between any two generalized blocks is
+Here $`j`$ denotes either child’s vector unknown block. This follows by setting the total differential of stationarity to zero and solving for the closest-coordinate differential.
 
 ```math
-\boldsymbol{K}_{ab}^c
-=w_s\left[
-b''(s)
-\frac{\partial s}{\partial\boldsymbol{y}_a}
-\left(\frac{\partial s}{\partial\boldsymbol{y}_b}\right)^T
-+b'(s)\boldsymbol{H}_{ab}^{z}
-\right].
+\nabla_j z=2J_j^T\boldsymbol r \tag{IM-12}
 ```
 
-Because both interpolation maps form a partition of unity,
+Here $`z=d^2`$ is the minimized squared distance. The parameter-motion term vanishes in the first derivative because the free-coordinate stationarity residual is zero.
 
 ```math
-\sum_A\boldsymbol{g}_A^c
-+\sum_i\boldsymbol{g}_i^c
-=\boldsymbol{0}.
+H^z_{ij}=2[J_i^TJ_j-M_i^T(H^\xi)^{-1}M_j] \tag{IM-13}
 ```
 
-Thus point--NURBS IPC satisfies action--reaction exactly, and common rigid
-translation is a null mode of the exact contact Hessian. This conclusion does
-not require matching IGA and MPM bases.
+Here $`H^z_{ij}`$ is the exact squared-distance Hessian block. Differentiate the previous gradient, substitute the implicit-coordinate derivative, and collect terms to obtain this expression. At feature switches derivatives are piecewise; singular geometry is not repaired by inventing a parameter derivative.
 
-For conservative normal contact, the coupled incremental
-potential is
+Insert the IGA and MPM Jacobians into this expression to obtain all three independent block families. The reverse mixed block is the transpose:
 
 ```math
-\Pi(\boldsymbol{q};\boldsymbol{h}_n)
-=\Pi_I(\boldsymbol{u}^I)
-+\Pi_M(\boldsymbol{u}^M;\boldsymbol{h}_n)
-+\sum_cE_c(\boldsymbol{q})
-+D_f(\boldsymbol{q};\widehat{\boldsymbol{q}}).
+H^z_{AB}=2[R_AR_B\boldsymbol I-M_A^T(H^\xi)^{-1}M_B] \tag{IMBLOCK-1}
 ```
 
-Here $`\boldsymbol{h}_n`$ contains accepted MPM material history and the hat
-denotes a lagged friction state. The Newton equations have the block form
+Here $`A,B`$ IGA controls and all stationarity quantities are those of (IM-9). Substitute their fixed-parameter spatial Jacobians into (IM-13) to obtain the IGA block.
 
 ```math
-(\boldsymbol{K}_{II}+\boldsymbol{K}_{II}^c)\Delta\boldsymbol{u}^I
-+\boldsymbol{K}_{IM}^c\Delta\boldsymbol{u}^M
-=-(\boldsymbol{r}_I+\boldsymbol{g}_I^c),
+H^z_{Ai}=2[-R_AS_{si}\boldsymbol I+M_A^T(H^\xi)^{-1}S_{si}T] \tag{IMBLOCK-2}
 ```
-
-```math
-\boldsymbol{K}_{MI}^c\Delta\boldsymbol{u}^I
-+(\boldsymbol{K}_{MM}+\boldsymbol{K}_{MM}^c)\Delta\boldsymbol{u}^M
-=-(\boldsymbol{r}_M+\boldsymbol{g}_M^c).
-```
-
-The off-diagonal blocks $`\boldsymbol{K}_{IM}^c`$ and
-$`\boldsymbol{K}_{MI}^c`$ are the direct IGA--MPM coupling. Omitting them turns
-the problem into a staggered force exchange rather than a fully coupled IPC
-solve.
 
-### 5. Low-rank exact spectral projection
+Here $`i`$ MPM grid index. This is the mixed block; the reverse block is its transpose for the squared-distance energy.
 
-The exact point--NURBS contact Hessian can be indefinite because closest-point
-curvature appears in $`(\boldsymbol{H}^\xi)^{-1}`$. Its rank, however, is at
-most the spatial dimension $`d_x`$ plus the number $`m`$ of free closest
-parameters.
-
-For each IGA control point and MPM node, define reduced Jacobians
-
 ```math
-\boldsymbol{Q}_A
-=\left(R_A\boldsymbol{I},\boldsymbol{M}_A^T\right)^T,
+H^z_{ij}=2S_{si}S_{sj}[\boldsymbol I-T^T(H^\xi)^{-1}T] \tag{IMBLOCK-3}
 ```
 
-```math
-\boldsymbol{Q}_i
-=\left(-S_{si}\boldsymbol{I},-S_{si}\boldsymbol{T}^T\right)^T,
-```
+Here $`i,j`$ MPM grid indices and rows of $`T`$ free NURBS tangents. The subtracted Schur term retains closest-coordinate motion.
 
-and concatenate them as $`\boldsymbol{Q}`$. Let
-$`\varphi(d)=b(d^2-d_{min}^2)`$ and define
+Compose the minimized squared distance with the shifted barrier. Applying the scalar chain rule gives the interface residual and full coupled Hessian:
 
 ```math
-\alpha=\frac{\varphi'(d)}{2d},
-\qquad
-\beta=\frac14\left[
-\frac{\varphi''(d)}{d^2}
--\frac{\varphi'(d)}{d^3}
-\right].
+E_s=w_s b(z-d_{min}^2) \tag{IM-14}
 ```
 
-The exact local Hessian factors as
+Here $`w_s`$ is the configured contact measure/coefficient, $`d_{min}`$ complete minimum clearance and $`b`$ the [shifted squared-distance barrier](../physics_model/contact_model/README.md#finite-clearance-offset-barrier). Its activation and normalization follow the same shift.
 
 ```math
-\boldsymbol{H}_c
-=\boldsymbol{Q}^T\boldsymbol{K}_{red}\boldsymbol{Q},
+\boldsymbol r_j^c=w_sb^{\prime}\nabla_jz \tag{IM-15}
 ```
 
-where the spatial block of $`\boldsymbol{K}_{red}`$ is
+Here $`\boldsymbol r_j^c`$ is contact energy gradient in coupled coordinates and $`b^{\prime}`$ scalar derivative at the shifted squared distance. Physical contact force has opposite sign.
 
 ```math
-w_s\left[
-2\alpha\boldsymbol{I}
-+4\beta\boldsymbol{r}\boldsymbol{r}^T
-\right],
+K_{ij}^c=w_s[b^{\prime\prime}(\nabla_iz)(\nabla_jz)^T+b^{\prime}H^z_{ij}] \tag{IM-16}
 ```
 
-and its closest-parameter block is
+Here $`K_{ij}^c`$ is the exact coupled contact Hessian. Apply the chain rule to the gradient above to obtain it; both IGA–MPM mixed blocks are essential.
 
+Both interpolation bases reproduce constants, so the relative vector is invariant under a common translation. The resulting gradient null mode proves action–reaction:
+
 ```math
--2w_s\alpha(\boldsymbol{H}^\xi)^{-1}.
+\sum_Ag_A^c+\sum_ig_i^c=\boldsymbol0 \tag{IMBLOCK-4}
 ```
 
-Set $`\boldsymbol{G}=\boldsymbol{Q}\boldsymbol{Q}^T`$. A Euclidean spectral
-projection of the full stencil Hessian can be performed entirely in the small
-reduced space:
+Here $`g^c`$ contact gradient blocks. Insert the two partitions of unity into (IM-15); the relative-vector translation derivatives cancel.
 
-```math
-\boldsymbol{W}
-=\boldsymbol{G}^{1/2}\boldsymbol{K}_{red}\boldsymbol{G}^{1/2},
-```
+For an optional spectral projection, collect the spatial and stationarity maps into a low-rank factorization. Equivalent derivatives with respect to distance and squared distance obey:
 
 ```math
-\boldsymbol{H}_c^+
-=\boldsymbol{Q}^T\boldsymbol{G}^{-1/2}
-[\boldsymbol{W}]_+
-\boldsymbol{G}^{-1/2}\boldsymbol{Q}.
+\alpha_b=\varphi^{\prime}(d)/(2d) \tag{IMBLOCK-6}
 ```
-
-The inverse square root is a pseudoinverse on the numerical row space, and
-$`[\boldsymbol{W}]_+`$ clamps negative eigenvalues to zero. Projecting this
-single reduced operator preserves the IGA--MPM mixed blocks; projecting the
-IGA and MPM diagonal blocks separately would not represent the same coupled
-energy.
-
-### 6. Friction in the coupled stencil
 
-#### Lagged smooth Coulomb friction
+Here $`\varphi(d)=b(d^2-d_{min}^2)`$ composed scalar barrier and $`\alpha_b`$ alternative reduced-Hessian coefficient, equal to the squared-argument first derivative.
 
-At a lagged closest parameter $`\widehat{\boldsymbol{\xi}}`$, freeze the normal
-$`\widehat{\boldsymbol{n}}`$, rational basis, MPM weights, and total normal
-force $`\lambda_n=-w_s\varphi'(d)`$. Define the tangent projector
-
 ```math
-\widehat{\boldsymbol{T}}_n
-=\boldsymbol{I}
--\widehat{\boldsymbol{n}}\widehat{\boldsymbol{n}}^T.
+\beta_b=\tfrac14[\varphi^{\prime\prime}(d)/d^2-\varphi^{\prime}(d)/d^3] \tag{IMBLOCK-7}
 ```
 
-The relative tangential increment is
+Here $`\beta_b`$ equals the squared-argument second derivative. Applying the distance-to-squared-distance chain rule recovers the reduced operator in (IM-16b).
 
 ```math
-\boldsymbol{z}_t
-=\widehat{\boldsymbol{T}}_n\left[
-\sum_iS_{si}\Delta\boldsymbol{u}_i^M
--\sum_AR_A(\widehat{\boldsymbol{\xi}})
-\Delta\boldsymbol{u}_A^I
-\right],
-\qquad
-v=\frac{\|\boldsymbol{z}_t\|}{\Delta t}.
+Q_j=\begin{bmatrix}J_j\\M_j\end{bmatrix} \tag{IM-16a}
 ```
 
-The lagged friction potential is
+Here $`J_j`$ and $`M_j`$ are the spatial and stationarity Jacobians above. Concatenating these blocks over all unknowns gives $`Q`$, with spatial dimension plus free-parameter dimension rows.
 
 ```math
-D_f=\mu\lambda_nf_0(v).
+K_{red}=w_s\operatorname{diag}[2b^{\prime}\boldsymbol I+4b^{\prime\prime}\boldsymbol r\boldsymbol r^T,-2b^{\prime}(H^\xi)^{-1}] \tag{IM-16b}
 ```
-
-The scalar $`C^1`$ function $`f_0`$ is the
-[shared regularized IPC friction potential](../physics_model/contact_model/README.md#regularized-ipc-friction).
-Freezing the contact frame makes $`D_f`$ a symmetric coupled potential with
-IGA--MPM mixed blocks.
 
-Lagged friction supports `assemble_friction_system(need_matrix=False)` in
-both 2D and 3D. It rebuilds the same friction residual from the frozen frame
-without evaluating/scattering Hessian blocks or resetting the existing matrix.
-Newton force checks and residual line search use this path; full assembly
-retains the same gradient and symmetric friction Hessian.
+Here $`\operatorname{diag}`$ denotes two diagonal blocks and scalar derivatives use the shifted squared-distance argument. Substituting the distance gradient and Schur-complement Hessian into (IM-16) gives $`H_c=Q^TK_{red}Q`$; the spatial and free-parameter blocks retain the complete contact coupling.
 
-#### Fully implicit friction
+Form the Gram matrix on the numerical row space of the factor, transform the complete operator to that orthonormal space, clamp its negative eigenvalues and pull it back. This retains mixed coupling and the correct Euclidean metric:
 
-Fully implicit friction instead recomputes the closest parameter, normal,
-normal force, and endpoint velocities from the current displacement. For
-either child, a Newmark-type update makes the endpoint velocity affine in the
-current displacement,
-
 ```math
-\boldsymbol{v}^{X}
-=c_q^X\boldsymbol{u}^{X}
-+c_v^X\boldsymbol{v}_n^{X}
-+c_a^X\boldsymbol{a}_n^{X},
-\qquad
-X\in\{I,M\}.
+W=G^{1/2}K_{red}G^{1/2} \tag{IM-A1}
 ```
 
-The relative contact velocity is
+Here $`G=QQ^T`$ reduced Gram matrix and $`K_{red}`$ the complete spatial/free-parameter operator in (IM-16b). Projecting this symmetric reduced matrix and pulling it back yields (IM-17), retaining the full mixed stencil.
 
-```math
-\boldsymbol{v}_{rel}
-=\sum_iS_{si}\boldsymbol{v}_i^M
--\sum_AR_A(\boldsymbol{\xi}^*)\boldsymbol{v}_A^I,
-```
+To see why the Gram matrix enters, orthonormalize the active row space of the factor:
 
 ```math
-\boldsymbol{T}_n=\boldsymbol{I}-\boldsymbol{n}\boldsymbol{n}^T,
-\qquad
-\boldsymbol{v}_t=\boldsymbol{T}_n\boldsymbol{v}_{rel},
-\qquad
-v=\|\boldsymbol{v}_t\|.
+U_r=G^{-1/2}Q \tag{IM-D2}
 ```
 
-The radial resistance $`\boldsymbol{\eta}(\boldsymbol{v}_t,\lambda_n)`$,
-including its $`C^1`$ or stabilized speed profile, Stribeck interpolation,
-viscous term, and exact constitutive differential, is defined in the
-[shared fully implicit friction theory](../physics_model/contact_model/README.md#fully-implicit-stribeck-friction).
-The IGA--MPM contribution that is not part of that scalar law is the
-derivative of the moving point--NURBS frame.
-The required geometric differentials include
+Here $`G=QQ^T`$ and inverse square roots act only on the numerical row space. Consequently $`U_rU_r^T`$ is identity on that space; $`U_r`$ is a row basis, unrelated to a material rotation.
 
 ```math
-\mathrm d\boldsymbol{n}
-=\frac{\boldsymbol{T}_n}{d}\mathrm d\boldsymbol{r},
-\qquad
-\mathrm d\lambda_n
-=-w_s\varphi''(d)\,\mathrm d d,
+H_c=U_r^TWU_r \tag{IM-D3}
 ```
+
+Here $`W`$ is (IM-A1). Substitute $`Q=G^{1/2}U_r`$ into $`H_c=Q^TK_{red}Q`$ to obtain this equality. Because the rows are orthonormal, clamp eigenvalues in $`W`$ and pull back with $`U_r`$ to obtain (IM-17).
 
 ```math
-\mathrm d\boldsymbol{v}_t
-=\boldsymbol{T}_n\mathrm d\boldsymbol{v}_{rel}
--\left[
-\mathrm d\boldsymbol{n}\,\boldsymbol{n}^T
-+\boldsymbol{n}\,\mathrm d\boldsymbol{n}^T
-\right]\boldsymbol{v}_{rel}.
+H_c^+=Q^TG^{-1/2}[G^{1/2}K_{red}G^{1/2}]_+G^{-1/2}Q \tag{IM-17}
 ```
 
-Together with $`\mathrm d\boldsymbol{\xi}^*`$ from Section 3, these terms
-differentiate the moving contact frame and force magnitude. The resulting
-Jacobian is generally nonsymmetric, so the nonlinear problem is naturally
-viewed as a residual equation rather than minimization of one scalar friction
-potential.
+Here $`H_c=Q^TK_{red}Q`$ is the low-rank spatial/free-parameter factorization of the full local Hessian, $`G=QQ^T`$, inverse square roots act on its numerical row space and $`[\cdot]_+`$ clamps negative eigenvalues. This is the full Euclidean spectral projection in reduced coordinates, rather than independent child projections.
 
-### 7. Additive continuous collision detection and material feasibility
+### 5. Endpoint kinematics, material response and friction
 
-For a Newton direction, additive continuous collision detection (ACCD) writes
-the moving point and control points as
+IGA and MPM supply their accepted-state Newmark predictors and physical force
+residuals. Contact geometry is recomputed at every trial while interpolation
+support and accepted plastic history remain fixed during the attempted step.
 
-```math
-\boldsymbol{x}_s(\alpha)
-=\boldsymbol{x}_s^0+\alpha\Delta\boldsymbol{x}_s,
-```
+Substitute each child’s Newmark acceleration into its endpoint velocity. For the MPM material response, the fixed-support displacement gradient multiplies the accepted deformation map; axisymmetry also updates the hoop stretch:
 
 ```math
-\boldsymbol{P}_A(\alpha)
-=\boldsymbol{P}_A^0+\alpha\Delta\boldsymbol{P}_A,
-\qquad
-0\leq\alpha\leq1.
+\boldsymbol v^X=c_q^X\boldsymbol u^X+c_v^X\boldsymbol v_n^X+c_a^X\boldsymbol a_n^X\quad(X\in\{I,M\}) \tag{IMD-1}
 ```
 
-Positive rational weights give the motion bound
+Here $`c_q^X,c_v^X,c_a^X`$ are coefficients obtained by substituting each child’s Newmark acceleration into endpoint velocity. The child timestep/integration coefficients determine them; current displacement is the differentiation unknown.
 
+Eliminate endpoint acceleration from each child's Newmark velocity relation, using its own step and integration parameters. The coefficients in (IMD-1) are:
+
 ```math
-\left\|
-\Delta\boldsymbol{x}_s
--\sum_AR_A(\boldsymbol{\xi})\Delta\boldsymbol{P}_A
-\right\|
-\leq
-\max_A\|\Delta\boldsymbol{x}_s-\Delta\boldsymbol{P}_A\|
-=L.
+c_q^X=\frac{\gamma_X}{2\alpha_X\beta_X\Delta t_X} \tag{IM-D4}
 ```
 
-At the current trial fraction, let $`e=d-d_{min}`$ and let
-$`0\leq\eta<1`$ be the fraction of the current excess gap retained as a safety
-margin. Conservative advancement uses
+Here $`X\in\{I,M\}`$ identifies a child, $`\alpha_X,\beta_X,\gamma_X`$ are its three Newmark coefficients and $`\Delta t_X>0`$ its step. $`c_q^X`$ has inverse-time units and differentiates endpoint velocity with respect to the child step displacement.
 
 ```math
-\Delta\alpha
-=(1-\eta)\frac{e}{L},
+c_v^X=1-\frac{\gamma_X}{2\alpha_X\beta_X} \tag{IM-D5}
 ```
-
-and recomputes the global closest point after every increment. This keeps the
-accepted path strictly outside $`d=d_{min}`$ even when the closest NURBS span
-or parameter changes.
 
-Contact feasibility alone is insufficient. For every IGA quadrature point
-and MPM particle, material continuous collision detection also requires
+Here $`c_v^X`$ multiplies accepted child velocity in (IMD-1). It is dimensionless and follows from the velocity term in the displacement predictor.
 
 ```math
-\det\boldsymbol{F}(\alpha)>J_{min}>0.
+c_a^X=\Delta t_X\left(1-\frac{\gamma_X}{2\beta_X}\right) \tag{IM-D6}
 ```
 
-The admissible line-search fraction is therefore
+Here $`c_a^X`$ multiplies accepted acceleration and has time units. Insert the acceleration predictor (MPM-37)–(MPM-38), or its IGA equivalent, into endpoint velocity (MPM-39) and collect its accepted-acceleration terms.
 
 ```math
-\alpha_{max}
-=\min(\alpha_{contact},\alpha_{IGA},\alpha_{MPM},1).
+\boldsymbol F_p=[\boldsymbol I+\sum_i\boldsymbol u_i^M(\nabla N_{pi})^T]\boldsymbol F_{p,n} \tag{IMD-5}
 ```
-
-### 8. Plastic constitutive models inside the IPC solve
-
-The multiplicative Hencky, associated/nonassociated Drucker--Prager, and von Mises
-equations are maintained in the
-[shared constitutive-model theory](../physics_model/constitutive_model/README.md#finite-strain-multiplicative-plasticity).
-This section records only how that local material response enters the coupled
-IGA--MPM solve.
-
-Nonassociated DP directly evaluates its physical return at every Newton trial.
-Its plastic volume is recomputed from that return and differentiated in the
-material Jacobian. The coupled solver automatically uses full nonsymmetric
-storage and device BiCGSTAB with a node-block Jacobi preconditioner
-(scalar Jacobi for COO). It uses residual-norm Armijo with point--NURBS ACCD
-and material feasibility bounds, and has no material-consistency outer loop.
-Associated DP retains the symmetric PCG/frozen-volume path; its existing
-plastic-volume consistency iteration remains. Lagged friction retains its
-own independent outer iteration. History is committed only after acceptance.
-
-The coupled correction default is `monolithic_tolerance=1e-8`, independent
-of the subsystem tolerances; the outer friction default is `1e-7` and
-`monolithic_linear_solver_tolerance=1e-12`. Set the coupled keys explicitly
-for a case that needs different precision.
-
-Nonassociated DP can enable `monolithic_inexact_newton=True` (default false).
-The linear relative tolerance starts at `0.01`, then follows
-`min(0.01, max(configured_linear_rtol, 0.9 * (R_k/R_previous)**1.5))`,
-where `R` is the free-force residual norm. The configured linear relative
-tolerance is its floor and must not exceed `0.01`. Each friction outer solve
-and timestep retry starts a fresh sequence. The forcing term bounds the true
-linear residual by `max(configured_linear_atol, eta * R)` using the physical
-free-force norm before Dirichlet elimination; the eliminated right-hand side
-can be much larger during prescribed loading and is not its reference.
-Linear solves still verify their
-true residual; nonlinear acceptance requires the configured force and
-Dirichlet tolerances and the physical correction criterion. A terminal
-inexact correction is rechecked at the configured linear accuracy. Contact
-CCD and residual Armijo remain active. This option does not alter DP parameters.
-The CPT example enables it with `--contact ipc --dilation-angle 0 --inexact-newton`.
-
-During prescribed loading, residual Armijo includes the squared Dirichlet
-mismatch, scaled by the attempted step's force reference divided by the
-initial mismatch. The weight is fixed within each Newton solve. Exact fixed
-corrections reduce the mismatch by `(1-alpha)`, so its merit and slope require
-no additional device reduction. Once the prescribed motion is reached, the
-merit reduces to the free-force norm. Force, motion, and boundary stopping
-criteria, the physical Jacobian, and contact/material CCD remain unchanged.
 
-For nonassociated DP, the force reference `max(R_0, 1)` is captured in the
-first inner solve of an attempted step and retained across its lagged-friction
-iterations. A retry starts a new reference. Force convergence and correction
-convergence must both hold; passing the force criterion alone cannot leave
-the outer iteration repeatedly probing an unchanged displacement.
+Here $`\boldsymbol F_{p,n}`$ accepted material map. Trial support is fixed in this UL step; axisymmetry adds the incremental radial stretch before multiplying the accepted hoop stretch.
 
-The device correction norm has velocity units. It takes the maximum of IGA
-control displacement divided by its timestep, MPM particle-interpolated
-displacement divided by its timestep, and the MPM displacement-gradient
-components multiplied by the particle body's grid spacing and divided by
-the timestep. Axisymmetry also includes the radial-displacement/radius hoop
-increment with the same spacing/timestep scaling. This measures motion and
-strain represented by the particles instead of magnifying nearly empty
-support-edge grid modes. Inner Newton and the unapplied updated-friction
-probe share this norm. For nonassociated DP the refreshed friction residual
-must also pass the retained force criterion. CCD, line search, constitutive
-history, nodal mass, and the configured tolerances are preserved.
-
-The flexible-barrier example accepts `--resume latest_state.npz` in its
-existing output directory. It validates physical parameters, finite state,
-positive deformation determinants, and paired contiguous IGA/MPM VTK indices,
-then appends subsequent frames without rewriting frame zero. Resume validation
-errors do not replace the saved checkpoint.
-
-The IGA body remains elastic. For a ULMPM particle $`p`$, the current
-total deformation gradient is
-
 ```math
-\boldsymbol{F}_p(\boldsymbol{u}^M)
-=\left[
-\boldsymbol{I}
-+\sum_i\boldsymbol{u}_i^M\otimes\nabla N_{pi}
-\right]\boldsymbol{F}_{p,n}.
+f_{\theta\theta}=1+u_r/r_n \tag{IM-A2}
 ```
 
-Plane strain supplies the three-dimensional embedding with incremental
-$`F_{33}=1`$. In an axisymmetric meridian, the additional hoop stretch is
+Here $`u_r`$ trial radial increment and $`r_n>0`$ accepted radial position. This is the incremental hoop factor; multiplying the accepted total hoop stretch gives the total trial component passed to the material law.
 
 ```math
-F_{\theta\theta}=1+\frac{u_r}{R}.
+B_{pi}=\partial\boldsymbol F_p/\partial\boldsymbol u_i^M \tag{IMD-6}
 ```
+
+Here $`B_{pi}`$ derivative of the total trial map with respect to a vector grid unknown, including the accepted deformation and any axisymmetric hoop contribution.
 
-For a conservative inner solve at accepted material history
-$`\boldsymbol{h}_{p,n}`$, the shared constitutive model returns an incremental
-density, first Piola stress, and algorithmic tangent:
+Contract the resulting deformation variation with returned physical stress. Differentiation using the consistent material tangent supplies the bulk residual and tangent, including plastic-volume effects:
 
 ```math
-W_p=W_p(\boldsymbol{F}_p;\boldsymbol{h}_{p,n}),
-\qquad
-\boldsymbol{P}_p=\frac{\partial W_p}{\partial\boldsymbol{F}_p},
-\qquad
-\mathbb{A}_p^{alg}
-=\frac{\partial\boldsymbol{P}_p}{\partial\boldsymbol{F}_p}.
+\boldsymbol r_i^{mat}=\sum_pV_{p0}\boldsymbol P_p:B_{pi} \tag{IMD-7}
 ```
 
-Define
+Here $`V_{p0}`$ reference volume and $`\boldsymbol P_p`$ returned physical first Piola stress. Contract the stress with the map variation to obtain its grid residual.
 
 ```math
-\boldsymbol{B}_{pi}
-=\frac{\partial\boldsymbol{F}_p}
-{\partial\boldsymbol{u}_i^M}.
+K_{ij}^{mat}=\sum_pV_{p0}B_{pi}:\mathbb A_p^{alg}:B_{pj} \tag{IMD-8}
 ```
 
-The material residual and tangent entering the MPM diagonal block are
+Here $`\mathbb A_p^{alg}`$ the returned total-stress derivative including plastic-volume effects. The UL trial map is affine in displacement during the step, so no additional second derivative of that map appears.
 
+Lagged friction freezes closest weights, normal force and tangent frame during its inner solve. Form the relative tangential motion and its shared regularized potential with those frozen quantities:
+
 ```math
-\boldsymbol{r}_{i}^{mat}
-=\sum_pV_p^0\boldsymbol{P}_p:\boldsymbol{B}_{pi},
+\boldsymbol z_t=\widehat T_n\left[\sum_iS_{si}\Delta\boldsymbol u_i^M-\sum_AR_A(\widehat{\boldsymbol\xi})\Delta\boldsymbol u_A^I\right] \tag{IM-19}
 ```
+
+Here hats mark frozen closest geometry and $`\widehat T_n=\boldsymbol I-\widehat{\boldsymbol n}\widehat{\boldsymbol n}^T`$ is tangent projection. $`\boldsymbol z_t`$ is relative tangential displacement in the lagged inner solve; its speed is its norm divided by the step.
 
 ```math
-\boldsymbol{K}_{ij}^{mat}
-=\sum_pV_p^0
-\boldsymbol{B}_{pi}:\mathbb{A}_p^{alg}:\boldsymbol{B}_{pj}.
+D_f=\mu\lambda_n\psi_\varepsilon(\|\boldsymbol z_t\|/\Delta t) \tag{IM-20}
 ```
 
-A projected Newton step may spectrally clamp the symmetric material tangent
-to its positive-semidefinite part. This changes the search metric but not the
-constitutive stress, local return, or accepted history.
-Nonassociated DP instead supplies the physical $`\boldsymbol{P}_p`$ and its
-nonsymmetric derivative directly; there is no scalar $`W_p`$ for this return,
-and its material Jacobian is not PSD projected or symmetrized.
+Here $`\mu`$ is Coulomb coefficient, $`\lambda_n`$ frozen normal force and $`\psi_\varepsilon`$ the shared regularized time-integrated speed potential. Differentiation gives symmetric lagged friction blocks; an outer iteration must refresh force and frame.
 
-The accepted history is frozen during each global Newton trial. At every new
-$`\boldsymbol{q}`$, the material model recomputes its local return and tangent;
-the same displacement simultaneously changes the MPM boundary sample,
-closest NURBS parameter, active contact set, and all IPC mixed blocks.
-Plasticity therefore enters IPC through the fully coupled equilibrium path even
-though the scalar barrier law is material independent.
+Fully implicit friction instead evaluates endpoint relative velocity at the current closest point. Differentiate normalized separation, normal force and tangent projection, using closest-coordinate sensitivity in the moving velocity weights:
 
-For plastic states, use the residual merit
-
 ```math
-\mathcal{M}(\boldsymbol{q})
-=\frac12\|\boldsymbol{R}_{free}(\boldsymbol{q})\|^2.
+\boldsymbol v_{rel}=\sum_iS_{si}\boldsymbol v_i^M-\sum_AR_A(\boldsymbol\xi^*)\boldsymbol v_A^I \tag{IM-21}
 ```
 
-For a search direction $`\boldsymbol{p}`$,
+Here $`\boldsymbol v_i^M,\boldsymbol v_A^I`$ are endpoint velocities affine in the current Newmark displacement. Fully implicit friction differentiates this velocity, the current closest coordinate, normal/projector and normal force. It is a generally nonsymmetric force law, not the lagged potential with hats removed.
 
 ```math
-\mathcal{M}'(0)
-=\boldsymbol{R}^T\boldsymbol{K}\boldsymbol{p}.
+d\boldsymbol n=(\boldsymbol I-\boldsymbol n\boldsymbol n^T)d\boldsymbol r/d \tag{IMD-2}
 ```
-
-An exact Newton direction obeys
-$`\boldsymbol{K}\boldsymbol{p}=-\boldsymbol{R}`$ and therefore
-$`\mathcal{M}'(0)=-\|\boldsymbol{R}\|^2`$. Every accepted trial must also
-satisfy the contact and determinant bounds of Section 7.
 
-Plastic deformation, equivalent plastic strain, volumetric plastic strain,
-and hardening variables are committed only after the complete IGA--MPM step
-converges. A rejected trial or rejected time step leaves all accepted
-constitutive history unchanged.
+Here $`\boldsymbol n=\boldsymbol r/d`$ and $`d>0`$ closest separation. Differentiate vector normalization to obtain this normal differential.
 
-### 9. Explicit finite-radius IGA--MPM coupling
-
-The explicit branch treats an MPM particle of radius $`R_p`$ against a NURBS
-surface. With
-
 ```math
-d=\min_{\boldsymbol{\xi}}
-\|\boldsymbol{X}(\boldsymbol{\xi})-\boldsymbol{x}_p\|,
-\qquad
-\delta=R_p-d,
+d\lambda_n=-w_s\varphi^{\prime\prime}(d)\,dd \tag{IMD-3}
 ```
 
-contact is active for $`\delta>0`$. The outward normal acting on the particle is
+Here $`\lambda_n=-w_s\varphi^{\prime}(d)`$ repulsive normal force and $`dd`$ scalar distance differential. Current normal force is not held fixed in fully implicit friction.
 
 ```math
-\boldsymbol{n}
-=\frac{\boldsymbol{x}_p-\boldsymbol{X}(\boldsymbol{\xi}^*)}{d}.
+d\boldsymbol v_t=T_nd\boldsymbol v_{rel}-(d\boldsymbol n\boldsymbol n^T+\boldsymbol n\,d\boldsymbol n^T)\boldsymbol v_{rel} \tag{IMD-4}
 ```
 
-The surface and relative velocities are
+Here $`T_n=\boldsymbol I-\boldsymbol n\boldsymbol n^T`$ current tangent projector. Differentiate both projector and endpoint relative velocity; the latter includes moving closest weights.
 
-```math
-\boldsymbol{v}_s
-=\sum_AR_A(\boldsymbol{\xi}^*)\boldsymbol{v}_A^I,
-\qquad
-\boldsymbol{v}_{rel}=\boldsymbol{v}_p-\boldsymbol{v}_s,
-```
+This produces a generally nonsymmetric force Jacobian. Removing the hats from the lagged potential does not reproduce that physical friction law.
 
-```math
-v_n=\boldsymbol{v}_{rel}\cdot\boldsymbol{n},
-\qquad
-\boldsymbol{v}_t
-=\boldsymbol{v}_{rel}-v_n\boldsymbol{n}.
-```
+### 6. Coupled equilibrium and feasible acceptance
 
-The Linear and Hertz--Mindlin normal/tangential laws, damping, Coulomb return,
-and stored contact energies are defined in the
-[shared DEM contact theory](../physics_model/contact_model/README.md#discrete-contact-kinematics-and-dem-laws).
-Their resultant force on the particle is
+For energy-based bulk models and a frozen friction frame, the summed incremental potential generates the coupled system. Otherwise assemble the actual material/friction force residual and its derivative in the same physical units:
 
 ```math
-\boldsymbol{F}_p
-=f_n\boldsymbol{n}+\boldsymbol{F}_t.
+\Pi=\Pi_I+\Pi_M+\sum_sE_s+D_f \tag{IMBLOCK-5}
 ```
 
-It is transferred to IGA control point $`A`$ as
+Here the first two terms are child incremental potentials and $`D_f`$ lagged friction. This conservative composition has the Newton system below; physical nonassociated material and fully implicit friction instead supply actual residual/Jacobian.
 
 ```math
-\boldsymbol{f}_A^I
-=-R_A(\boldsymbol{\xi}^*)\boldsymbol{F}_p.
+\begin{bmatrix}K_{II}+K_{II}^c&K_{IM}^c\\K_{MI}^c&K_{MM}+K_{MM}^c\end{bmatrix}\begin{bmatrix}\Delta u^I\\\Delta u^M\end{bmatrix}=-\begin{bmatrix}r_I+r_I^c\\r_M+r_M^c\end{bmatrix} \tag{IM-18}
 ```
 
-Partition of unity gives exact linear-momentum balance,
+Here $`K_{II},K_{MM}`$ are bulk/inertial tangents and $`r_I,r_M`$ physical force residuals. This is the simultaneous Newton linearization after imposing child boundary conditions. Nonassociated plasticity may make it nonsymmetric; a projected contact tangent does not remove that constitutive asymmetry.
 
+Assess free-component force balance and use its residual merit for a nonconservative solve. Restrict trial motion by both material domains and point–moving-NURBS ACCD; the latter advances conservatively using a relative-speed bound:
+
 ```math
-\boldsymbol{F}_p+\sum_A\boldsymbol{f}_A^I=\boldsymbol{0}.
+\mathcal M=\tfrac12\|R_{free}\|^2 \tag{IMD-9}
 ```
 
-For the normal force, the moment also cancels exactly:
+Here $`R_{free}`$ actual physical residual restricted to free unknowns. Its directional derivative is $`R_{free}^T(K\boldsymbol p)_{free}`$ using the true constrained direction and physical Jacobian.
 
 ```math
-\boldsymbol{x}_p\times(f_n\boldsymbol{n})
-+\sum_A\boldsymbol{P}_A\times
-[-R_Af_n\boldsymbol{n}]
-=(\boldsymbol{x}_p-\boldsymbol{X}^*)
-\times(f_n\boldsymbol{n})
-=\boldsymbol{0}.
+\eta_{max}=\min(1,\eta_I,\eta_M,\eta_c) \tag{IM-22}
 ```
 
-The corresponding contact power is
+Here $`\eta_I,\eta_M`$ enforce child material admissibility and $`\eta_c`$ point–moving-NURBS ACCD clearance. Positive rational weights bound boundary speed by the largest control-point speed, enabling conservative advancement.
 
 ```math
-\mathcal{P}_c
-=\boldsymbol{F}_p\cdot\boldsymbol{v}_p
-+\sum_A\boldsymbol{f}_A^I\cdot\boldsymbol{v}_A^I
-=\boldsymbol{F}_p\cdot
-(\boldsymbol{v}_p-\boldsymbol{v}_s).
+\Delta\eta=(1-\eta_{keep})(d-d_{min})/L \tag{IMD-10}
 ```
 
-The normal spring stores and returns energy, while dashpots and sliding
-friction dissipate it. Tangential force at a finite lever arm produces the
-couple $`(\boldsymbol{x}_p-\boldsymbol{X}^*)\times\boldsymbol{F}_t`$; exact
-angular-momentum balance would additionally require particle spin or
-rotational surface degrees of freedom.
+Here $`L`$ conservative moving point–control relative-speed bound, $`\eta_{keep}`$ retained-gap fraction and $`\Delta\eta`$ safe increment of normalized line-search motion. Recompute exact closest geometry after each ACCD advance; material feasibility independently keeps every total determinant above its positive limit.
 
-The explicit contact scale suggests the stability estimate
+Recompute closest geometry and trial constitutive response at every feasible trial. A lagged-friction outer iteration must also converge in represented physical motion; accepted plastic history stays fixed until the entire coupled step is accepted.
 
-```math
-\Delta t_c
-\sim\sqrt{\frac{m_{min}}{k_{max}}}.
-```
+### 7. Computational sequence and equation correspondence
 
-The synchronized explicit step must satisfy both this contact restriction and
-the MPM material-wave CFL restriction.
+| Branch / owning stage | Read and evaluate | Write and next consumer |
+| --- | --- | --- |
+| Explicit 1: `step` preparation | `iga.assemble_force` builds the current IGA bulk load; `_prepare_mpm_step` builds current MPM support/state. Contact searches current positive-weight control hulls and the closest problem (IM-1)–(IM-6). | Current basis/sample maps and closest feature, ready for interface force before either child advances. |
+| Explicit 2: `contact.resolve` | Evaluate radius gap (IM-23), normal/target velocity (IMEXP-1)–(IMEXP-2), shared penalty force and reactions (IM-24), with (IM-25) when axisymmetric. | IGA force and MPM sample force. (IMEXP-3)–(IMEXP-4) test the stated moment/work identities; contact history advances once. |
+| Explicit 3: advance | Call MPM `compute`, then IGA `advance`, with the assembled interface forces; enforce the common explicit scale (IMEXP-5). | Both endpoint states and synchronized clocks. Recording occurs after these two advances. |
+| Implicit 1: `begin_implicit_ipc_step` | Snapshot child state. UL MPM rebuilds mass/support/active mapping; TL reuses reference support and remaps motion. Zero trial displacement and establish feasible starting clearance. | Fixed attempted-step interpolation and accepted history; IGA/control and MPM/grid displacement are the two unknown blocks. |
+| Implicit 2: `assemble_monolithic_newton_system` | Recompute closest coordinates, tangents and curvature; evaluate (IM-7)–(IM-13), then (IM-14)–(IM-16), (IMBLOCK-1)–(IMBLOCK-3). Reevaluate material (IMD-5)–(IMD-8), including hoop factor (IM-A2). | One physical residual and all bulk/mixed tangent blocks (IM-18). Optional spectral search projection uses (IM-16a), (IM-16b), (IM-A1), (IM-17). |
+| Implicit 3: feasible Newton trial | Solve the constrained system, apply the same trial fraction to both child fields, restrict by material bounds and moving-NURBS ACCD (IM-22), (IMD-10), then reassemble. | Current accepted nonlinear iterate. Evaluate physical force merit (IMD-9) with the unmodified residual. |
+| Implicit 4: friction / material outer loop | Lagged friction evaluates (IM-19)–(IM-20), refreshes its cache after inner equilibrium, and probes represented motion. Fully implicit friction evaluates endpoint velocity (IMD-1), (IM-21) and derivatives (IMD-2)–(IMD-4) inside each assembly. Selected symmetric material inner solves also refresh their physical predictors. | Continue until force, physical motion, frame/load and any material outer consistency all pass; a small inner correction alone does not pass this stage. |
+| Implicit 5: `accept_implicit_ipc_step` / abort | Recover child endpoint velocity/acceleration, advect MPM particles once, commit constitutive/contact state and synchronized time; an abort restores the snapshot. | Accepted state for recorder and next step. Retries rebuild the attempted-step reference at the revised timestep. |
 
 ## Minimal setup
 

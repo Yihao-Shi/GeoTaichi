@@ -1,3 +1,5 @@
+from src.contact_detection.Capacity import reject_contact_pair_limits, validate_contact_coordination_number
+from src.utils import GlobalVariable
 from src.utils.RuntimeHook import normalize_callbacks
 from src.utils.errors import SimulationStateError
 from types import SimpleNamespace
@@ -70,6 +72,7 @@ class DEMPM(SolverDiagnosticsMixin):
         self.enginer = None
         self.solver = None
         self.recorder = None
+        self._contact_history_pending = False
         self.direct_affine_ipc_model = None
         self.direct_affine_contact = None
         self._direct_affine_output_started = False
@@ -149,12 +152,8 @@ class DEMPM(SolverDiagnosticsMixin):
             reduction=DictIO.get_alternative(solver, "step_retry_reduction", 0.5),
             minimum_timestep=DictIO.get_alternative(solver, "step_retry_minimum_timestep", 0.0),
         )
-        soft_affine_ipc = self.dem.sims.scheme == "LSMPM" and self.dem.sims.lsmpm_soft_rigid_contact == "IPC"
-        direct_affine_ipc = self.is_direct_mpm_affine_ipc()
-        if retry_policy.enabled and not (soft_affine_ipc or direct_affine_ipc):
-            raise ValueError(
-                "DEMPM/CFDEM step retry is available only for monolithic " "Soft-Affine or Direct-MPM--AffineBody IPC"
-            )
+        if retry_policy.enabled and not self.is_direct_mpm_affine_ipc():
+            raise ValueError("DEMPM/CFDEM step retry is available only for Direct MPM--AffineBody IPC")
         self.sims.enable_step_retry = retry_policy.enabled
         self.sims.step_retry_max_retries = retry_policy.maximum_retries
         self.sims.step_retry_reduction = retry_policy.reduction
@@ -167,10 +166,7 @@ class DEMPM(SolverDiagnosticsMixin):
         self.sims.set_adaptive_timestep(DictIO.get_alternative(solver, "AdaptiveStep", False))
         self.sims.set_save_interval(DictIO.get_essential(solver, "SaveInterval"))
         self.sims.set_save_path(DictIO.get_alternative(solver, "SavePath", "OutputData"))
-        mpm_solver = dict(solver)
-        if soft_affine_ipc:
-            mpm_solver["enable_step_retry"] = False
-        self.mpm.set_solver(mpm_solver, log=False)
+        self.mpm.set_solver(solver, log=False)
         dem_solver = dict(solver)
         dem_solver["Timestep"] = self.sims.dem_timestep
         self.dem.set_solver(dem_solver, log=False)
@@ -193,15 +189,13 @@ class DEMPM(SolverDiagnosticsMixin):
         self.sims.set_particle_contact_list_capacity(DictIO.get_alternative(memory, "max_particle_contact_pairs", 0))
         self.sims.set_wall_contact_list_capacity(DictIO.get_alternative(memory, "max_wall_contact_pairs", 0))
         if self.is_direct_mpm_affine_ipc():
-            particles = int(getattr(self.mpm.direct_bodies, "particle_counter", 0))
-            default_pairs = max(1, particles * int(self.sims.body_coordination_number))
-            self.sims.max_point_triangle_pairs = int(
-                DictIO.get_alternative(memory, "max_point_triangle_pairs", default_pairs)
+            reject_contact_pair_limits(
+                memory, "max_point_triangle_pairs", "max_point_edge_pairs", "max_edge_edge_pairs"
             )
-            self.sims.max_point_edge_pairs = int(DictIO.get_alternative(memory, "max_point_edge_pairs", 1))
+            self.sims.contact_coordination_number = validate_contact_coordination_number(
+                DictIO.get_alternative(memory, "contact_coordination_number", 64.0)
+            )
             self.sims.contact_search = str(self.dem.sims.search)
-            if self.sims.max_point_triangle_pairs <= 0 or self.sims.max_point_edge_pairs <= 0:
-                raise ValueError("Direct MPM--AffineBody IPC pair capacities must be positive")
         self.sims.validate_coupling_configuration(self.mpm.sims, self.dem.sims)
         if log:
             self.print_memory_info()
@@ -358,6 +352,8 @@ class DEMPM(SolverDiagnosticsMixin):
             self.dem.sims.set_simulation_time(simulation_time)
             if "Timestep" in kwargs:
                 self.sims.set_timestep(DictIO.get_essential(kwargs, "Timestep"))
+                if self.is_direct_mpm_affine_ipc():
+                    self.sims.set_dem_timestep(DictIO.get_essential(kwargs, "Timestep"))
                 self.mpm.sims.set_timestep(DictIO.get_essential(kwargs, "Timestep"))
                 self.dem.sims.set_timestep(DictIO.get_essential(kwargs, "Timestep"))
             if "CFL" in kwargs:
@@ -410,6 +406,9 @@ class DEMPM(SolverDiagnosticsMixin):
             self.dem.sims.current_time = 1.0 * self.mpm.sims.current_time
             self.sims.current_time = 1.0 * self.mpm.sims.current_time
             self.sims.CurrentTime[None] = self.mpm.sims.current_time
+            self.dem.sims.CurrentTime[None] = self.mpm.sims.current_time
+            self.dem.sims.current_step = self.mpm.sims.current_step
+            self.sims.current_step = self.mpm.sims.current_step
 
     def read_restart(self, file_number, file_path, ppcontact=False, pwcontact=False):
         ppcontact_path = None
@@ -422,16 +421,26 @@ class DEMPM(SolverDiagnosticsMixin):
         self.sims.history_contact_path.update(
             file_number=file_number, ppcontact=ppcontact_path, pwcontact=pwcontact_path
         )
+        self._contact_history_pending = True
 
     def load_history_contact(self):
+        if not self._contact_history_pending:
+            return
         file_number = DictIO.get_alternative(self.sims.history_contact_path, "file_number", 0)
         ppcontact = DictIO.get_alternative(self.sims.history_contact_path, "ppcontact", None)
         pwcontact = DictIO.get_alternative(self.sims.history_contact_path, "pwcontact", None)
 
-        if not ppcontact is None:
-            self.contactor.physpp.restart(self.contactor.neighbor, file_number, ppcontact, True)
-        if not pwcontact is None:
-            self.contactor.physpw.restart(self.contactor.neighbor, file_number, pwcontact, False)
+        time = self.sims.current_time if self.mpm._restart_checkpoint is not None else None
+        particle_count = int(self.mpm.scene.couplingNum[0])
+        if ppcontact is not None:
+            self.contactor.physpp.restart(
+                self.contactor.neighbor, file_number, ppcontact, True, time=time, particle_count=particle_count
+            )
+        if pwcontact is not None:
+            self.contactor.physpw.restart(
+                self.contactor.neighbor, file_number, pwcontact, False, time=time, particle_count=particle_count
+            )
+        self._contact_history_pending = False
 
     def select_save_data(self, particle_particle_contact=False, particle_wall_contact=False):
         self.sims.set_save_data(particle_particle_contact, particle_wall_contact)
@@ -540,7 +549,7 @@ class DEMPM(SolverDiagnosticsMixin):
     def is_direct_mpm_affine_ipc(self):
         return (
             self.dem.sims.scheme == "AffineBody"
-            and self.mpm.sims.is_direct_backend()
+            and self.mpm.sims.uses_particle_input()
             and self.mpm.sims.solver_type == "Implicit"
         )
 
@@ -550,7 +559,7 @@ class DEMPM(SolverDiagnosticsMixin):
             and self.mpm.sims.solver_type == "Implicit"
             and self.mpm.sims.material_type == "Fluid"
             and self.mpm.sims.discretization == "FDM"
-            and not self.mpm.sims.is_direct_backend()
+            and not self.mpm.sims.uses_particle_input()
         )
 
     def _add_incompressible_mpm_affine_essentials(self, **kwargs):
@@ -670,6 +679,7 @@ class DEMPM(SolverDiagnosticsMixin):
             inexact_newton=solver.get("inexact_newton", False),
             force_atol=solver.get("absolute_tolerance", 1.0e-10),
             force_rtol=solver.get("residual_tolerance", 1.0e-8),
+            friction_relaxation=solver.get("friction_relaxation", 1.0),
         )
         direct_mpm.mpm.time = float(self.sims.current_time)
         direct_mpm.mpm.step_count = int(self.sims.current_step)
@@ -690,6 +700,7 @@ class DEMPM(SolverDiagnosticsMixin):
         mpm_solver = direct_mpm.mpm
         affine_engine = self.dem.enginer
         callbacks = normalize_callbacks(DictIO.get_alternative(kwargs, "postprocessing", ()))
+        preintegration = normalize_callbacks(DictIO.get_alternative(kwargs, "preintegration_function", ()))
 
         if not self._direct_affine_output_started:
             direct_mpm.initial_simulation()
@@ -700,9 +711,12 @@ class DEMPM(SolverDiagnosticsMixin):
         target_time = float(self.sims.current_time + self.sims.time)
         nominal_timestep = float(self.sims.delta)
         while self.sims.current_time < target_time - 1.0e-14:
+            nominal_timestep = float(self.sims.delta)
             mpm_solver.dt = min(nominal_timestep, target_time - self.sims.current_time)
 
             def coupled_substep(verbose):
+                for callback in preintegration:
+                    callback(system)
                 direct_mpm.prepare_step_device()
                 result = system.solve_lagged_equilibrium_device(
                     self.dem.sims,
@@ -745,7 +759,7 @@ class DEMPM(SolverDiagnosticsMixin):
         if self.sims.current_time - last_save_time > 0.9 * max(nominal_timestep, 1.0e-14):
             direct_mpm.mpm.record()
             affine_engine._save(self.dem.sims, self.dem.scene)
-        mpm_solver.dt = nominal_timestep
+        mpm_solver.dt = float(self.sims.delta)
         self.mpm.first_run = False
         self.dem.first_run = False
         return {
@@ -775,10 +789,6 @@ class DEMPM(SolverDiagnosticsMixin):
                 self.dem.solver.solve(self.dem.scene)
                 self.dem.first_run = False
                 return
-            if hasattr(self.dem, "is_lsmpm_soft_affine_ipc") and self.dem.is_lsmpm_soft_affine_ipc():
-                self.dem.solver.solve(self.dem.scene)
-                self.dem.first_run = False
-                return
             requested_timestep = float(self.dem.sims.dt[None])
             self.dem.check_critical_timestep()
             actual_timestep = float(self.dem.sims.dt[None])
@@ -802,19 +812,42 @@ class DEMPM(SolverDiagnosticsMixin):
         finally:
             self.dem.sims.set_dem_coupling(original_coupling)
 
-    def run(self, **kwargs):
-        if self.is_dem_lsm_pm_soft_rigid_mode():
-            self.run_dem_lsm_pm_soft_rigid(**kwargs)
-            return
-        if self.is_direct_mpm_affine_ipc():
-            return self.run_direct_mpm_affine_ipc(**kwargs)
-        if self.is_incompressible_mpm_affine_body():
-            return self.run_incompressible_mpm_affine_body(**kwargs)
-        self.add_essentials(**kwargs)
-        self.check_critical_timestep()
-        self.solver.coupling_solver(self.mpm.scene, self.dem.scene)
+    def run(self, *, distributed=False, **kwargs):
+        exchange = None
+        if GlobalVariable.DISTRIBUTED or distributed:
+            from src.mpdem.DistributedLSDEM import DistributedLSDEM
 
-    def check_critical_timestep(self):
+            if DictIO.get_alternative(kwargs, "visualize", False):
+                raise SimulationStateError("distributed MPDEM requires a run without visualization")
+            self.sync_settings()
+            exchange = DistributedLSDEM(self)
+        else:
+            if self.is_dem_lsm_pm_soft_rigid_mode():
+                self.run_dem_lsm_pm_soft_rigid(**kwargs)
+                return
+            if self.is_direct_mpm_affine_ipc():
+                return self.run_direct_mpm_affine_ipc(**kwargs)
+            if self.is_incompressible_mpm_affine_body():
+                return self.run_incompressible_mpm_affine_body(**kwargs)
+        self.add_essentials(**kwargs)
+        if exchange is None:
+            self.check_critical_timestep()
+            self.solver.coupling_solver(self.mpm.scene, self.dem.scene)
+            return
+        self.mpm.enginer.distributed_mpm = exchange
+        self.enginer.distributed = exchange
+        try:
+            restart_dt = self.sims.delta
+            self.check_critical_timestep(exchange.minimum_timestep)
+            if exchange.restart_index is not None and self.sims.delta != restart_dt:
+                raise SimulationStateError("The checkpoint timestep exceeds the current distributed stability limit")
+            self.solver.coupling_solver(self.mpm.scene, self.dem.scene)
+            self.mpm._restart_checkpoint = None
+        finally:
+            self.mpm.enginer.distributed_mpm = None
+            self.enginer.distributed = None
+
+    def check_critical_timestep(self, reduce_timestep=None):
         print("#", " Check Timestep ... ...".ljust(67))
         dem_critical_timestep = self.dem.get_critical_timestep()
         mpm_critical_timestep = (
@@ -840,6 +873,8 @@ class DEMPM(SolverDiagnosticsMixin):
             self.dem.sims.init_delta = self.sims.dem_timestep
         else:
             critical_timestep = min(dem_critical_timestep, mpm_critical_timestep, dempm_critical_timestep)
+            if reduce_timestep is not None:
+                critical_timestep = reduce_timestep(critical_timestep)
             self.sims.update_critical_timestep(self.mpm.sims, self.dem.sims, critical_timestep)
 
     def get_critical_timestep(self):

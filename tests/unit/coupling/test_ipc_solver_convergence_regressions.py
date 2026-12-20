@@ -9,96 +9,7 @@ import src.mpm.config as mpm_config
 from src.igampm.engines.CoupledEngine import Engine as IGAEngine
 from src.linear_solver.BuildTriplet import BuildTriplet
 from src.linear_solver.CoordinateSparseMatrix import CoordinateSparseMatrix
-from src.mpdem.engines.SoftAffineIPCEngine import SoftAffineIPCEngine
-from src.mpdem.engines.SoftAffineIPCOperator import SoftAffineIPCOperator
-from src.mpm.soft_particle.IPCMPM import IPCMPM
-
-
-def _force_settings():
-    return SimpleNamespace(
-        affine_newton_tolerance=1.0e-7,
-        affine_fully_implicit_force_atol=1.0e-12,
-        affine_fully_implicit_force_rtol=1.0e-8,
-        affine_max_newton_iteration=2,
-        affine_max_step=0.0,
-    )
-
-
-@pytest.mark.parametrize("dt", [1.0, 1.0e-2, 1.0e-3])
-@pytest.mark.parametrize("newmark", [(1.0, 0.5, 1.0), (0.5, 0.25, 0.5)])
-def test_soft_affine_force_tolerance_is_invariant_under_timestep_scaling(dt, newmark):
-    physical_residual = 2.0e-7
-    settings = _force_settings()
-    settings.affine_newmark = newmark
-    scale = 2 * newmark[0] * newmark[1] * dt**2
-    target = SoftAffineIPCEngine._fully_implicit_force_target(settings, scale * physical_residual, dt)
-    assert target / scale == pytest.approx(1.0e-12 + 1.0e-8 * physical_residual, rel=1.0e-12, abs=0.0)
-
-
-def test_soft_affine_small_incremental_residual_does_not_skip_newton():
-    engine = SoftAffineIPCEngine()
-    residual = np.array([2.0e-13])
-
-    def solve(*_args):
-        raise RuntimeError("nonconverged force reached linear solve")
-
-    engine.operator = SimpleNamespace(
-        dt=1.0e-3,
-        residual_inf_norm_device=lambda: float(residual[0]),
-        solve_direction_device=solve,
-    )
-    with pytest.raises(RuntimeError, match="nonconverged force reached linear solve"):
-        engine._solve_fully_implicit_newton_device(_force_settings())
-    assert not engine.last_inner_converged
-
-
-@pytest.mark.parametrize("dt", [0.0, float("nan"), float("inf")])
-def test_soft_affine_force_tolerance_rejects_invalid_timestep(dt):
-    with pytest.raises(RuntimeError, match="positive time step"):
-        SoftAffineIPCEngine._fully_implicit_force_target(_force_settings(), 1.0, dt)
-
-
-@pytest.mark.parametrize("direction_norm", [float("nan"), float("inf")])
-def test_soft_affine_device_rejects_nonfinite_newton_correction(direction_norm):
-    engine = SoftAffineIPCEngine()
-    engine.operator = SimpleNamespace(
-        dt=0.01,
-        residual_inf_norm_device=lambda: 1.0,
-        solve_direction_device=lambda sims: {"solution_inf_norm": direction_norm},
-    )
-    with pytest.raises(RuntimeError, match="correction is non-finite"):
-        engine._solve_fully_implicit_newton_device(_force_settings())
-    assert engine.last_inner_failure_reason == "non_finite_direction"
-
-
-def test_soft_affine_applies_small_exact_newton_correction():
-    engine = SoftAffineIPCEngine()
-    residual = np.array([1.0e-10])
-    direction = -residual / 2.0
-    applied = []
-    engine.operator = SimpleNamespace(
-        dt=0.01,
-        affine_dof=1,
-        total_dof=1,
-        max_soft_dof=1,
-        soft_direction=SimpleNamespace(from_numpy=lambda values: None),
-        residual_inf_norm_device=lambda: float(residual[0]),
-        solve_direction_device=lambda sims: {"solution_inf_norm": float(abs(direction[0]))},
-        solve_direction=lambda sims, values: (direction.copy(), np.empty(0), direction.copy()),
-        apply_jacobian=lambda values: 2.0 * values,
-        residual_merit_directional_derivative_device=lambda: float(residual @ (2.0 * direction)),
-    )
-
-    def line_search(*args):
-        applied.append(direction.copy())
-        residual[:] += 2.0 * direction
-        return 1.0, residual.copy()
-
-    engine._fully_implicit_line_search_device = line_search
-    iterations = engine._solve_fully_implicit_newton_device(_force_settings())
-    assert iterations == 1
-    assert len(applied) == 1
-    assert engine.last_inner_converged
+from src.mpm.engines.IPCOperator import IPCOperator
 
 
 def _identity_hash(dimension):
@@ -123,7 +34,7 @@ def test_mpm_fully_implicit_linear_solve_resolves_rhs_below_configured_tolerance
     rhs = ti.field(ti.f64, shape=dimension)
     rhs.fill(scale)
     correction = ti.field(ti.f64, shape=dimension)
-    contact = object.__new__(IPCMPM)
+    contact = object.__new__(IPCOperator)
     contact.friction_mode = "fully_implicit"
     contact.cuda_monolithic_solver = True
     contact.mpm = SimpleNamespace(
@@ -138,31 +49,6 @@ def test_mpm_fully_implicit_linear_solve_resolves_rhs_below_configured_tolerance
     result = contact.solve_current_system()
     assert result["converged"]
     np.testing.assert_allclose(correction.to_numpy(), scale, rtol=1.0e-12, atol=0.0)
-
-
-def test_soft_affine_linear_solve_resolves_small_incremental_force(taichi_runtime):
-    operator = object.__new__(SoftAffineIPCOperator)
-    operator.fully_implicit = True
-    operator.cuda_hot_loop = True
-    operator.profile = False
-    operator.max_dof = operator.total_dof = operator.affine_dof = 3
-    operator.max_soft_dof = 1
-    operator.hash_triplet = _identity_hash(3)
-    operator.global_grad = ti.field(ti.f64, shape=3)
-    operator.global_grad.fill(2.0e-13)
-    operator.soft_direction = ti.field(ti.f64, shape=1)
-    operator.device_status = ti.field(ti.i32, shape=())
-    operator.affine = SimpleNamespace(control_num=1, direction_y=ti.Vector.field(3, ti.f64, shape=1))
-    sims = SimpleNamespace(
-        affine_linear_tolerance=1.0e-9,
-        affine_linear_relative_tolerance=0.0,
-        affine_linear_max_iteration=50,
-        affine_max_step=0.0,
-    )
-    result = operator.solve_direction_device(sims)
-    assert result["converged"]
-    direction = operator.affine.direction_y.to_numpy().ravel()
-    np.testing.assert_allclose(direction, -2.0e-13, rtol=1.0e-12, atol=0.0)
 
 
 @pytest.mark.parametrize("backend", ["HashTriplet", "COO"])

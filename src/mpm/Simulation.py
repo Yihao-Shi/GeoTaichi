@@ -21,13 +21,14 @@ class Simulation(object):
         self.is_2DAxisy = False
         self.axis_offset = 0.0
         self.mode = "Normal"
-        self.mpm_backend = "Native"
+        self.particle_input = False
         self.soft_particle = False
         self.soft_particle_backend = "LevelSetTLMPM"
         self.initialize_soft_particle_options()
         self.ipc_contact = False
         self.ipc_contact_parameters = {}
-        self.direct_static_twophase = False
+        self.static_twophase = False
+        self.mixed = False
         self.domain = [0.0, 0.0, 0.0]
         self.boundary = [0, 0, 0]
         self.gravity = [0.0, 0.0, 0.0]
@@ -36,7 +37,7 @@ class Simulation(object):
         self.alphaPIC = 0.0
         self.velocity_projection_scheme = None
         self.shape_smooth = 0.0
-        self.fbar_fraction = 0.99
+        self.fbar_fraction = 1.0
         self.max_radius = 0.0
         self.coupling = False
         self.neighbor_detection = False
@@ -520,30 +521,18 @@ class Simulation(object):
         )
         return particle_contact_list_length, wall_contact_list_length
 
-    def set_mpm_backend(self, backend="Native"):
-        aliases = {
-            "native": "Native",
-            "geotaichi": "Native",
-            "mpm": "Native",
-            "direct": "Direct",
-            "standalone": "Direct",
-            "classic": "Direct",
-        }
-        key = str(backend).strip().replace(" ", "").lower()
-        if key not in aliases:
-            raise ConfigurationError("Keyword:: /mpm_backend/ must be 'Native' or 'Direct'")
-        self.mpm_backend = aliases[key]
-
-    def is_direct_backend(self):
-        return self.mpm_backend == "Direct"
+    def uses_particle_input(self):
+        return self.particle_input or self.ipc_contact or self.static_twophase
 
     def set_ipc_contact(self, ipc_contact=False, parameters=None):
+        if ipc_contact and self.soft_particle:
+            raise ConfigurationError("MPM soft particles require explicit integration and contact")
         self.ipc_contact = bool(ipc_contact)
         if parameters is not None:
             self.ipc_contact_parameters = dict(parameters)
 
-    def set_direct_static_twophase(self, static_twophase=False):
-        self.direct_static_twophase = bool(static_twophase)
+    def set_static_twophase(self, static_twophase=False):
+        self.static_twophase = bool(static_twophase)
 
     def set_domain(self, domain):
         self.domain = domain
@@ -589,12 +578,14 @@ class Simulation(object):
             raise SimulationStateError(
                 f"KeyWord:: /stabilize: {stabilize}/ is invalid. The valid type are given as follows: {typelist}"
             )
-        self.stabilize = stabilize
+        self.stabilize = "F-Bar Method" if stabilize == "Displacement F-Bar Method" else stabilize
+        GlobalVariable.BBAR = self.stabilize == "B-Bar Method"
+        GlobalVariable.FBAR = self.stabilize == "F-Bar Method"
 
-        if self.stabilize == "B-Bar Method":
-            GlobalVariable.BBAR = True
-        elif self.stabilize == "F-Bar Method":
-            GlobalVariable.FBAR = True
+    def set_fbar_fraction(self, fraction):
+        if not math.isfinite(fraction) or not 0.0 <= fraction <= 1.0:
+            raise ConfigurationError("fbar_fraction must be finite and in [0, 1]")
+        self.fbar_fraction = fraction
 
     def set_pressure_stabilize_technique(self, stabilize):
         typelist = [None, "FIC"]
@@ -730,18 +721,16 @@ class Simulation(object):
 
     def set_moving_least_square(self, mls):
         self.mls = mls
-        if self.mapping == "G2P2G" and self.velocity_projection_scheme != "Affine":
-            self.mls = True
         if mls is True:
             self.set_velocity_projection_scheme("Affine")
 
     def set_mapping_scheme(self, mapping):
-        typelist = ["USL", "USF", "MUSL", "G2P2G"]
+        typelist = ["USL", "USF", "MUSL"]
         if not mapping in typelist:
             raise SimulationStateError(
                 f"KeyWord:: /mapping: {mapping}/ is invalid. The valid type are given as follows: {typelist}"
             )
-        self.mapping = mapping
+        self.mapping = "USF" if self.mode == "Lightweight" else mapping
 
     def set_shape_function(self, shape_function):
         typelist = ["Linear", "SmoothLinear", "GIMP", "QuadBSpline", "CubicBSpline"]
@@ -750,8 +739,6 @@ class Simulation(object):
                 f"KeyWord:: /mapping: {shape_function}/ is invalid. The valid type are given as follows: {typelist}"
             )
         self.shape_function = shape_function
-        if self.mapping == "G2P2G":
-            self.shape_function == "QuadBSpline"
         if self.shape_function == "Linear" or self.shape_function == "SmoothLinear":
             GlobalVariable.SHAPEFUNCTION = 0
         elif self.shape_function == "GIMP":
@@ -1128,23 +1115,62 @@ class Simulation(object):
         raise SimulationStateError(f"{feature} currently requires: {', '.join(requirements)}")
 
     def validate_configuration(self, require_solver_parameters=True):
+        if self.stabilize == "F-Bar Method":
+            if self.solver_type != "Explicit" or self.configuration != "ULMPM" or self.uses_particle_input():
+                self._raise_unsupported("Zhao F-Bar", ["native explicit ULMPM"])
+            self.set_fbar_fraction(self.fbar_fraction)
+        if self.mixed:
+            if (
+                self.solver_type != "Implicit"
+                or self.configuration != "ULMPM"
+                or self.material_type != "Solid"
+                or self.is_2DAxisy
+                or self.ipc_contact
+                or self.static_twophase
+                or self.sparse_grid
+                or self.soft_particle
+                or self.contact_detection
+                or self.coupling
+                or self.stabilize
+                or self.quasi_static
+                or self.mode != "Normal"
+                or self.gauss_number
+                or self.isTHB
+                or self.mls
+                or self.discretization != "FEM"
+                or self.calculate_reaction_force
+                or self.pressure_smoothing
+                or self.strain_smoothing
+                or self.free_surface_detection
+                or self.energy_tracking
+                or self.velocity_projection_scheme not in (None, "Affine")
+            ):
+                raise SimulationStateError(
+                    "Mixed MPM requires standalone Cartesian implicit ULMPM solid Q1-P0 without contact, stabilization, or sparse/adaptive grids"
+                )
+            if self.shape_function not in ("Linear", "SmoothLinear"):
+                raise SimulationStateError("Mixed MPM requires Linear (Q1) velocity shape functions")
+            if require_solver_parameters and self.assemble_type not in ("COO", "HashTriplet"):
+                raise SimulationStateError("Mixed MPM assemble_type must be COO or HashTriplet")
+        if self.soft_particle and self.ipc_contact:
+            raise ConfigurationError("MPM soft particles require explicit integration and contact")
         if self.dimension not in (2, 3):
             raise SimulationStateError("MPM currently supports dimension=2 or dimension=3")
         if self.pressure_stabilize == "FIC" and (
             self.solver_type != "SemiImplicit" or self.material_type != "TwoPhaseSingleLayer"
         ):
             self._raise_unsupported("FIC pressure stabilization", ["SemiImplicit TwoPhaseSingleLayer"])
-        if self.is_direct_backend():
+        if self.uses_particle_input():
             if self.solver_type not in ("Explicit", "Implicit"):
-                self._raise_unsupported("Direct MPM backend", ["solver_type='Explicit' or 'Implicit'"])
+                self._raise_unsupported("Particle-coordinate MPM", ["solver_type='Explicit' or 'Implicit'"])
             if self.configuration not in ("ULMPM", "TLMPM"):
-                self._raise_unsupported("Direct MPM backend", ["configuration='ULMPM' or 'TLMPM'"])
+                self._raise_unsupported("Particle-coordinate MPM", ["configuration='ULMPM' or 'TLMPM'"])
             if self.material_type != "Solid":
-                self._raise_unsupported("Direct MPM backend", ["material_type='Solid'"])
+                self._raise_unsupported("Particle-coordinate MPM", ["material_type='Solid'"])
             if self.soft_particle:
-                self._raise_unsupported("Direct MPM backend", ["soft_particle=False"])
+                self._raise_unsupported("Particle-coordinate MPM", ["soft_particle=False"])
             if self.coupling:
-                self._raise_unsupported("Direct MPM backend", ["coupling=False"])
+                self._raise_unsupported("Particle-coordinate MPM", ["coupling=False"])
             return
         if self.is_2DAxisy and self.dimension != 2:
             self._raise_unsupported("2D axisymmetric MPM", ["dimension=2"])
@@ -1192,6 +1218,24 @@ class Simulation(object):
         if self.mode == "Lightweight":
             if self.configuration != "ULMPM" or self.solver_type != "Explicit":
                 self._raise_unsupported("Lightweight MPM", ["ULMPM", "solver_type='Explicit'"])
+            if self.stabilize == "B-Bar Method" and self.shape_function not in ("Linear", "SmoothLinear", "GIMP"):
+                self._raise_unsupported("Lightweight B-Bar", ["Linear, SmoothLinear, or GIMP"])
+            if self.is_2DAxisy:
+                requirements = []
+                if self.axis_offset != 0.0:
+                    requirements.append("axis_offset=0")
+                if self.mls:
+                    requirements.append("moving_least_square=False")
+                if self.gauss_number > 0 or self.isTHB:
+                    requirements.append("gauss_number=0 and set_THB=False")
+                if self.contact_detection not in (None, False, "MPMContact"):
+                    requirements.append("MPMContact or no contact")
+                if getattr(self, "ptraction_method", "Stable") != "Stable":
+                    requirements.append("Stable particle traction")
+                if self.xpbc or self.ypbc:
+                    requirements.append("non-periodic boundaries")
+                if requirements:
+                    self._raise_unsupported("Axisymmetric Lightweight MPM", requirements)
 
         if self.sparse_grid:
             if self.sparse_grid_backend != "BlockScan":
@@ -1205,10 +1249,35 @@ class Simulation(object):
                 )
             if self.solver_type == "Implicit" and self.material_type != "Solid":
                 self._raise_unsupported("Implicit BlockScan sparse_grid", ["material_type='Solid'"])
-            if self.mode != "Normal":
-                self._raise_unsupported("BlockScan sparse_grid", ["mode='Normal'"])
-            if self.mapping == "G2P2G" and self.velocity_projection_scheme != "Affine":
-                self._raise_unsupported("BlockScan sparse_grid", ["mapping='USL', 'USF', or 'MUSL'"])
+            if self.mode == "Lightweight":
+                if self.material_type != "Solid" or self.shape_function not in (
+                    "Linear",
+                    "GIMP",
+                    "QuadBSpline",
+                    "CubicBSpline",
+                ):
+                    self._raise_unsupported(
+                        "Lightweight BlockScan sparse_grid",
+                        ["material_type='Solid'", "Linear, GIMP, QuadBSpline, or CubicBSpline"],
+                    )
+                if (
+                    self.free_surface_detection
+                    or self.pressure_smoothing
+                    or self.strain_smoothing
+                    or self.ptraction_method == "Virtual"
+                    or (not self.is_2DAxisy and self.nptraction > 0)
+                ):
+                    self._raise_unsupported(
+                        "Lightweight BlockScan sparse_grid",
+                        [
+                            "free_surface_detection=False",
+                            "pressure_smoothing=False",
+                            "strain_smoothing=False",
+                            "Stable axisymmetric particle traction or max_particle_traction_constraint=0",
+                        ],
+                    )
+            elif self.mode != "Normal":
+                self._raise_unsupported("BlockScan sparse_grid", ["mode='Normal' or 'Lightweight'"])
             if self.coupling not in (False, "Lagrangian"):
                 self._raise_unsupported(
                     "BlockScan sparse_grid",
@@ -1218,8 +1287,6 @@ class Simulation(object):
                 self._raise_unsupported("BlockScan sparse_grid", ["moving_least_square=False"])
             if self.gauss_number > 0:
                 self._raise_unsupported("BlockScan sparse_grid", ["gauss_number=0"])
-            if self.stabilize == "Displacement F-Bar Method":
-                self._raise_unsupported("BlockScan sparse_grid", ["stabilize=None, 'B-Bar Method', or 'F-Bar Method'"])
             if self.isTHB:
                 self._raise_unsupported("BlockScan sparse_grid", ["set_THB=False"])
             # Contact and axisymmetry are checked when the adaptive/regular element is known.
@@ -1248,7 +1315,7 @@ class Simulation(object):
             if self.material_type == "TwoPhaseSingleLayer":
                 if self.is_2DAxisy:
                     self._raise_unsupported("Explicit TwoPhaseSingleLayer", ["Cartesian 2D or 3D"])
-                if self.stabilize in ("F-Bar Method", "Displacement F-Bar Method"):
+                if self.stabilize == "F-Bar Method":
                     self._raise_unsupported("Explicit TwoPhaseSingleLayer", ["stabilize=None, or 2D B-Bar Method"])
                 if self.dimension == 3 and self.stabilize == "B-Bar Method":
                     self._raise_unsupported("3D Explicit TwoPhaseSingleLayer", ["stabilize=None"])

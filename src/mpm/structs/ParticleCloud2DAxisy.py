@@ -15,6 +15,7 @@ class ParticleCloud2DAxisy:  # memory usage: 108B
     active: ti.u8
     m: real
     vol: real
+    fbar_volume_change: real  # cumulative Jbar - 1
     x: vec2f
     v: vec2f
     stress: vec6f
@@ -44,6 +45,7 @@ class ParticleCloud2DAxisy:  # memory usage: 108B
         self.x = float(position)
         self.v = float(velocity)
         self.vol = float(volume)
+        self.fbar_volume_change = 0.0
         self.stress = float(stress)
         self.velocity_gradient = float(velocity_gradient)
         self.fix_v = ti.cast(fix_v, ti.u8)
@@ -55,6 +57,7 @@ class ParticleCloud2DAxisy:  # memory usage: 108B
         self.bodyID = ti.u8(body_id)
         self.materialID = ti.u8(material_id)
         self.vol = float(position[0] * particle_volume)
+        self.fbar_volume_change = 0.0
         self.m = float(position[0] * particle_volume * density)
         self.x = float(position)
         self.v = init_v

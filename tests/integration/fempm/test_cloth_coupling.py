@@ -46,7 +46,6 @@ def test_implicit_ipc_accepts_cloth_surface(tmp_path, mpm_material, inexact):
     mpm = MPM(log=False)
     mpm.set_configuration(
         dimension=3,
-        mpm_backend="Direct",
         solver_type="Implicit",
         configuration="ULMPM",
         domain=[1.0, 1.0, 1.0],
@@ -95,9 +94,7 @@ def test_implicit_ipc_accepts_cloth_surface(tmp_path, mpm_material, inexact):
     coupling.memory_allocate(
         {
             "max_particle_number": 1,
-            "max_contact_pairs": 64,
-            "max_point_triangle_pairs": 64,
-            "max_point_edge_pairs": 64,
+            "contact_coordination_number": 64 / len(coupling.surface_faces),
         },
         log=False,
     )

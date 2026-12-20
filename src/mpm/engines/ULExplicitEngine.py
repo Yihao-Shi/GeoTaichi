@@ -4,13 +4,17 @@ from src.mpm.engines.EngineKernel import *
 from src.mpm.SceneManager import SceneManager
 from src.mpm.Simulation import Simulation
 from src.mpm.SpatialHashGrid import SpatialHashGrid
+from src.utils.errors import SimulationStateError
 from src.utils.linalg import no_operation
 
 
 @ti.data_oriented
 class ULExplicitEngine(Engine):
-    def __init__(self, sims) -> None:
-        self.input_layer = 0
+    def __init__(self, sims, particle_scene=None) -> None:
+        if particle_scene is not None:
+            Engine.__init__(self, sims, particle_scene)
+            self.manage_particle_functions(sims)
+            return
         self.compute = None
         self.compute_stress_strains = None
         self.bulid_neighbor_list = None
@@ -38,7 +42,44 @@ class ULExplicitEngine(Engine):
         self.update_adaptive_grid = no_operation
         super().__init__(sims)
 
+    def reset_grid_message(self, scene: SceneManager):
+        if self.distributed_mpm is None:
+            super().reset_grid_message(scene)
+        else:
+            # Forces at zero-mass nodes must not enter the next collective.
+            scene.node.fill(0)
+
+    def calculate_interpolations(self, sims: Simulation, scene: SceneManager):
+        if self.distributed_mpm is not None and sims.is_2DAxisy:
+            self.check_axisymmetric_radii(scene)
+        super().calculate_interpolations(sims, scene)
+
+    def map_nodal_kinematics(self, sims: Simulation, scene: SceneManager):
+        self.compute_nodal_kinematic(sims, scene)
+        if self.distributed_mpm is not None:
+            if sims.configuration == "TLMPM":
+                self.distributed_mpm.sum_field(scene.node.momentum)
+            else:
+                self.distributed_mpm.reduce_grid(force=False)
+        self.compute_grid_velcity(sims, scene)
+
+    def apply_grid_loads(self, sims: Simulation, scene: SceneManager):
+        self.apply_particle_traction_constraints(sims, scene)
+        if self.distributed_mpm is not None:
+            self.distributed_mpm.reduce_grid(force=True)
+        self.apply_traction_constraints(sims, scene)
+        self.apply_absorbing_constraints(sims, scene)
+
+    def adaptive_timestep(self, sims: Simulation, scene: SceneManager):
+        if self.distributed_mpm is None:
+            super().adaptive_timestep(sims, scene)
+        elif sims.adaptive_timestep > 0 and sims.current_step % sims.adaptive_timestep == 0:
+            min_dt = self.distributed_mpm.minimum_timestep(scene.adaptive_timestep(sims))
+            sims.set_timestep(min(sims.init_delta, sims.CFL * min_dt))
+
     def choose_boundary_constraints(self, sims: Simulation, scene: SceneManager):
+        if getattr(self, "particle_scene", None) is not None:
+            return
         super().choose_boundary_constraints(sims, scene)
         if getattr(scene.element, "adaptive", False):
             if hasattr(scene.element, "configure_penalty_scale"):
@@ -69,6 +110,8 @@ class ULExplicitEngine(Engine):
             scene.element.dshape_fn,
             scene.element.node_size,
         )
+        if self.distributed_mpm is not None:
+            self.distributed_mpm.sum_field(scene.node.grad_domain)
 
     def calculate_precontact(self, sims: Simulation, scene: SceneManager):
         kernel_calc_contact_normal(
@@ -81,6 +124,8 @@ class ULExplicitEngine(Engine):
             scene.element.dshape_fn,
             scene.element.node_size,
         )
+        if self.distributed_mpm is not None:
+            self.distributed_mpm.sum_field(scene.node.grad_domain)
 
     def compute_geocontact_force(self, sims: Simulation, scene: SceneManager):
         kernel_calc_contact_displacement(
@@ -95,6 +140,8 @@ class ULExplicitEngine(Engine):
             scene.element.node_size,
             scene.element,
         )
+        if self.distributed_mpm is not None:
+            self.distributed_mpm.sum_field(scene.node.contact_pos)
         kernel_calc_geocontact(
             scene.mass_cut_off,
             scene.contact.friction,
@@ -135,6 +182,8 @@ class ULExplicitEngine(Engine):
                 scene.node,
                 scene.element,
             )
+        if self.distributed_mpm is not None:
+            self.distributed_mpm.sum_field(scene.node.contact_force)
         kernel_move_contact_polygon(scene.contact.polygon_vertices, scene.contact.velocity, sims.dt)
         self.apply_contact_velocity_constraints(sims, scene)
         self.apply_contact_reflection_constraints(sims, scene)
@@ -150,6 +199,15 @@ class ULExplicitEngine(Engine):
 
     def compute_grid_velcity(self, sims: Simulation, scene: SceneManager):
         kernel_compute_grid_velocity(scene.mass_cut_off, scene.node)
+        velocity_old = getattr(scene, "grid_velocity_old", None)
+        if velocity_old is not None and sims.alphaPIC < 1.0:
+            kernel_save_grid_velocity(scene.node, velocity_old)
+
+    def prepare_flip_acceleration(self, sims: Simulation, scene: SceneManager):
+        velocity_old = getattr(scene, "grid_velocity_old", None)
+        if velocity_old is not None and sims.alphaPIC < 1.0:
+            # FLIP includes the net impulse from forces, contact and prescribed velocities.
+            kernel_update_flip_acceleration(scene.node, velocity_old, sims.dt)
 
     def compute_stress_strain(self, sims: Simulation, scene: SceneManager):
         for material_id in range(scene.material.mapping.shape[0] - 1):
@@ -179,97 +237,7 @@ class ULExplicitEngine(Engine):
                 scene.material.stateVars,
             )
 
-    def compute_stress_strain_velocity_projection_2d(self, sims: Simulation, scene: SceneManager):
-        scene.node.vol.fill(0)
-        scene.node.jacobian.fill(0)
-        scene.node.pressure.fill(0)
-        scene.element.calc_shape_fn_spline_lower_order(scene.particleNum, scene.particle)
-        kernel_dilatational_velocity_p2g(
-            scene.element.grid_nodes_lower_order,
-            int(scene.particleNum[0]),
-            scene.element.gnum,
-            scene.node,
-            scene.particle,
-            scene.element.LnID,
-            scene.element.shape_fn,
-            scene.element.node_size,
-        )
-        kernel_grid_jacobian(scene.volume_cut_off, scene.is_rigid, scene.node)
-        for material_id in range(scene.material.mapping.shape[0] - 1):
-            start_index = scene.material.mapping[material_id]
-            end_index = scene.material.mapping[material_id + 1]
-            kernel_gradient_velocity_projection_correction_2d(
-                scene.element.grid_nodes_lower_order,
-                start_index,
-                end_index,
-                scene.element.gnum,
-                scene.node,
-                scene.particle,
-                scene.material.materialID,
-                scene.element.LnID,
-                scene.element.shape_fn,
-                scene.element.node_size,
-                scene.material.matProps[material_id + 1],
-                scene.material.stateVars,
-                sims.dt,
-            )
-        kernel_grid_pressure_volume(scene.volume_cut_off, scene.is_rigid, scene.node)
-        kernel_pressure_correction(
-            scene.element.grid_nodes_lower_order,
-            int(scene.particleNum[0]),
-            scene.node,
-            scene.particle,
-            scene.element.LnID,
-            scene.element.shape_fn,
-            scene.element.node_size,
-        )
-
-    def compute_stress_strain_velocity_projection(self, sims: Simulation, scene: SceneManager):
-        scene.node.vol.fill(0)
-        scene.node.jacobian.fill(0)
-        scene.node.pressure.fill(0)
-        scene.element.calc_shape_fn_spline_lower_order(scene.particleNum, scene.particle)
-        kernel_dilatational_velocity_p2g(
-            scene.element.grid_nodes_lower_order,
-            int(scene.particleNum[0]),
-            scene.element.gnum,
-            scene.node,
-            scene.particle,
-            scene.element.LnID,
-            scene.element.shape_fn,
-            scene.element.node_size,
-        )
-        kernel_grid_jacobian(scene.volume_cut_off, scene.is_rigid, scene.node)
-        for material_id in range(scene.material.mapping.shape[0] - 1):
-            start_index = scene.material.mapping[material_id]
-            end_index = scene.material.mapping[material_id + 1]
-            kernel_gradient_velocity_projection_correction(
-                scene.element.grid_nodes_lower_order,
-                start_index,
-                end_index,
-                scene.element.gnum,
-                scene.node,
-                scene.particle,
-                scene.material.materialID,
-                scene.element.LnID,
-                scene.element.shape_fn,
-                scene.element.node_size,
-                scene.material.matProps[material_id + 1],
-                scene.material.stateVars,
-                sims.dt,
-            )
-        kernel_grid_pressure_volume(scene.volume_cut_off, scene.is_rigid, scene.node)
-        kernel_pressure_correction(
-            scene.element.grid_nodes_lower_order,
-            int(scene.particleNum[0]),
-            scene.node,
-            scene.particle,
-            scene.element.LnID,
-            scene.element.shape_fn,
-            scene.element.node_size,
-        )
-
-    def update_velocity_gradient_2d(self, sims: Simulation, scene: SceneManager):
+    def update_velocity_gradient_2d(self, sims: Simulation, scene: SceneManager, update_volume=True):
         for material_id in range(scene.material.mapping.shape[0] - 1):
             start_index = scene.material.mapping[material_id]
             end_index = scene.material.mapping[material_id + 1]
@@ -286,9 +254,10 @@ class ULExplicitEngine(Engine):
                 scene.element.LnID,
                 scene.element.dshape_fn,
                 scene.element.node_size,
+                update_volume,
             )
 
-    def update_velocity_gradient(self, sims: Simulation, scene: SceneManager):
+    def update_velocity_gradient(self, sims: Simulation, scene: SceneManager, update_volume=True):
         for material_id in range(scene.material.mapping.shape[0] - 1):
             start_index = scene.material.mapping[material_id]
             end_index = scene.material.mapping[material_id + 1]
@@ -305,6 +274,7 @@ class ULExplicitEngine(Engine):
                 scene.element.LnID,
                 scene.element.dshape_fn,
                 scene.element.node_size,
+                update_volume,
             )
 
     def update_velocity_gradient_bbar_2d(self, sims: Simulation, scene: SceneManager):
@@ -347,7 +317,7 @@ class ULExplicitEngine(Engine):
                 scene.element.node_size,
             )
 
-    def update_velocity_gradient_axisy_2d(self, sims: Simulation, scene: SceneManager):
+    def update_velocity_gradient_axisy_2d(self, sims: Simulation, scene: SceneManager, update_volume=True):
         for material_id in range(scene.material.mapping.shape[0] - 1):
             start_index = scene.material.mapping[material_id]
             end_index = scene.material.mapping[material_id + 1]
@@ -365,6 +335,7 @@ class ULExplicitEngine(Engine):
                 scene.element.shape_fn,
                 scene.element.dshape_fn,
                 scene.element.node_size,
+                update_volume,
             )
 
     def update_velocity_gradient_bbar_axisy_2d(self, sims: Simulation, scene: SceneManager):
@@ -481,6 +452,7 @@ class ULExplicitEngine(Engine):
             scene.node,
             scene.particle,
             scene.element.LnID,
+            scene.element.shape_fn,
             scene.element.node_size,
         )
 
@@ -495,6 +467,7 @@ class ULExplicitEngine(Engine):
             scene.node,
             scene.particle,
             scene.element.LnID,
+            scene.element.shape_fn,
             scene.element.node_size,
         )
 
@@ -514,6 +487,8 @@ class ULExplicitEngine(Engine):
         kernel_volume_p2c(
             scene.element.cnum, scene.element.igrid_size, int(scene.particleNum[0]), scene.element.cell, scene.particle
         )
+        if self.distributed_mpm is not None:
+            self.distributed_mpm.sum_field(scene.element.cell.volume)
         kernel_find_valid_element(scene.element.cell_volume, scene.element.cell)
         kernel_sum_cell_stress(
             sims.gauss_number,
@@ -525,22 +500,27 @@ class ULExplicitEngine(Engine):
             scene.element.cell,
             scene.element.gauss_cell,
         )
+        if self.distributed_mpm is not None:
+            self.distributed_mpm.sum_field(scene.element.gauss_cell.vol)
+            self.distributed_mpm.sum_field(scene.element.gauss_cell.stress)
         kernel_compute_gauss_average_stress(
             sims.gauss_number, scene.volume_cut_off, scene.element.cell, scene.element.gauss_cell
         )
         kernel_average_pressure(sims.gauss_number, scene.element.cell, scene.element.gauss_cell)
-        kernel_internal_force_on_gauss_point_p2g(
-            sims.gauss_number,
-            scene.element.cnum,
-            scene.element.gnum,
-            scene.element.grid_size,
-            scene.element.igrid_size,
-            scene.node,
-            scene.element.cell,
-            scene.element.gauss_cell,
-            scene.element.gauss_point.gpcoords,
-            scene.element.gauss_point.weight,
-        )
+        # The global Gauss integral must enter the force sum only once.
+        if self.distributed_mpm is None or self.distributed_mpm.dist.get_rank() == 0:
+            kernel_internal_force_on_gauss_point_p2g(
+                sims.gauss_number,
+                scene.element.cnum,
+                scene.element.gnum,
+                scene.element.grid_size,
+                scene.element.igrid_size,
+                scene.node,
+                scene.element.cell,
+                scene.element.gauss_cell,
+                scene.element.gauss_point.gpcoords,
+                scene.element.gauss_point.weight,
+            )
         kernel_internal_force_on_material_point_p2g(
             scene.element.cnum,
             scene.element.gnum,
@@ -568,6 +548,8 @@ class ULExplicitEngine(Engine):
         kernel_volume_p2c_2d(
             scene.element.cnum, scene.element.igrid_size, int(scene.particleNum[0]), scene.element.cell, scene.particle
         )
+        if self.distributed_mpm is not None:
+            self.distributed_mpm.sum_field(scene.element.cell.volume)
         kernel_find_valid_element(scene.element.cell_volume, scene.element.cell)
         kernel_sum_cell_stress_2d(
             sims.gauss_number,
@@ -579,22 +561,27 @@ class ULExplicitEngine(Engine):
             scene.element.cell,
             scene.element.gauss_cell,
         )
+        if self.distributed_mpm is not None:
+            self.distributed_mpm.sum_field(scene.element.gauss_cell.vol)
+            self.distributed_mpm.sum_field(scene.element.gauss_cell.stress)
         kernel_compute_gauss_average_stress_2d(
             sims.gauss_number, scene.volume_cut_off, scene.element.cell, scene.element.gauss_cell
         )
         kernel_average_pressure_2d(sims.gauss_number, scene.element.cell, scene.element.gauss_cell)
-        kernel_internal_force_on_gauss_point_p2g_2d(
-            sims.gauss_number,
-            scene.element.cnum,
-            scene.element.gnum,
-            scene.element.grid_size,
-            scene.element.igrid_size,
-            scene.node,
-            scene.element.cell,
-            scene.element.gauss_cell,
-            scene.element.gauss_point.gpcoords,
-            scene.element.gauss_point.weight,
-        )
+        # The global Gauss integral must enter the force sum only once.
+        if self.distributed_mpm is None or self.distributed_mpm.dist.get_rank() == 0:
+            kernel_internal_force_on_gauss_point_p2g_2d(
+                sims.gauss_number,
+                scene.element.cnum,
+                scene.element.gnum,
+                scene.element.grid_size,
+                scene.element.igrid_size,
+                scene.node,
+                scene.element.cell,
+                scene.element.gauss_cell,
+                scene.element.gauss_point.gpcoords,
+                scene.element.gauss_point.weight,
+            )
         kernel_internal_force_on_material_point_p2g_2d(
             scene.element.cnum,
             scene.element.gnum,
@@ -796,6 +783,7 @@ class ULExplicitEngine(Engine):
             sims.timer.end("Adaptive grid")
 
     def compute_particle_kinematics(self, sims: Simulation, scene: SceneManager):
+        self.prepare_flip_acceleration(sims, scene)
         kernel_kinemaitc_g2p(
             scene.element.grid_nodes,
             sims.alphaPIC,
@@ -820,8 +808,13 @@ class ULExplicitEngine(Engine):
             scene.element.shape_fn,
             scene.element.node_size,
         )
+        if self.distributed_mpm is not None:
+            self.distributed_mpm.sum_field(scene.node.momentum)
 
     def pre_calculation(self, sims: Simulation, scene: SceneManager, neighbor: SpatialHashGrid):
+        if getattr(self, "particle_scene", None) is not None:
+            scene.initial_simulation()
+            return
         scene.element.calculate_characteristic_length(sims, int(scene.particleNum[0]), scene.particle, scene.psize)
         if sims.neighbor_detection:
             scene.check_in_domain(sims)
@@ -840,14 +833,11 @@ class ULExplicitEngine(Engine):
         self.calculate_interpolation(sims, scene)
         sims.timer.end("Shape function")
         sims.timer.begin("P2G")
-        self.compute_nodal_kinematic(sims, scene)
-        self.compute_grid_velcity(sims, scene)
+        self.map_nodal_kinematics(sims, scene)
         self.compute_forces(sims, scene)
         sims.timer.end("P2G")
         sims.timer.begin("Traction boundary")
-        self.apply_particle_traction_constraints(sims, scene)
-        self.apply_traction_constraints(sims, scene)
-        self.apply_absorbing_constraints(sims, scene)
+        self.apply_grid_loads(sims, scene)
         sims.timer.end("Traction boundary")
         sims.timer.begin("Grid kinematic")
         self.compute_grid_kinematic(sims, scene)
@@ -879,14 +869,11 @@ class ULExplicitEngine(Engine):
         self.calculate_interpolation(sims, scene)
         sims.timer.end("Shape function")
         sims.timer.begin("P2G")
-        self.compute_nodal_kinematic(sims, scene)
-        self.compute_grid_velcity(sims, scene)
+        self.map_nodal_kinematics(sims, scene)
         self.compute_forces(sims, scene)
         sims.timer.end("P2G")
         sims.timer.begin("Traction boundary")
-        self.apply_particle_traction_constraints(sims, scene)
-        self.apply_traction_constraints(sims, scene)
-        self.apply_absorbing_constraints(sims, scene)
+        self.apply_grid_loads(sims, scene)
         sims.timer.end("Traction boundary")
         sims.timer.begin("Grid kinematic")
         self.compute_grid_kinematic(sims, scene)
@@ -902,8 +889,6 @@ class ULExplicitEngine(Engine):
         self.compute_velocity_gradient(sims, scene)
         self.compute_stress_strains(sims, scene)
         # Save the transfer matrix from final grid velocities before G2P moves the particles.
-        if sims.stabilize == "Displacement F-Bar Method":
-            self.calculate_interpolation(sims, scene)
         self.compute_affine_velocity_gradient(sims, scene)
         sims.timer.end("Stress update")
         sims.timer.begin("G2P")
@@ -919,8 +904,7 @@ class ULExplicitEngine(Engine):
         self.calculate_interpolation(sims, scene)
         sims.timer.end("Shape function")
         sims.timer.begin("P2G-1")
-        self.compute_nodal_kinematic(sims, scene)
-        self.compute_grid_velcity(sims, scene)
+        self.map_nodal_kinematics(sims, scene)
         self.apply_dirichlet_constraints(sims, scene)
         self.apply_adaptive_velocity_constraints(sims, scene)
         self.apply_dirichlet_constraints(sims, scene)
@@ -937,9 +921,7 @@ class ULExplicitEngine(Engine):
         self.compute_forces(sims, scene)
         sims.timer.end("P2G-2")
         sims.timer.begin("Traction boundary")
-        self.apply_particle_traction_constraints(sims, scene)
-        self.apply_traction_constraints(sims, scene)
-        self.apply_absorbing_constraints(sims, scene)
+        self.apply_grid_loads(sims, scene)
         sims.timer.end("Traction boundary")
         sims.timer.begin("Grid kinematic")
         self.compute_grid_kinematic(sims, scene)
@@ -961,14 +943,11 @@ class ULExplicitEngine(Engine):
         self.calculate_interpolation(sims, scene)
         sims.timer.end("Shape function")
         sims.timer.begin("P2G")
-        self.compute_nodal_kinematic(sims, scene)
-        self.compute_grid_velcity(sims, scene)
+        self.map_nodal_kinematics(sims, scene)
         self.compute_forces(sims, scene)
         sims.timer.end("P2G")
         sims.timer.begin("Traction boundary")
-        self.apply_particle_traction_constraints(sims, scene)
-        self.apply_traction_constraints(sims, scene)
-        self.apply_absorbing_constraints(sims, scene)
+        self.apply_grid_loads(sims, scene)
         sims.timer.end("Traction boundary")
         sims.timer.begin("Grid kinematic")
         self.compute_grid_kinematic(sims, scene)
@@ -1018,33 +997,24 @@ class ULExplicitEngine(Engine):
         self.compute_velocity_gradient(sims, scene)
         self.compute_particle_kinematic(sims, scene)
 
-    def g2p2g(self, sims: Simulation, scene: SceneManager, neighbor: SpatialHashGrid):
-        self.output_layer = 1 - self.input_layer
-        g2p2g(
-            scene.element.grid_nodes,
-            int(scene.particleNum[0]),
-            scene.element.grid_size,
-            scene.element.igrid_size,
-            sims.gravity,
-            sims.dt,
-            scene.node[self.output_layer],
-            scene.node[self.input_layer],
-            scene.particle,
-            scene.element.LnID,
-            scene.element.shape_fn,
-            scene.element.node_size,
-            scene.material.matProps,
-            scene.material.stateVars,
-            neighbor.sorted.object_list,
-        )
-        self.compute_grid_kinematic(sims, scene)
-        self.apply_kinematic_constraints(sims, scene)
-        self.input_layer = self.output_layer
+    def check_axisymmetric_radii(self, scene: SceneManager):
+        invalid_radius = lightweight_has_invalid_radius(int(scene.particleNum[0]), scene.particle)
+        if self.distributed_mpm is not None:
+            invalid_radius = self.distributed_mpm.any_invalid_radius(invalid_radius)
+        if invalid_radius:
+            raise SimulationStateError("Axisymmetric MPM requires finite positive particle radii.")
 
     def lightweight(self, sims: Simulation, scene: SceneManager, neighbor: SpatialHashGrid):
-        sims.timer.begin("P2G")
-        lightweight_p2g(
-            int(scene.particleNum[0]),
+        axisymmetric = sims.is_2DAxisy
+        particle_num = int(scene.particleNum[0])
+        if axisymmetric:
+            self.check_axisymmetric_radii(scene)
+        if scene.sparse_grid is not None:
+            sims.timer.begin("Shape function")
+            scene.sparse_grid.rebuild_lightweight(particle_num, scene.element, scene.particle)
+            sims.timer.end("Shape function")
+        transfer = (
+            particle_num,
             scene.element.gnum,
             scene.element.grid_size,
             scene.element.igrid_size,
@@ -1053,25 +1023,20 @@ class ULExplicitEngine(Engine):
             scene.element.boundary_type,
             scene.node,
             scene.particle,
+            scene.sparse_grid,
+            axisymmetric,
+            axisymmetric and sims.contact_detection == "MPMContact",
         )
-        sims.timer.end("P2G")
-        sims.timer.begin("Traction boundary")
-        self.apply_particle_traction_constraints(sims, scene)
-        self.apply_traction_constraints(sims, scene)
-        self.apply_absorbing_constraints(sims, scene)
-        sims.timer.end("Traction boundary")
-        sims.timer.begin("Grid kinematic")
-        lightweight_grid_operation(scene.mass_cut_off, sims.background_damping, scene.node, sims.dt)
-        sims.timer.end("Grid kinematic")
-        sims.timer.begin("Contact & Kinematic boundary")
-        self.pre_contact_calculate(sims, scene)
-        self.apply_kinematic_constraints(sims, scene)
-        self.compute_contact_force_(sims, scene)
-        sims.timer.end("Contact & Kinematic boundary")
-        sims.timer.begin("G2P")
-        lightweight_g2p(
-            int(scene.particleNum[0]),
-            sims.alphaPIC,
+        sims.timer.begin("P2G-1")
+        lightweight_p2g(*transfer, False)
+        if self.distributed_mpm is not None:
+            self.distributed_mpm.reduce_grid(force=False)
+        self.compute_grid_velcity(sims, scene)
+        self.apply_dirichlet_constraints(sims, scene)
+        sims.timer.end("P2G-1")
+        sims.timer.begin("Stress update")
+        lightweight_update_stress(
+            particle_num,
             scene.mass_cut_off,
             sims.fbar_fraction,
             scene.element.gnum,
@@ -1082,10 +1047,94 @@ class ULExplicitEngine(Engine):
             scene.element.boundary_type,
             scene.node,
             scene.particle,
+            scene.sparse_grid,
             scene.material.matProps,
             scene.material.stateVars,
+            axisymmetric,
+            scene.is_rigid,
+            scene.fbar_error,
+        )
+        if sims.stabilize == "F-Bar Method" and scene.fbar_error[None]:
+            raise SimulationStateError(
+                "F-Bar encountered a nonpositive/nonfinite Jacobian, volume or unsupported particle"
+            )
+        sims.timer.end("Stress update")
+        sims.timer.begin("P2G-2")
+        lightweight_p2g(*transfer, True)
+        sims.timer.end("P2G-2")
+        sims.timer.begin("Traction boundary")
+        self.apply_grid_loads(sims, scene)
+        sims.timer.end("Traction boundary")
+        sims.timer.begin("Grid kinematic")
+        self.compute_grid_kinematic(sims, scene)
+        sims.timer.end("Grid kinematic")
+        sims.timer.begin("Contact & Kinematic boundary")
+        if not axisymmetric:
+            self.pre_contact_calculate(sims, scene)
+        self.apply_kinematic_constraints(sims, scene)
+        self.apply_dirichlet_constraints(sims, scene)
+        self.compute_contact_force_(sims, scene)
+        sims.timer.end("Contact & Kinematic boundary")
+        sims.timer.begin("G2P")
+        self.prepare_flip_acceleration(sims, scene)
+        lightweight_g2p(
+            particle_num,
+            sims.alphaPIC,
+            scene.element.gnum,
+            scene.element.grid_size,
+            scene.element.igrid_size,
+            sims.dt,
+            scene.element.calLength,
+            scene.element.boundary_type,
+            scene.node,
+            scene.particle,
+            scene.sparse_grid,
+            axisymmetric,
         )
         sims.timer.end("G2P")
 
     def test(self, sims: Simulation, scene: SceneManager, neighbor: SpatialHashGrid):
         pass
+
+    def manage_particle_functions(self, sims):
+        self.reset_grid_messages = lambda scene: scene.grid_reset()
+        self.calculate_interpolation = (
+            (lambda sims, scene: scene.compute_shapefn()) if sims.configuration == "ULMPM" else no_operation
+        )
+        self.compute_nodal_kinematic = (
+            (lambda sims, scene: scene.mass_vel_p2g())
+            if sims.configuration == "ULMPM"
+            else (lambda sims, scene: scene.vel_p2g())
+        )
+        self.compute_grid_velcity = no_operation
+        self.compute_forces = lambda sims, scene: scene.force_p2g(scene.gravity)
+        self.apply_particle_traction_constraints = lambda sims, scene: scene.assemble_traction_step()
+        self.compute_grid_kinematic = self.integrate_particle_grid
+        self.apply_velocity_constraints = lambda sims, scene: scene.apply_dirichlet_step()
+        self.compute_stress_strains = lambda sims, scene: scene.stress_update()
+        self.compute_particle_kinematic = lambda sims, scene: scene.advent_particles(scene.coeffPIC)
+        self.postmapping_grid_velocity = self.remap_particle_velocity
+        for name in (
+            "apply_traction_constraints",
+            "apply_absorbing_constraints",
+            "apply_friction_constraints",
+            "apply_reflection_constraints",
+            "pre_contact_calculate",
+            "apply_adaptive_constraints",
+            "apply_adaptive_velocity_constraints",
+            "update_adaptive_interpolation",
+            "compute_contact_force_",
+            "compute_velocity_gradient",
+            "compute_affine_velocity_gradient",
+            "pressure_smoothing_",
+            "update_grid_refinement_profiled",
+        ):
+            setattr(self, name, no_operation)
+
+    def integrate_particle_grid(self, sims, scene):
+        scene.grid_kinematics(scene.damping)
+        scene.apply_neumann_step()
+
+    def remap_particle_velocity(self, sims, scene):
+        scene.grid_reset()
+        self.compute_nodal_kinematic(sims, scene)

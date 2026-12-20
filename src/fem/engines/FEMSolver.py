@@ -93,6 +93,13 @@ class FEMSolver:
             axis_offset=self.axis_offset,
         )
         self.backend = "taichi"
+        self.fbar = kwargs.get("fbar", False)
+        if not isinstance(self.fbar, (bool, np.bool_)):
+            raise TypeError("FEM fbar must be a boolean")
+        if self.fbar and (
+            self.dimension != 3 or self.element.name != "TET4" or type(material).__name__ != "NeoHookeanModel"
+        ):
+            raise ValueError("F-bar currently requires explicit 3D TET4 NeoHookean FEM")
 
         # Rest coordinates define the material metric. Reference coordinates
         # define zero user displacement and may intentionally differ.
