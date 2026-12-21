@@ -54,6 +54,7 @@ class StateDependentMohrCoulombModel(InfinitesimalStrainModel):
         self.nf = nf
         self.fai_c = fai_c
         self.c = c
+        self.tensile = tensile
         self.shear = 0.5 * self.young / (1.0 + self.poisson)
         self.bulk = self.young / (3.0 * (1 - 2.0 * self.poisson))
         self.max_sound_speed = self.get_sound_speed(self.density, self.young, self.poisson)
